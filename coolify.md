@@ -74,6 +74,10 @@ Secrets are stored in Coolify only. Do not commit real values.
 | `MINIO_SECRET_KEY` | *(redacted — Coolify secret)* |
 | `MINIO_BUCKET` | `arc-todo` |
 | `MINIO_MAX_UPLOAD_BYTES` | `104857600` (100 MB) |
+| `R2_ACCOUNT_ID` | `c4498065dc1dad759694fc37444c004b` (wesleyferreirarcanjo@gmail.com) |
+| `R2_ACCESS_KEY_ID` | *(redacted — Coolify secret; token name `arc-todo-media`)* |
+| `R2_SECRET_ACCESS_KEY` | *(redacted — Coolify secret)* |
+| `R2_BUCKET` | `arc-todo-media` (private R2; images and videos) |
 | `VAPID_PUBLIC_KEY` | Web Push VAPID public key (shared with clients via `GET /push/vapid-public-key`) |
 | `VAPID_PRIVATE_KEY` | Web Push VAPID private key *(redacted — Coolify secret; never expose to web)* |
 | `VAPID_SUBJECT` | VAPID contact URI, e.g. `mailto:wesleyferreirarcanjo@gmail.com` |
@@ -94,6 +98,7 @@ Secrets are stored in Coolify only. Do not commit real values.
 - TypeORM migrations run automatically on startup when `DB_MIGRATE_ON_START=true`. Keep `DB_SYNCHRONIZE=false` in production.
 - MinIO is internal-only; file downloads are streamed through the authenticated API, not via public MinIO URLs.
 - The API auto-creates the `arc-todo` bucket on startup if it does not exist.
+- R2 bucket `arc-todo-media` is private on account `c4498065dc1dad759694fc37444c004b`. Image and video bytes go there; downloads stay on the authenticated API. The token can read and write objects in that bucket only.
 - Git source uses the Coolify deploy key (`private_key_uuid`: `lms2y9fjpybdznft4t7uf3td`). Repositories are public for clone access during setup.
 - Chatbot provider settings are stored in PostgreSQL and exposed via `/chatbot-settings`; the chatbot service reads them at runtime.
 - See [../arc-todo-web/coolify.md](../arc-todo-web/coolify.md) for the frontend Coolify reference.
