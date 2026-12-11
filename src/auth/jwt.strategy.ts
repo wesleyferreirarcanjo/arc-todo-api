@@ -8,6 +8,7 @@ import { UsersService } from '../users/users.service';
 export interface JwtPayload {
   sub: string;
   username: string;
+  purpose?: string;
 }
 
 @Injectable()
@@ -24,6 +25,9 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   }
 
   async validate(payload: JwtPayload) {
+    if (payload.purpose) {
+      throw appError('AUTH_MOBILE_TOKEN_SCOPE');
+    }
     const user = await this.usersService.findById(payload.sub);
     if (!user) {
       throw appError('AUTH_JWT_USER_MISSING');
