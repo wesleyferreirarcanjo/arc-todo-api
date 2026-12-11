@@ -11,10 +11,16 @@ import {
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { JwtService } from '@nestjs/jwt';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Request, Response } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { appError } from '../errors/app-errors';
+import { signMobileEvidenceToken } from './mobile-evidence-token.util';
+import { parseQaChecklistItems } from './task-qa-checklist.util';
 import { TaskEvidenceService } from './task-evidence.service';
+import { TasksService } from './tasks.service';
 
 interface AuthRequest extends Request {
   user: { id: string; username: string };
@@ -23,7 +29,48 @@ interface AuthRequest extends Request {
 @Controller('organizations/:orgId/projects/:projectId/tasks/:taskId/evidence')
 @UseGuards(JwtAuthGuard)
 export class TaskEvidenceController {
-  constructor(private readonly evidenceService: TaskEvidenceService) {}
+  private readonly jwt: JwtService;
+
+  constructor(
+    private readonly evidenceService: TaskEvidenceService,
+    private readonly tasksService: TasksService,
+    config: ConfigService,
+  ) {
+    this.jwt = new JwtService({
+      secret: config.get<string>('JWT_SECRET', 'change-me'),
+    });
+  }
+
+  /** Mints a 15-minute token that can only upload evidence to one checklist step. */
+  @Post('mobile-token')
+  async mobileToken(
+    @Param('orgId') orgId: string,
+    @Param('projectId') projectId: string,
+    @Param('taskId') taskId: string,
+    @Body('checklistItemId') checklistItemId: string | undefined,
+    @Req() req: AuthRequest,
+  ) {
+    const task = await this.tasksService.findOne(
+      req.user.id,
+      orgId,
+      projectId,
+      taskId,
+    );
+    const step = parseQaChecklistItems(task.testDescription).find(
+      (item) => item.id === checklistItemId,
+    );
+    if (!step) {
+      throw appError('VAL_REQUEST');
+    }
+    const { token, expiresAt } = signMobileEvidenceToken(this.jwt, {
+      sub: req.user.id,
+      orgId,
+      projectId,
+      taskId,
+      checklistItemId: step.id,
+    });
+    return { token, expiresAt, displayId: task.displayId, stepLabel: step.label };
+  }
 
   @Get()
   list(

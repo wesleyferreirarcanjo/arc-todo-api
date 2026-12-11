@@ -12,6 +12,10 @@ import { UserActivityModule } from '../user-activity/user-activity.module';
 import { TaskComment } from './task-comment.entity';
 import { TaskEvidence } from './task-evidence.entity';
 import { TaskEvidenceController } from './task-evidence.controller';
+import {
+  MobileEvidenceGuard,
+  MobileEvidenceUploadController,
+} from './mobile-evidence-upload.controller';
 import { TaskEvidenceService } from './task-evidence.service';
 import { TaskLog } from './task-log.entity';
 import { TaskLogController } from './task-log.controller';
@@ -51,6 +55,7 @@ import { ProjectVideo } from '../videos/project-video.entity';
     TasksController,
     TasksGlobalController,
     TaskEvidenceController,
+    MobileEvidenceUploadController,
     TaskLogController,
     StorageController,
   ],
@@ -59,6 +64,7 @@ import { ProjectVideo } from '../videos/project-video.entity';
     BugRuntimeEvidenceService,
     TaskActivityService,
     TaskEvidenceService,
+    MobileEvidenceGuard,
     TaskLogService,
     EvidenceRetentionSchedulerService,
   ],

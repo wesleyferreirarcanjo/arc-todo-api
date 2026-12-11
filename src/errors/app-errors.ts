@@ -58,6 +58,17 @@ export const APP_ERRORS = {
     status: HttpStatus.UNAUTHORIZED,
     message: 'Your session is no longer valid. Sign in again to continue.',
   },
+  AUTH_MOBILE_UPLOAD_TOKEN: {
+    code: 'ERR-ARC-AUTH-21',
+    status: HttpStatus.UNAUTHORIZED,
+    message:
+      'This phone upload link expired or is not valid. Generate a new QR code in Arc Extension.',
+  },
+  AUTH_MOBILE_TOKEN_SCOPE: {
+    code: 'ERR-ARC-AUTH-22',
+    status: HttpStatus.UNAUTHORIZED,
+    message: 'This link only uploads evidence and cannot be used to sign in.',
+  },
   AUTH_SESSION_EXPIRED: {
     code: 'ERR-ARC-AUTH-10',
     status: HttpStatus.UNAUTHORIZED,
