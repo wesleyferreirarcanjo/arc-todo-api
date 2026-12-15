@@ -5,6 +5,7 @@ import { User } from '../users/user.entity';
 import { DesignController } from './design.controller';
 import { DesignService } from './design.service';
 import { ProjectDesignAsset } from './project-design-asset.entity';
+import { ProjectDesignComponent } from './project-design-component.entity';
 import { ProjectDesignPage } from './project-design-page.entity';
 import { ProjectDesign } from './project-design.entity';
 
@@ -14,6 +15,7 @@ import { ProjectDesign } from './project-design.entity';
       ProjectDesign,
       ProjectDesignPage,
       ProjectDesignAsset,
+      ProjectDesignComponent,
       User,
     ]),
     ProjectsModule,

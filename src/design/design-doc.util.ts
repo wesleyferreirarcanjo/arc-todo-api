@@ -2,7 +2,7 @@ export const DESIGN_MAX_NODES = 5000;
 export const DESIGN_MAX_DEPTH = 20;
 export const DESIGN_MAX_DOC_BYTES = 5 * 1024 * 1024;
 
-const NODE_TYPES = ['board', 'rect', 'ellipse', 'text', 'image', 'group', 'path', 'bool'];
+const NODE_TYPES = ['board', 'rect', 'ellipse', 'text', 'image', 'group', 'path', 'bool', 'instance'];
 const BOOL_OPS = ['union', 'difference', 'intersection', 'exclude'];
 const BOOL_CHILD_TYPES = ['rect', 'ellipse', 'path', 'bool'];
 const PATH_D_RE = /^[MLCZmlcz0-9eE.,\s-]+$/;
@@ -140,6 +140,20 @@ function checkNode(n: unknown, depth: number, state: { count: number }): string 
       return `${at} has an invalid stroke style.`;
     }
   }
+  if (n.mainComponentId !== undefined) {
+    if (type === 'instance') return `${at} is a copy and cannot be a main component.`;
+    if (typeof n.mainComponentId !== 'string' || !UUID_RE.test(n.mainComponentId)) {
+      return `${at} has an invalid main component id.`;
+    }
+  }
+  if (type === 'instance') {
+    if (n.children !== undefined) return `${at} is an instance and cannot have children.`;
+    if (typeof n.componentId !== 'string' || !UUID_RE.test(n.componentId)) {
+      return `Instance "${id}" is missing a valid component.`;
+    }
+    if (!isObj(n.overrides)) return `Instance "${id}" has invalid overrides.`;
+    return null;
+  }
   const r = n.radius;
   const okRadius =
     (isNum(r) && r >= 0) ||
@@ -272,6 +286,74 @@ export function validateDesignDoc(doc: unknown): string | null {
   for (const n of doc.nodes) {
     const err = checkNode(n, 1, state);
     if (err) return err;
+  }
+  return null;
+}
+
+export type MainSubtree = { id: string; name: string; nodeId: string; tree: Obj };
+
+/** Every node carrying a `mainComponentId`, at any depth (a main may hold another main). */
+export function extractMains(doc: unknown): MainSubtree[] {
+  const out: MainSubtree[] = [];
+  const walk = (n: unknown) => {
+    if (!isObj(n)) return;
+    if (typeof n.mainComponentId === 'string') {
+      out.push({
+        id: n.mainComponentId,
+        name: typeof n.name === 'string' ? n.name : '',
+        nodeId: String(n.id),
+        tree: n,
+      });
+    }
+    if (Array.isArray(n.children)) n.children.forEach(walk);
+  };
+  if (isObj(doc) && Array.isArray(doc.nodes)) doc.nodes.forEach(walk);
+  return out;
+}
+
+/** Splits `Buttons / Primary` into path `Buttons` and name `Primary`. */
+export function splitComponentName(full: string): { path: string; name: string } {
+  const parts = full.split(' / ').map((p) => p.trim()).filter(Boolean);
+  if (parts.length === 0) return { path: '', name: full.trim() };
+  const name = parts.pop() as string;
+  return { path: parts.join(' / '), name };
+}
+
+function instanceTargets(tree: unknown, into: Set<string>): void {
+  if (!isObj(tree)) return;
+  if (tree.type === 'instance' && typeof tree.componentId === 'string') {
+    into.add(tree.componentId);
+  }
+  if (Array.isArray(tree.children)) tree.children.forEach((c) => instanceTargets(c, into));
+}
+
+/** Name of a component that contains a copy of itself (directly or through others), else null. */
+export function findCycle(
+  components: { id: string; name: string; tree: unknown }[],
+): string | null {
+  const edges = new Map<string, Set<string>>();
+  for (const c of components) {
+    const targets = new Set<string>();
+    instanceTargets(c.tree, targets);
+    edges.set(c.id, targets);
+  }
+  const names = new Map(components.map((c) => [c.id, c.name]));
+  const state = new Map<string, 1 | 2>();
+  const visit = (id: string): string | null => {
+    if (state.get(id) === 2) return null;
+    if (state.get(id) === 1) return names.get(id) ?? id;
+    state.set(id, 1);
+    for (const t of edges.get(id) ?? []) {
+      if (!edges.has(t)) continue;
+      const hit = visit(t);
+      if (hit) return hit;
+    }
+    state.set(id, 2);
+    return null;
+  };
+  for (const id of edges.keys()) {
+    const hit = visit(id);
+    if (hit) return hit;
   }
   return null;
 }
@@ -450,6 +532,35 @@ if (require.main === module) {
   assert(validateDesignDoc(lay({}, { constraints: { h: 'right', v: 'top' } })) === null, 'good constraint');
   assert(!isVersionConflict(3, 3), 'same version');
   assert(isVersionConflict(2, 3), 'older version');
+
+  const CA = '11111111-1111-4111-8111-111111111111';
+  const CB = '22222222-2222-4222-8222-222222222222';
+  const inst = (id: string, componentId: string, extra: Obj = {}): Obj => {
+    const n = base(id, 'instance', { componentId, overrides: {}, ...extra });
+    delete n.radius;
+    return n;
+  };
+  assert(validateDesignDoc({ schema: 1, nodes: [inst('i', CA)] }) === null, 'valid instance');
+  assert(
+    msg({ schema: 1, nodes: [inst('i', CA, { children: [] })] }).includes('instance'),
+    'instance children',
+  );
+  assert(msg({ schema: 1, nodes: [inst('i', 'nope')] }).includes('component'), 'instance bad id');
+  const mainDoc = {
+    schema: 1,
+    nodes: [
+      base('m', 'board', { mainComponentId: CA, radius: 0, children: [base('r', 'rect')] }),
+    ],
+  };
+  assert(validateDesignDoc(mainDoc) === null, 'main doc valid');
+  assert(extractMains(mainDoc).length === 1 && extractMains(mainDoc)[0].id === CA, 'extractMains');
+  assert(splitComponentName('Buttons / Primary').path === 'Buttons', 'split path');
+  assert(splitComponentName('Button').name === 'Button', 'split plain');
+  const a = { id: CA, name: 'A', tree: base('a', 'board', { children: [inst('ib', CB)] }) };
+  const b = { id: CB, name: 'B', tree: base('b', 'board', { children: [inst('ia', CA)] }) };
+  assert(findCycle([a, b]) !== null, 'A->B->A cycle');
+  assert(findCycle([{ id: CA, name: 'A', tree: base('a', 'board', { children: [inst('s', CA)] }) }]) === 'A', 'self cycle');
+  assert(findCycle([a, { id: CB, name: 'B', tree: base('b', 'board') }]) === null, 'no cycle');
 
   const png = Buffer.alloc(32);
   Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(png);
