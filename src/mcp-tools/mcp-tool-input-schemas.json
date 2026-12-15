@@ -1399,7 +1399,7 @@
       },
       "include": {
         "default": "ack",
-        "description": "Response shape: ack | summary | plan | qa | full. Default ack (id/title/status only). Do not use this tool to only change status \u2014 use move_task.",
+        "description": "Response shape: ack | summary | plan | qa | full. Default ack (id/title/status only). Do not use this tool to only change status — use move_task.",
         "title": "Include",
         "type": "string"
       },
@@ -2250,7 +2250,7 @@
           }
         ],
         "default": null,
-        "description": "Optional HTML document (inline CSS/JS; may contain several #page- sections). Omitted \u2192 two-screen starter.",
+        "description": "Optional HTML document (inline CSS/JS; may contain several #page- sections). Omitted → two-screen starter.",
         "title": "Html"
       },
       "arc_todo_token": {
@@ -3065,7 +3065,7 @@
           }
         ],
         "default": null,
-        "description": "What evidence was reviewed (filenames, timestamps, checklist). Use a short note like 'sem evid\u00eancia' when none exists.",
+        "description": "What evidence was reviewed (filenames, timestamps, checklist). Use a short note like 'sem evidência' when none exists.",
         "title": "Evidence"
       },
       "task_score": {
@@ -3355,7 +3355,7 @@
       },
       "role": {
         "default": "target",
-        "description": "target | build \u2014 build machines are never deploy targets",
+        "description": "target | build — build machines are never deploy targets",
         "title": "Role",
         "type": "string"
       },
@@ -3412,7 +3412,7 @@
       },
       "role": {
         "default": "target",
-        "description": "target | build \u2014 build machines are never deploy targets",
+        "description": "target | build — build machines are never deploy targets",
         "title": "Role",
         "type": "string"
       }
@@ -3656,7 +3656,7 @@
         "type": "string"
       },
       "server_id": {
-        "description": "Target server UUID \u2014 build machines are refused",
+        "description": "Target server UUID — build machines are refused",
         "title": "Server Id",
         "type": "string"
       },
@@ -3859,7 +3859,7 @@
         "additionalProperties": {
           "type": "string"
         },
-        "description": "Full environment map \u2014 replaces all existing values. Stored encrypted by arc-cloud and masked in every output.",
+        "description": "Full environment map — replaces all existing values. Stored encrypted by arc-cloud and masked in every output.",
         "title": "Env",
         "type": "object"
       }
@@ -4134,7 +4134,7 @@
       },
       "confirm": {
         "default": false,
-        "description": "Must be true \u2014 deletes the app, its containers, and history",
+        "description": "Must be true — deletes the app, its containers, and history",
         "title": "Confirm",
         "type": "boolean"
       }
@@ -4249,7 +4249,7 @@
           }
         ],
         "default": null,
-        "description": "github_app | deploy_key | public \u2014 empty string clears the git source and reverts to image/compose deploys",
+        "description": "github_app | deploy_key | public — empty string clears the git source and reverts to image/compose deploys",
         "title": "Git Provider"
       },
       "repo": {
@@ -4326,7 +4326,7 @@
           }
         ],
         "default": null,
-        "description": "ghcr | private \u2014 set with registry_repo",
+        "description": "ghcr | private — set with registry_repo",
         "title": "Registry"
       },
       "registry_repo": {
@@ -4364,7 +4364,7 @@
           }
         ],
         "default": null,
-        "description": "Registry password \u2014 stored encrypted, never returned",
+        "description": "Registry password — stored encrypted, never returned",
         "title": "Registry Pass"
       }
     },
@@ -4517,7 +4517,7 @@
         "type": "string"
       },
       "path": {
-        "description": "Existing checkout path on the build machine \u2014 reused with fetch + detached worktree. Empty clears the mapping.",
+        "description": "Existing checkout path on the build machine — reused with fetch + detached worktree. Empty clears the mapping.",
         "title": "Path",
         "type": "string"
       }
@@ -5703,7 +5703,7 @@
     "title": "HubRevokeShareInput",
     "type": "object"
   },
-  "get_design_system": {
+  "get_design": {
     "properties": {
       "arc_todo_token": {
         "anyOf": [
@@ -5733,11 +5733,11 @@
       "organization_id",
       "project_id"
     ],
-    "title": "GetDesignSystemInput",
+    "title": "DesignProjectInput",
     "type": "object",
     "additionalProperties": false
   },
-  "upsert_design_system": {
+  "create_design": {
     "properties": {
       "arc_todo_token": {
         "anyOf": [
@@ -5772,61 +5772,53 @@
           }
         ],
         "default": null,
-        "description": "Design system title (defaults to the project name on create)",
+        "description": "Design title (defaults to the project name)",
         "title": "Title"
-      },
-      "breakpoints": {
-        "anyOf": [
-          {
-            "items": {
-              "type": "integer"
-            },
-            "type": "array"
-          },
-          {
-            "type": "null"
-          }
-        ],
-        "default": null,
-        "description": "1-8 viewport widths in px, each 240-3840 (default 375/768/1280/1440)",
-        "title": "Breakpoints"
-      },
-      "tokens_css": {
-        "anyOf": [
-          {
-            "type": "string"
-          },
-          {
-            "type": "null"
-          }
-        ],
-        "default": null,
-        "description": "Shared token CSS (custom properties) injected into every board",
-        "title": "Tokens Css"
-      },
-      "base_css": {
-        "anyOf": [
-          {
-            "type": "string"
-          },
-          {
-            "type": "null"
-          }
-        ],
-        "default": null,
-        "description": "Shared base CSS injected into every board",
-        "title": "Base Css"
       }
     },
     "required": [
       "organization_id",
       "project_id"
     ],
-    "title": "UpsertDesignSystemInput",
+    "title": "CreateDesignInput",
     "type": "object",
     "additionalProperties": false
   },
-  "list_design_boards": {
+  "list_design_pages": {
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Optional Arc Todo JWT when the HTTP connector drops Authorization (Grok/cloud). Same value as the arc_todo_token secret; Bearer prefix optional. Omit when mcp.json already sends Authorization.",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "description": "Organization UUID",
+        "title": "Organization Id",
+        "type": "string"
+      },
+      "project_id": {
+        "description": "Project UUID",
+        "title": "Project Id",
+        "type": "string"
+      }
+    },
+    "required": [
+      "organization_id",
+      "project_id"
+    ],
+    "title": "DesignProjectInput",
+    "type": "object",
+    "additionalProperties": false
+  },
+  "get_design_page": {
     "properties": {
       "arc_todo_token": {
         "anyOf": [
@@ -5851,73 +5843,22 @@
         "title": "Project Id",
         "type": "string"
       },
-      "kind": {
-        "anyOf": [
-          {
-            "enum": [
-              "component",
-              "page"
-            ],
-            "type": "string"
-          },
-          {
-            "type": "null"
-          }
-        ],
-        "default": null,
-        "description": "Only return boards of this kind",
-        "title": "Kind"
-      }
-    },
-    "required": [
-      "organization_id",
-      "project_id"
-    ],
-    "title": "ListDesignBoardsInput",
-    "type": "object",
-    "additionalProperties": false
-  },
-  "get_design_board": {
-    "properties": {
-      "arc_todo_token": {
-        "anyOf": [
-          {
-            "type": "string"
-          },
-          {
-            "type": "null"
-          }
-        ],
-        "default": null,
-        "description": "Optional Arc Todo JWT when the HTTP connector drops Authorization (Grok/cloud). Same value as the arc_todo_token secret; Bearer prefix optional. Omit when mcp.json already sends Authorization.",
-        "title": "Arc Todo Token"
-      },
-      "organization_id": {
-        "description": "Organization UUID",
-        "title": "Organization Id",
-        "type": "string"
-      },
-      "project_id": {
-        "description": "Project UUID",
-        "title": "Project Id",
-        "type": "string"
-      },
-      "board_id": {
-        "description": "Design board UUID",
-        "title": "Board Id",
+      "page_id": {
+        "description": "Design page UUID",
+        "title": "Page Id",
         "type": "string"
       }
     },
     "required": [
       "organization_id",
       "project_id",
-      "board_id"
+      "page_id"
     ],
-    "title": "GetDesignBoardInput",
+    "title": "DesignPageInput",
     "type": "object",
     "additionalProperties": false
   },
-  "create_design_board": {
+  "create_design_page": {
     "properties": {
       "arc_todo_token": {
         "anyOf": [
@@ -5942,94 +5883,22 @@
         "title": "Project Id",
         "type": "string"
       },
-      "kind": {
-        "description": "Board kind",
-        "enum": [
-          "component",
-          "page"
-        ],
-        "title": "Kind",
-        "type": "string"
-      },
       "name": {
-        "description": "Board display name",
+        "description": "Page name, e.g. Pricing",
         "title": "Name",
         "type": "string"
-      },
-      "slug": {
-        "description": "Unique slug, ^[a-z0-9-]{1,64}$",
-        "title": "Slug",
-        "type": "string"
-      },
-      "html": {
-        "anyOf": [
-          {
-            "type": "string"
-          },
-          {
-            "type": "null"
-          }
-        ],
-        "default": null,
-        "description": "Board HTML",
-        "title": "Html"
-      },
-      "sort_order": {
-        "anyOf": [
-          {
-            "type": "integer"
-          },
-          {
-            "type": "null"
-          }
-        ],
-        "default": null,
-        "description": "Sort order",
-        "title": "Sort Order"
-      },
-      "status": {
-        "anyOf": [
-          {
-            "enum": [
-              "live",
-              "planned"
-            ],
-            "type": "string"
-          },
-          {
-            "type": "null"
-          }
-        ],
-        "default": null,
-        "description": "Required for pages (live|planned); omit for components",
-        "title": "Status"
-      },
-      "task_id": {
-        "anyOf": [
-          {
-            "type": "string"
-          },
-          {
-            "type": "null"
-          }
-        ],
-        "default": null,
-        "description": "Optional linked Arc Todo task UUID",
-        "title": "Task Id"
       }
     },
     "required": [
       "organization_id",
       "project_id",
-      "kind",
-      "name",
-      "slug"
+      "name"
     ],
-    "title": "CreateDesignBoardInput",
+    "title": "CreateDesignPageInput",
     "type": "object",
     "additionalProperties": false
   },
-  "update_design_board": {
+  "rename_design_page": {
     "properties": {
       "arc_todo_token": {
         "anyOf": [
@@ -6054,104 +5923,28 @@
         "title": "Project Id",
         "type": "string"
       },
-      "board_id": {
-        "description": "Design board UUID",
-        "title": "Board Id",
+      "page_id": {
+        "description": "Design page UUID",
+        "title": "Page Id",
         "type": "string"
       },
       "name": {
-        "anyOf": [
-          {
-            "type": "string"
-          },
-          {
-            "type": "null"
-          }
-        ],
-        "default": null,
-        "description": "New display name",
-        "title": "Name"
-      },
-      "slug": {
-        "anyOf": [
-          {
-            "type": "string"
-          },
-          {
-            "type": "null"
-          }
-        ],
-        "default": null,
-        "description": "New slug, ^[a-z0-9-]{1,64}$",
-        "title": "Slug"
-      },
-      "html": {
-        "anyOf": [
-          {
-            "type": "string"
-          },
-          {
-            "type": "null"
-          }
-        ],
-        "default": null,
-        "description": "New board HTML (the previous version is kept in History)",
-        "title": "Html"
-      },
-      "sort_order": {
-        "anyOf": [
-          {
-            "type": "integer"
-          },
-          {
-            "type": "null"
-          }
-        ],
-        "default": null,
-        "description": "New sort order",
-        "title": "Sort Order"
-      },
-      "status": {
-        "anyOf": [
-          {
-            "enum": [
-              "live",
-              "planned"
-            ],
-            "type": "string"
-          },
-          {
-            "type": "null"
-          }
-        ],
-        "default": null,
-        "description": "New status (pages only)",
-        "title": "Status"
-      },
-      "task_id": {
-        "anyOf": [
-          {
-            "type": "string"
-          },
-          {
-            "type": "null"
-          }
-        ],
-        "default": null,
-        "description": "Linked Arc Todo task UUID",
-        "title": "Task Id"
+        "description": "New page name",
+        "title": "Name",
+        "type": "string"
       }
     },
     "required": [
       "organization_id",
       "project_id",
-      "board_id"
+      "page_id",
+      "name"
     ],
-    "title": "UpdateDesignBoardInput",
+    "title": "RenameDesignPageInput",
     "type": "object",
     "additionalProperties": false
   },
-  "delete_design_board": {
+  "apply_design_ops": {
     "properties": {
       "arc_todo_token": {
         "anyOf": [
@@ -6176,18 +5969,122 @@
         "title": "Project Id",
         "type": "string"
       },
-      "board_id": {
-        "description": "Design board UUID",
-        "title": "Board Id",
+      "page_id": {
+        "description": "Design page UUID",
+        "title": "Page Id",
+        "type": "string"
+      },
+      "base_version": {
+        "description": "The page version you read; a stale value is rejected with a conflict",
+        "minimum": 1,
+        "title": "Base Version",
+        "type": "integer"
+      },
+      "ops": {
+        "description": "Ordered operations, applied all-or-nothing: {op:'add', parent_id: id|null, index?, node}, {op:'update', id, patch}, {op:'move', id, parent_id: id|null, index}, {op:'delete', id}.",
+        "items": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "minItems": 1,
+        "title": "Ops",
+        "type": "array"
+      }
+    },
+    "required": [
+      "organization_id",
+      "project_id",
+      "page_id",
+      "base_version",
+      "ops"
+    ],
+    "title": "ApplyDesignOpsInput",
+    "type": "object",
+    "additionalProperties": false
+  },
+  "list_design_components": {
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Optional Arc Todo JWT when the HTTP connector drops Authorization (Grok/cloud). Same value as the arc_todo_token secret; Bearer prefix optional. Omit when mcp.json already sends Authorization.",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "description": "Organization UUID",
+        "title": "Organization Id",
+        "type": "string"
+      },
+      "project_id": {
+        "description": "Project UUID",
+        "title": "Project Id",
+        "type": "string"
+      }
+    },
+    "required": [
+      "organization_id",
+      "project_id"
+    ],
+    "title": "DesignProjectInput",
+    "type": "object",
+    "additionalProperties": false
+  },
+  "upload_design_image": {
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Optional Arc Todo JWT when the HTTP connector drops Authorization (Grok/cloud). Same value as the arc_todo_token secret; Bearer prefix optional. Omit when mcp.json already sends Authorization.",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "description": "Organization UUID",
+        "title": "Organization Id",
+        "type": "string"
+      },
+      "project_id": {
+        "description": "Project UUID",
+        "title": "Project Id",
+        "type": "string"
+      },
+      "filename": {
+        "description": "File name, e.g. hero.png",
+        "title": "Filename",
+        "type": "string"
+      },
+      "mime": {
+        "description": "image/png, image/jpeg, image/webp or image/gif",
+        "title": "Mime",
+        "type": "string"
+      },
+      "data_base64": {
+        "description": "Image bytes, base64 encoded (20 MB max)",
+        "title": "Data Base64",
         "type": "string"
       }
     },
     "required": [
       "organization_id",
       "project_id",
-      "board_id"
+      "filename",
+      "mime",
+      "data_base64"
     ],
-    "title": "DeleteDesignBoardInput",
+    "title": "UploadDesignImageInput",
     "type": "object",
     "additionalProperties": false
   },
@@ -6216,7 +6113,7 @@
         "title": "Project Id",
         "type": "string"
       },
-      "board_id": {
+      "page_id": {
         "anyOf": [
           {
             "type": "string"
@@ -6226,12 +6123,12 @@
           }
         ],
         "default": null,
-        "description": "Only comments on this board",
-        "title": "Board Id"
+        "description": "Only comments on this page",
+        "title": "Page Id"
       },
       "status": {
         "default": "open",
-        "description": "Comment status filter (default open)",
+        "description": "Thread status filter (default open)",
         "enum": [
           "open",
           "resolved"
@@ -6245,6 +6142,52 @@
       "project_id"
     ],
     "title": "ListDesignCommentsInput",
+    "type": "object",
+    "additionalProperties": false
+  },
+  "reply_design_comment": {
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Optional Arc Todo JWT when the HTTP connector drops Authorization (Grok/cloud). Same value as the arc_todo_token secret; Bearer prefix optional. Omit when mcp.json already sends Authorization.",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "description": "Organization UUID",
+        "title": "Organization Id",
+        "type": "string"
+      },
+      "project_id": {
+        "description": "Project UUID",
+        "title": "Project Id",
+        "type": "string"
+      },
+      "comment_id": {
+        "description": "Design comment UUID (first comment of the thread)",
+        "title": "Comment Id",
+        "type": "string"
+      },
+      "body": {
+        "description": "Reply text",
+        "title": "Body",
+        "type": "string"
+      }
+    },
+    "required": [
+      "organization_id",
+      "project_id",
+      "comment_id",
+      "body"
+    ],
+    "title": "ReplyDesignCommentInput",
     "type": "object",
     "additionalProperties": false
   },
@@ -6274,13 +6217,13 @@
         "type": "string"
       },
       "comment_id": {
-        "description": "Design comment UUID",
+        "description": "Design comment UUID (first comment of the thread)",
         "title": "Comment Id",
         "type": "string"
       },
-      "resolution_note": {
-        "description": "Reply shown on the resolved comment (required)",
-        "title": "Resolution Note",
+      "note": {
+        "description": "Reply posted on the thread before it is resolved (required)",
+        "title": "Note",
         "type": "string"
       }
     },
@@ -6288,9 +6231,55 @@
       "organization_id",
       "project_id",
       "comment_id",
-      "resolution_note"
+      "note"
     ],
     "title": "ResolveDesignCommentInput",
+    "type": "object",
+    "additionalProperties": false
+  },
+  "save_design_version": {
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Optional Arc Todo JWT when the HTTP connector drops Authorization (Grok/cloud). Same value as the arc_todo_token secret; Bearer prefix optional. Omit when mcp.json already sends Authorization.",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "description": "Organization UUID",
+        "title": "Organization Id",
+        "type": "string"
+      },
+      "project_id": {
+        "description": "Project UUID",
+        "title": "Project Id",
+        "type": "string"
+      },
+      "page_id": {
+        "description": "Design page UUID",
+        "title": "Page Id",
+        "type": "string"
+      },
+      "name": {
+        "description": "Version name, e.g. Before agent",
+        "title": "Name",
+        "type": "string"
+      }
+    },
+    "required": [
+      "organization_id",
+      "project_id",
+      "page_id",
+      "name"
+    ],
+    "title": "SaveDesignVersionInput",
     "type": "object",
     "additionalProperties": false
   }

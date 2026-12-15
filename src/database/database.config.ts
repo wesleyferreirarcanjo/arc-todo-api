@@ -13,6 +13,8 @@ import { ProjectDesignBoardRevision } from '../design-system/project-design-boar
 import { ProjectDesign } from '../design/project-design.entity';
 import { ProjectDesignAsset } from '../design/project-design-asset.entity';
 import { ProjectDesignPage } from '../design/project-design-page.entity';
+import { ProjectDesignPageComment } from '../design/project-design-page-comment.entity';
+import { ProjectDesignVersion } from '../design/project-design-version.entity';
 import { ProjectDesignBoard } from '../design-system/project-design-board.entity';
 import { ProjectDesignComment } from '../design-system/project-design-comment.entity';
 import { ProjectDesignSystem } from '../design-system/project-design-system.entity';
@@ -71,6 +73,8 @@ export const entities = [
   ProjectDesign,
   ProjectDesignPage,
   ProjectDesignAsset,
+  ProjectDesignPageComment,
+  ProjectDesignVersion,
   ProjectDesignBoard,
   ProjectDesignBoardRevision,
   ProjectDesignComment,

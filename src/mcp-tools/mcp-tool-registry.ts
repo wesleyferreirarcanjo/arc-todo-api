@@ -1055,85 +1055,121 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     sortOrder: 176,
   },
   {
-    key: 'get_design_system',
-    group: 'design_system',
-    displayName: 'Get design system',
+    key: 'get_design',
+    group: 'design',
+    displayName: 'Get design',
     description:
-      'Fetch the project\'s Design system (title, breakpoints, tokens_css, base_css) or null when none exists.',
+      'Fetch the project\'s Design (title) or null when none exists.',
     defaultEnabled: true,
     sortOrder: 200,
   },
   {
-    key: 'upsert_design_system',
-    group: 'design_system',
-    displayName: 'Upsert design system',
+    key: 'create_design',
+    group: 'design',
+    displayName: 'Create design',
     description:
-      'Create or update the project\'s Design system: title, breakpoints (1-8 widths, 240-3840), shared tokens_css and base_css.',
+      'Create the project\'s Design (with its Components page) or rename it; safe to call when it already exists.',
     defaultEnabled: true,
     sortOrder: 201,
   },
   {
-    key: 'list_design_boards',
-    group: 'design_system',
-    displayName: 'List design boards',
+    key: 'list_design_pages',
+    group: 'design',
+    displayName: 'List design pages',
     description:
-      'List component and page boards of the Design system (omits html); optional kind filter.',
+      'List the Design\'s pages (id, name, kind, version) without their content.',
     defaultEnabled: true,
     sortOrder: 202,
   },
   {
-    key: 'get_design_board',
-    group: 'design_system',
-    displayName: 'Get design board',
+    key: 'get_design_page',
+    group: 'design',
+    displayName: 'Get design page',
     description:
-      'Fetch one design board including its html. Component boards hold <template data-variant="...">; pages use <arc-c name="<slug>" variant="..."></arc-c> and link with href="#page-<slug>".',
+      'Fetch one page with its element tree (doc) and current version. Node contract: a page doc is {schema:1, nodes:[...]}. Every node needs id, type (board, rect, ellipse, text, image, group), name, x, y, w, h, rotation, opacity (0-1), visible, locked, fill ({color:#RRGGBB, opacity}|null), stroke ({color, width, style:solid|dashed}|null) and radius; on add the server fills missing base fields and ids. Only board and group hold children. Text needs text:{content, fontFamily, fontSize, fontWeight, lineHeight, letterSpacing, align, color, autoSize}; image needs image:{assetId, fit}. Writes need the page\'s current version and are rejected as a conflict if a person saved newer; a bad layer changes nothing.',
     defaultEnabled: true,
     sortOrder: 203,
   },
   {
-    key: 'create_design_board',
-    group: 'design_system',
-    displayName: 'Create design board',
+    key: 'create_design_page',
+    group: 'design',
+    displayName: 'Create design page',
     description:
-      'Create a component or page board. Components hold <template data-variant="..."> blocks; pages reference them with <arc-c name="<slug>" variant="..."></arc-c> and link with href="#page-<slug>". Pages need status live|planned.',
+      'Create an empty screen page in the Design; returns its id, version and doc.',
     defaultEnabled: true,
     sortOrder: 204,
   },
   {
-    key: 'update_design_board',
-    group: 'design_system',
-    displayName: 'Update design board',
+    key: 'rename_design_page',
+    group: 'design',
+    displayName: 'Rename design page',
     description:
-      'Update a design board (only provided fields are sent). Updating html keeps the previous version in History. Markup: <template data-variant> in components, <arc-c name variant> and href="#page-<slug>" in pages.',
+      'Rename a Design page.',
     defaultEnabled: true,
     sortOrder: 205,
   },
   {
-    key: 'delete_design_board',
-    group: 'design_system',
-    displayName: 'Delete design board',
+    key: 'apply_design_ops',
+    group: 'design',
+    displayName: 'Apply design operations',
     description:
-      'Delete a design board with its history and comments.',
+      'Add, update, move or delete layers on a page in one all-or-nothing batch; returns the new version and created layer ids. Node contract: a page doc is {schema:1, nodes:[...]}. Every node needs id, type (board, rect, ellipse, text, image, group), name, x, y, w, h, rotation, opacity (0-1), visible, locked, fill ({color:#RRGGBB, opacity}|null), stroke ({color, width, style:solid|dashed}|null) and radius; on add the server fills missing base fields and ids. Only board and group hold children. Text needs text:{content, fontFamily, fontSize, fontWeight, lineHeight, letterSpacing, align, color, autoSize}; image needs image:{assetId, fit}. Writes need the page\'s current version and are rejected as a conflict if a person saved newer; a bad layer changes nothing.',
     defaultEnabled: true,
     sortOrder: 206,
   },
   {
-    key: 'list_design_comments',
-    group: 'design_system',
-    displayName: 'List design comments',
+    key: 'list_design_components',
+    group: 'design',
+    displayName: 'List design components',
     description:
-      'List pinned design comments (board, breakpoint, position, body); defaults to open ones, optionally for one board.',
+      'List the Design\'s components (main component ids and names) to place copies of them with apply_design_ops.',
     defaultEnabled: true,
     sortOrder: 207,
   },
   {
-    key: 'resolve_design_comment',
-    group: 'design_system',
-    displayName: 'Resolve design comment',
+    key: 'upload_design_image',
+    group: 'design',
+    displayName: 'Upload design image',
     description:
-      'Resolve a pinned design comment with a required reply (resolution_note) shown on the comment.',
+      'Upload a PNG, JPEG, WebP or GIF (base64, 20 MB max); returns the asset id to use as image.assetId in an image layer.',
     defaultEnabled: true,
     sortOrder: 208,
+  },
+  {
+    key: 'list_design_comments',
+    group: 'design',
+    displayName: 'List design comments',
+    description:
+      'List pinned comment threads (board, position, body, replies); defaults to open ones, optionally for one page.',
+    defaultEnabled: true,
+    sortOrder: 209,
+  },
+  {
+    key: 'reply_design_comment',
+    group: 'design',
+    displayName: 'Reply to design comment',
+    description:
+      'Reply on a comment thread.',
+    defaultEnabled: true,
+    sortOrder: 210,
+  },
+  {
+    key: 'resolve_design_comment',
+    group: 'design',
+    displayName: 'Resolve design comment',
+    description:
+      'Resolve a comment thread: posts the required note as a reply, then marks the thread resolved.',
+    defaultEnabled: true,
+    sortOrder: 211,
+  },
+  {
+    key: 'save_design_version',
+    group: 'design',
+    displayName: 'Save design version',
+    description:
+      'Save a named version of a page\'s current content in its History (call before a large rewrite).',
+    defaultEnabled: true,
+    sortOrder: 212,
   },
 ];
 
@@ -1150,7 +1186,7 @@ export const MCP_TOOL_GROUPS = [
   'observer',
   'metrics',
   'hub',
-  'design_system',
+  'design',
 ] as const;
 
 export type McpToolGroup = (typeof MCP_TOOL_GROUPS)[number];
