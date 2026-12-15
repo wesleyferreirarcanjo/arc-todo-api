@@ -1,0 +1,48 @@
+import {
+  Column,
+  CreateDateColumn,
+  Entity,
+  JoinColumn,
+  ManyToOne,
+  PrimaryGeneratedColumn,
+} from 'typeorm';
+import { User } from '../users/user.entity';
+import { ProjectDesign } from './project-design.entity';
+
+@Entity('project_design_assets')
+export class ProjectDesignAsset {
+  @PrimaryGeneratedColumn('uuid')
+  id: string;
+
+  @Column({ name: 'design_id', type: 'uuid' })
+  designId: string;
+
+  @Column({ name: 'object_key', type: 'text' })
+  objectKey: string;
+
+  @Column({ type: 'text' })
+  mime: string;
+
+  @Column({ name: 'size_bytes', type: 'int' })
+  sizeBytes: number;
+
+  @Column({ type: 'int', nullable: true })
+  width: number | null;
+
+  @Column({ type: 'int', nullable: true })
+  height: number | null;
+
+  @Column({ name: 'created_by', type: 'uuid', nullable: true })
+  createdBy: string | null;
+
+  @ManyToOne(() => ProjectDesign, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'design_id' })
+  design: ProjectDesign;
+
+  @ManyToOne(() => User, { onDelete: 'SET NULL', nullable: true })
+  @JoinColumn({ name: 'created_by' })
+  createdByUser: User | null;
+
+  @CreateDateColumn({ name: 'created_at' })
+  createdAt: Date;
+}

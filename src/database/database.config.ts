@@ -10,6 +10,9 @@ import { ProjectDiagram } from '../diagrams/project-diagram.entity';
 import { ProjectQaProfile } from '../qa-info/project-qa-profile.entity';
 import { ProjectWireframe } from '../wireframes/project-wireframe.entity';
 import { ProjectDesignBoardRevision } from '../design-system/project-design-board-revision.entity';
+import { ProjectDesign } from '../design/project-design.entity';
+import { ProjectDesignAsset } from '../design/project-design-asset.entity';
+import { ProjectDesignPage } from '../design/project-design-page.entity';
 import { ProjectDesignBoard } from '../design-system/project-design-board.entity';
 import { ProjectDesignComment } from '../design-system/project-design-comment.entity';
 import { ProjectDesignSystem } from '../design-system/project-design-system.entity';
@@ -65,6 +68,9 @@ export const entities = [
   ProjectQaProfile,
   ProjectWireframe,
   ProjectDesignSystem,
+  ProjectDesign,
+  ProjectDesignPage,
+  ProjectDesignAsset,
   ProjectDesignBoard,
   ProjectDesignBoardRevision,
   ProjectDesignComment,

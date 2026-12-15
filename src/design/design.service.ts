@@ -1,0 +1,323 @@
+import { randomUUID } from 'crypto';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Response } from 'express';
+import { DataSource, Repository } from 'typeorm';
+import { ProjectsService } from '../projects/projects.service';
+import { MinioStorageService } from '../storage/minio-storage.service';
+import { User } from '../users/user.entity';
+import {
+  DESIGN_MAX_DOC_BYTES,
+  detectImage,
+  isVersionConflict,
+  validateDesignDoc,
+} from './design-doc.util';
+import { CreateDesignPageDto } from './dto/create-design-page.dto';
+import { SaveDesignDocDto } from './dto/save-design-doc.dto';
+import { UpdateDesignPageDto } from './dto/update-design-page.dto';
+import { UpsertDesignDto } from './dto/upsert-design.dto';
+import { ProjectDesignAsset } from './project-design-asset.entity';
+import { ProjectDesignPage } from './project-design-page.entity';
+import { ProjectDesign } from './project-design.entity';
+
+const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const designOut = (d: ProjectDesign) => ({
+  id: d.id,
+  project_id: d.projectId,
+  title: d.title,
+  created_at: d.createdAt,
+  updated_at: d.updatedAt,
+});
+
+const pageOut = (p: ProjectDesignPage, withDoc: boolean) => ({
+  id: p.id,
+  name: p.name,
+  kind: p.kind,
+  sort_order: p.sortOrder,
+  version: p.version,
+  updated_at: p.updatedAt,
+  ...(withDoc ? { doc: p.doc } : {}),
+});
+
+const requireName = (value: string, label: string): string => {
+  const trimmed = value.trim();
+  if (!trimmed) throw new BadRequestException(`${label} is required`);
+  return trimmed;
+};
+
+@Injectable()
+export class DesignService {
+  constructor(
+    @InjectRepository(ProjectDesign)
+    private readonly designRepo: Repository<ProjectDesign>,
+    @InjectRepository(ProjectDesignPage)
+    private readonly pageRepo: Repository<ProjectDesignPage>,
+    @InjectRepository(ProjectDesignAsset)
+    private readonly assetRepo: Repository<ProjectDesignAsset>,
+    @InjectRepository(User)
+    private readonly userRepo: Repository<User>,
+    private readonly dataSource: DataSource,
+    private readonly projectsService: ProjectsService,
+    private readonly storage: MinioStorageService,
+  ) {}
+
+  /** Membership check, then the design (404 for page and asset routes). */
+  private async requireDesign(
+    userId: string,
+    orgId: string,
+    projectId: string,
+  ): Promise<ProjectDesign> {
+    await this.projectsService.findOne(userId, orgId, projectId);
+    const design = await this.designRepo.findOne({ where: { projectId } });
+    if (!design) {
+      throw new NotFoundException('This project has no design yet');
+    }
+    return design;
+  }
+
+  private async requirePage(
+    design: ProjectDesign,
+    pageId: string,
+  ): Promise<ProjectDesignPage> {
+    if (!UUID_RE.test(pageId)) throw new NotFoundException('Page not found');
+    const page = await this.pageRepo.findOne({
+      where: { id: pageId, designId: design.id },
+    });
+    if (!page) throw new NotFoundException('Page not found');
+    return page;
+  }
+
+  async get(userId: string, orgId: string, projectId: string) {
+    await this.projectsService.findOne(userId, orgId, projectId);
+    const design = await this.designRepo.findOne({ where: { projectId } });
+    return design ? designOut(design) : null;
+  }
+
+  async upsert(
+    userId: string,
+    orgId: string,
+    projectId: string,
+    dto: UpsertDesignDto,
+  ) {
+    const project = await this.projectsService.findOne(
+      userId,
+      orgId,
+      projectId,
+    );
+    const title =
+      dto.title === undefined ? undefined : requireName(dto.title, 'Title');
+    const saved = await this.dataSource.transaction(async (manager) => {
+      let design = await manager.findOne(ProjectDesign, {
+        where: { projectId },
+      });
+      if (design) {
+        if (title !== undefined) design.title = title;
+        return manager.save(design);
+      }
+      design = await manager.save(
+        manager.create(ProjectDesign, {
+          projectId,
+          title: title ?? project.name,
+        }),
+      );
+      await manager.save(
+        manager.create(ProjectDesignPage, {
+          designId: design.id,
+          name: 'Components',
+          kind: 'components',
+          sortOrder: 0,
+          updatedBy: userId,
+        }),
+      );
+      return design;
+    });
+    return designOut(saved);
+  }
+
+  async listPages(userId: string, orgId: string, projectId: string) {
+    const design = await this.requireDesign(userId, orgId, projectId);
+    const pages = await this.pageRepo.find({
+      where: { designId: design.id },
+      select: ['id', 'name', 'kind', 'sortOrder', 'version', 'updatedAt'],
+      order: { sortOrder: 'ASC', createdAt: 'ASC' },
+    });
+    return pages.map((p) => pageOut(p, false));
+  }
+
+  async createPage(
+    userId: string,
+    orgId: string,
+    projectId: string,
+    dto: CreateDesignPageDto,
+  ) {
+    const design = await this.requireDesign(userId, orgId, projectId);
+    const name = requireName(dto.name, 'Name');
+    const max = await this.pageRepo
+      .createQueryBuilder('p')
+      .select('COALESCE(MAX(p.sort_order), 0)', 'max')
+      .where('p.design_id = :id', { id: design.id })
+      .getRawOne<{ max: string }>();
+    const page = await this.pageRepo.save(
+      this.pageRepo.create({
+        designId: design.id,
+        name,
+        kind: 'screen',
+        sortOrder: Number(max?.max ?? 0) + 1,
+        updatedBy: userId,
+      }),
+    );
+    return pageOut(page, true);
+  }
+
+  async getPage(
+    userId: string,
+    orgId: string,
+    projectId: string,
+    pageId: string,
+  ) {
+    const design = await this.requireDesign(userId, orgId, projectId);
+    return pageOut(await this.requirePage(design, pageId), true);
+  }
+
+  async updatePage(
+    userId: string,
+    orgId: string,
+    projectId: string,
+    pageId: string,
+    dto: UpdateDesignPageDto,
+  ) {
+    const design = await this.requireDesign(userId, orgId, projectId);
+    const page = await this.requirePage(design, pageId);
+    if (dto.name !== undefined) page.name = requireName(dto.name, 'Name');
+    if (dto.sort_order !== undefined) page.sortOrder = dto.sort_order;
+    return pageOut(await this.pageRepo.save(page), false);
+  }
+
+  async removePage(
+    userId: string,
+    orgId: string,
+    projectId: string,
+    pageId: string,
+  ): Promise<void> {
+    const design = await this.requireDesign(userId, orgId, projectId);
+    const page = await this.requirePage(design, pageId);
+    if (page.kind === 'components') {
+      throw new BadRequestException('The Components page cannot be deleted.');
+    }
+    await this.pageRepo.remove(page);
+  }
+
+  async saveDoc(
+    userId: string,
+    orgId: string,
+    projectId: string,
+    pageId: string,
+    dto: SaveDesignDocDto,
+  ) {
+    const design = await this.requireDesign(userId, orgId, projectId);
+    await this.requirePage(design, pageId);
+    const invalid = validateDesignDoc(dto.doc);
+    if (invalid) throw new BadRequestException(invalid);
+    if (Buffer.byteLength(JSON.stringify(dto.doc)) > DESIGN_MAX_DOC_BYTES) {
+      throw new BadRequestException('This page is too large to save (5 MB max).');
+    }
+    return this.dataSource.transaction(async (manager) => {
+      const page = await manager.findOne(ProjectDesignPage, {
+        where: { id: pageId, designId: design.id },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!page) throw new NotFoundException('Page not found');
+      if (isVersionConflict(dto.base_version, page.version)) {
+        const editor = page.updatedBy
+          ? await manager.findOne(User, {
+              where: { id: page.updatedBy },
+              select: ['id', 'username'],
+            })
+          : null;
+        throw new ConflictException({
+          message: 'This page changed somewhere else.',
+          current_version: page.version,
+          updated_by_name: editor?.username ?? null,
+          updated_at: page.updatedAt,
+        });
+      }
+      page.doc = dto.doc;
+      page.version += 1;
+      page.updatedBy = userId;
+      const saved = await manager.save(page);
+      return { version: saved.version, updated_at: saved.updatedAt };
+    });
+  }
+
+  async uploadAsset(
+    userId: string,
+    orgId: string,
+    projectId: string,
+    file: Express.Multer.File | undefined,
+  ) {
+    const design = await this.requireDesign(userId, orgId, projectId);
+    if (!file?.buffer?.length) {
+      throw new BadRequestException(
+        'Only PNG, JPEG, WebP or GIF images can be added.',
+      );
+    }
+    if (file.size > MAX_IMAGE_BYTES) {
+      throw new BadRequestException('Images must be 20 MB or smaller.');
+    }
+    const info = detectImage(file.buffer);
+    if (!info) {
+      throw new BadRequestException(
+        'Only PNG, JPEG, WebP or GIF images can be added.',
+      );
+    }
+    const id = randomUUID();
+    const objectKey = `designs/${design.id}/${id}`;
+    await this.storage.putObject(objectKey, file.buffer, info.mime);
+    const asset = await this.assetRepo.save(
+      this.assetRepo.create({
+        id,
+        designId: design.id,
+        objectKey,
+        mime: info.mime,
+        sizeBytes: file.size,
+        width: info.width,
+        height: info.height,
+        createdBy: userId,
+      }),
+    );
+    return {
+      id: asset.id,
+      mime: asset.mime,
+      width: asset.width,
+      height: asset.height,
+    };
+  }
+
+  async streamAsset(
+    userId: string,
+    orgId: string,
+    projectId: string,
+    assetId: string,
+    res: Response,
+  ): Promise<void> {
+    const design = await this.requireDesign(userId, orgId, projectId);
+    if (!UUID_RE.test(assetId)) throw new NotFoundException('Image not found');
+    const asset = await this.assetRepo.findOne({
+      where: { id: assetId, designId: design.id },
+    });
+    if (!asset) throw new NotFoundException('Image not found');
+    const { stream } = await this.storage.getObjectStream(asset.objectKey);
+    res.setHeader('Content-Type', asset.mime);
+    res.setHeader('Content-Length', String(asset.sizeBytes));
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+    stream.pipe(res);
+  }
+}
