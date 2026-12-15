@@ -19,6 +19,7 @@ import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { DesignService } from './design.service';
 import { CreateDesignPageDto } from './dto/create-design-page.dto';
 import { SaveDesignDocDto } from './dto/save-design-doc.dto';
+import { UpdateDesignComponentDto } from './dto/update-design-component.dto';
 import { UpdateDesignPageDto } from './dto/update-design-page.dto';
 import { UpsertDesignDto } from './dto/upsert-design.dto';
 
@@ -109,6 +110,32 @@ export class DesignController {
     @Req() req: AuthRequest,
   ) {
     return this.service.saveDoc(req.user.id, orgId, projectId, pageId, dto);
+  }
+
+  @Get('components')
+  listComponents(
+    @Param('orgId') orgId: string,
+    @Param('projectId') projectId: string,
+    @Req() req: AuthRequest,
+  ) {
+    return this.service.listComponents(req.user.id, orgId, projectId);
+  }
+
+  @Patch('components/:componentId')
+  updateComponent(
+    @Param('orgId') orgId: string,
+    @Param('projectId') projectId: string,
+    @Param('componentId') componentId: string,
+    @Body() dto: UpdateDesignComponentDto,
+    @Req() req: AuthRequest,
+  ) {
+    return this.service.updateComponent(
+      req.user.id,
+      orgId,
+      projectId,
+      componentId,
+      dto,
+    );
   }
 
   @Post('assets')

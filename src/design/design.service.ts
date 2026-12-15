@@ -7,21 +7,26 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Response } from 'express';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, EntityManager, Repository } from 'typeorm';
 import { ProjectsService } from '../projects/projects.service';
 import { MinioStorageService } from '../storage/minio-storage.service';
 import { User } from '../users/user.entity';
 import {
   DESIGN_MAX_DOC_BYTES,
   detectImage,
+  extractMains,
+  findCycle,
   isVersionConflict,
+  splitComponentName,
   validateDesignDoc,
 } from './design-doc.util';
 import { CreateDesignPageDto } from './dto/create-design-page.dto';
 import { SaveDesignDocDto } from './dto/save-design-doc.dto';
+import { UpdateDesignComponentDto } from './dto/update-design-component.dto';
 import { UpdateDesignPageDto } from './dto/update-design-page.dto';
 import { UpsertDesignDto } from './dto/upsert-design.dto';
 import { ProjectDesignAsset } from './project-design-asset.entity';
+import { ProjectDesignComponent } from './project-design-component.entity';
 import { ProjectDesignPage } from './project-design-page.entity';
 import { ProjectDesign } from './project-design.entity';
 
@@ -47,6 +52,17 @@ const pageOut = (p: ProjectDesignPage, withDoc: boolean) => ({
   ...(withDoc ? { doc: p.doc } : {}),
 });
 
+const componentOut = (c: ProjectDesignComponent) => ({
+  id: c.id,
+  name: c.name,
+  path: c.path,
+  main_page_id: c.mainPageId,
+  main_node_id: c.mainNodeId,
+  tree: c.tree,
+  deleted_at: c.deletedAt,
+  updated_at: c.updatedAt,
+});
+
 const requireName = (value: string, label: string): string => {
   const trimmed = value.trim();
   if (!trimmed) throw new BadRequestException(`${label} is required`);
@@ -62,6 +78,8 @@ export class DesignService {
     private readonly pageRepo: Repository<ProjectDesignPage>,
     @InjectRepository(ProjectDesignAsset)
     private readonly assetRepo: Repository<ProjectDesignAsset>,
+    @InjectRepository(ProjectDesignComponent)
+    private readonly componentRepo: Repository<ProjectDesignComponent>,
     @InjectRepository(User)
     private readonly userRepo: Repository<User>,
     private readonly dataSource: DataSource,
@@ -253,8 +271,87 @@ export class DesignService {
       page.version += 1;
       page.updatedBy = userId;
       const saved = await manager.save(page);
+      await this.syncComponents(manager, design.id, pageId, dto.doc);
       return { version: saved.version, updated_at: saved.updatedAt };
     });
+  }
+
+  /**
+   * BR-DESIGN-07: component snapshots are written only here, inside the page
+   * save transaction. BR-DESIGN-08: a cycle rolls back the whole save.
+   */
+  private async syncComponents(
+    manager: EntityManager,
+    designId: string,
+    pageId: string,
+    doc: unknown,
+  ): Promise<void> {
+    const mains = extractMains(doc);
+    const seen = new Set<string>();
+    for (const m of mains) {
+      if (seen.has(m.id)) {
+        throw new BadRequestException(
+          'Each main component can only appear once.',
+        );
+      }
+      seen.add(m.id);
+    }
+    const existing = await manager.find(ProjectDesignComponent, {
+      where: { designId },
+    });
+    const byId = new Map(existing.map((c) => [c.id, c]));
+    for (const m of mains) {
+      const row = byId.get(m.id);
+      if (!row && (await manager.findOne(ProjectDesignComponent, { where: { id: m.id } }))) {
+        throw new BadRequestException('This component belongs to another design.');
+      }
+      const { path, name } = splitComponentName(m.name);
+      const next = row ?? manager.create(ProjectDesignComponent, { id: m.id, designId });
+      next.name = name || 'Component';
+      next.path = path;
+      next.mainPageId = pageId;
+      next.mainNodeId = m.nodeId;
+      next.tree = m.tree;
+      next.deletedAt = null;
+      byId.set(m.id, await manager.save(next));
+    }
+    for (const row of existing) {
+      if (row.mainPageId === pageId && !seen.has(row.id) && !row.deletedAt) {
+        row.deletedAt = new Date();
+        await manager.save(row);
+      }
+    }
+    const cycle = findCycle([...byId.values()]);
+    if (cycle) {
+      throw new BadRequestException("A component can't contain a copy of itself.");
+    }
+  }
+
+  async listComponents(userId: string, orgId: string, projectId: string) {
+    const design = await this.requireDesign(userId, orgId, projectId);
+    const rows = await this.componentRepo.find({
+      where: { designId: design.id },
+      order: { path: 'ASC', name: 'ASC' },
+    });
+    return rows.map(componentOut);
+  }
+
+  async updateComponent(
+    userId: string,
+    orgId: string,
+    projectId: string,
+    componentId: string,
+    dto: UpdateDesignComponentDto,
+  ) {
+    const design = await this.requireDesign(userId, orgId, projectId);
+    if (!UUID_RE.test(componentId)) throw new NotFoundException('Component not found');
+    const row = await this.componentRepo.findOne({
+      where: { id: componentId, designId: design.id },
+    });
+    if (!row) throw new NotFoundException('Component not found');
+    if (dto.name !== undefined) row.name = requireName(dto.name, 'Name');
+    if (dto.path !== undefined) row.path = dto.path.trim();
+    return componentOut(await this.componentRepo.save(row));
   }
 
   async uploadAsset(
