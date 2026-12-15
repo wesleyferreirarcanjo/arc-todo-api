@@ -2,7 +2,10 @@ export const DESIGN_MAX_NODES = 5000;
 export const DESIGN_MAX_DEPTH = 20;
 export const DESIGN_MAX_DOC_BYTES = 5 * 1024 * 1024;
 
-const NODE_TYPES = ['board', 'rect', 'ellipse', 'text', 'image', 'group'];
+const NODE_TYPES = ['board', 'rect', 'ellipse', 'text', 'image', 'group', 'path', 'bool'];
+const BOOL_OPS = ['union', 'difference', 'intersection', 'exclude'];
+const BOOL_CHILD_TYPES = ['rect', 'ellipse', 'path', 'bool'];
+const PATH_D_RE = /^[MLCZmlcz0-9eE.,\s-]+$/;
 const HEX_RE = /^#[0-9a-fA-F]{6}$/;
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -75,9 +78,9 @@ function checkNode(n: unknown, depth: number, state: { count: number }): string 
     (Array.isArray(r) && r.length === 4 && r.every((v) => isNum(v) && v >= 0));
   if (!okRadius) return `${at} has an invalid radius.`;
 
-  const container = type === 'board' || type === 'group';
+  const container = type === 'board' || type === 'group' || type === 'bool';
   if (n.children !== undefined && !container) {
-    return `${at} cannot have children. Only boards and groups can.`;
+    return `${at} cannot have children. Only boards, groups and boolean shapes can.`;
   }
   if (n.clip !== undefined && (type !== 'board' || typeof n.clip !== 'boolean')) {
     return `${at} has an invalid clip setting.`;
@@ -117,6 +120,44 @@ function checkNode(n: unknown, depth: number, state: { count: number }): string 
     }
   } else if (n.image !== undefined) {
     return `${at} cannot have image settings.`;
+  }
+
+  if (type === 'path') {
+    const p = n.path;
+    if (
+      !isObj(p) ||
+      typeof p.d !== 'string' ||
+      !PATH_D_RE.test(p.d) ||
+      !p.d.trimStart().startsWith('M')
+    ) {
+      return `Path node "${id}" has invalid path data. Use M, L, C and Z commands only.`;
+    }
+    if (typeof p.closed !== 'boolean') return `${at} has an invalid path closed flag.`;
+    if (p.fillRule !== 'nonzero' && p.fillRule !== 'evenodd') {
+      return `${at} has an invalid path fill rule.`;
+    }
+  } else if (n.path !== undefined) {
+    return `${at} cannot have path settings.`;
+  }
+
+  if (type === 'bool') {
+    const b = n.bool;
+    if (!isObj(b) || !BOOL_OPS.includes(b.op as string)) {
+      return `Boolean shape "${id}" has an invalid operation.`;
+    }
+    if (typeof b.d !== 'string' || (b.d !== '' && !PATH_D_RE.test(b.d))) {
+      return `Boolean shape "${id}" has invalid path data.`;
+    }
+    if (!Array.isArray(n.children) || n.children.length < 1) {
+      return `Boolean shape "${id}" needs at least one child shape.`;
+    }
+    for (const c of n.children) {
+      if (!isObj(c) || !BOOL_CHILD_TYPES.includes(c.type as string)) {
+        return 'Boolean shapes work with rectangles, ellipses and paths only.';
+      }
+    }
+  } else if (n.bool !== undefined) {
+    return `${at} cannot have boolean settings.`;
   }
 
   if (n.children !== undefined) {
@@ -272,6 +313,30 @@ if (require.main === module) {
   let deep: Obj = base('d0', 'group', { children: [] });
   for (let i = 1; i < 21; i += 1) deep = base(`d${i}`, 'group', { children: [deep] });
   assert(msg({ schema: 1, nodes: [deep] }).includes('depth'), 'depth 21');
+  const path = (d: string) => ({ d, closed: true, fillRule: 'nonzero' });
+  assert(
+    validateDesignDoc({ schema: 1, nodes: [base('p', 'path', { path: path('M 0 0 L 10 0 C 1 2 3 4 5 6 Z') })] }) === null,
+    'valid path',
+  );
+  assert(
+    msg({ schema: 1, nodes: [base('p', 'path', { path: path('Q 1 2') })] }).includes('path'),
+    'bad path d',
+  );
+  const rect = base('r1', 'rect');
+  assert(
+    validateDesignDoc({
+      schema: 1,
+      nodes: [base('bo', 'bool', { bool: { op: 'union', d: '' }, children: [rect] })],
+    }) === null,
+    'valid bool',
+  );
+  assert(
+    msg({
+      schema: 1,
+      nodes: [base('bo', 'bool', { bool: { op: 'union', d: '' }, children: [base('t', 'text', { text })] })],
+    }).includes('Boolean'),
+    'bool text child',
+  );
   assert(!isVersionConflict(3, 3), 'same version');
   assert(isVersionConflict(2, 3), 'older version');
 
