@@ -45,6 +45,7 @@
     "test:cloud": "npm run build && node dist/cloud/cloud.util.js",
     "test:control-machines": "npm run build && node dist/control/machine-token.util.js",
     "test:devices": "npm run build && node dist/devices/device.util.js",
+    "test:design-system": "npm run build && node dist/design-system/design-system.util.js",
     "test:video-edit-state": "npm run build && node dist/videos/video-edit-state.util.js"
   },
   "dependencies": {
