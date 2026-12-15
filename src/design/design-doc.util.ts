@@ -25,6 +25,74 @@ export function isVersionConflict(
   return baseVersion !== currentVersion;
 }
 
+const FLEX_DIRS = ['row', 'row-reverse', 'column', 'column-reverse'];
+const FLEX_ALIGN = ['start', 'center', 'end', 'stretch'];
+const FLEX_JUSTIFY = ['start', 'center', 'end', 'space-between', 'space-around', 'space-evenly'];
+const FLEX_CONTENT = ['start', 'center', 'end', 'space-between', 'stretch'];
+const TRACK_KINDS = ['fixed', 'fr', 'auto', 'percent'];
+const SIZING = ['fixed', 'fill', 'hug'];
+const ALIGN_SELF = ['auto', 'start', 'center', 'end', 'stretch'];
+const CONSTRAINT_H = ['left', 'right', 'left-right', 'center', 'scale'];
+const CONSTRAINT_V = ['top', 'bottom', 'top-bottom', 'center', 'scale'];
+
+const isGap = (g: unknown) =>
+  isObj(g) && isNum(g.row) && g.row >= 0 && isNum(g.column) && g.column >= 0;
+const isPadding = (p: unknown) =>
+  Array.isArray(p) && p.length === 4 && p.every((v) => isNum(v) && v >= 0);
+const isTrack = (t: unknown) =>
+  isObj(t) && TRACK_KINDS.includes(t.kind as string) && isNum(t.value) && t.value >= 0;
+
+function checkLayout(l: unknown, at: string): string | null {
+  if (!isObj(l) || (l.type !== 'flex' && l.type !== 'grid')) {
+    return `${at} has an invalid layout type. Use flex or grid.`;
+  }
+  if (!isGap(l.gap)) return `${at} has an invalid layout gap.`;
+  if (!isPadding(l.padding)) return `${at} has invalid layout padding.`;
+  if (l.type === 'flex') {
+    if (!FLEX_DIRS.includes(l.direction as string)) return `${at} has an invalid layout direction.`;
+    if (typeof l.wrap !== 'boolean') return `${at} has an invalid layout wrap setting.`;
+    if (!FLEX_ALIGN.includes(l.alignItems as string)) return `${at} has an invalid layout alignment.`;
+    if (!FLEX_JUSTIFY.includes(l.justifyContent as string)) return `${at} has an invalid layout justify setting.`;
+    if (!FLEX_CONTENT.includes(l.alignContent as string)) return `${at} has an invalid layout align content.`;
+    return null;
+  }
+  for (const k of ['columns', 'rows']) {
+    const tracks = l[k];
+    if (!Array.isArray(tracks) || tracks.length === 0 || tracks.length > 50 || !tracks.every(isTrack)) {
+      return `${at} has invalid layout ${k}.`;
+    }
+  }
+  if (!FLEX_ALIGN.includes(l.justifyItems as string) || !FLEX_ALIGN.includes(l.alignItems as string)) {
+    return `${at} has an invalid layout item alignment.`;
+  }
+  return null;
+}
+
+function checkLayoutItem(li: unknown, at: string): string | null {
+  if (!isObj(li)) return `${at} has an invalid layout item.`;
+  if (!SIZING.includes(li.sizingH as string) || !SIZING.includes(li.sizingV as string)) {
+    return `${at} has an invalid sizing mode. Use fixed, fill or hug.`;
+  }
+  if (typeof li.absolute !== 'boolean') return `${at} has an invalid absolute position flag.`;
+  for (const k of ['minW', 'maxW', 'minH', 'maxH']) {
+    if (li[k] !== undefined && (!isNum(li[k]) || (li[k] as number) < 0)) return `${at} has an invalid ${k}.`;
+  }
+  if (li.alignSelf !== undefined && !ALIGN_SELF.includes(li.alignSelf as string)) {
+    return `${at} has an invalid align self.`;
+  }
+  const g = li.grid;
+  if (g !== undefined) {
+    if (!isObj(g)) return `${at} has an invalid grid cell.`;
+    for (const k of ['column', 'row', 'columnSpan', 'rowSpan']) {
+      const v = g[k];
+      if (!isNum(v) || !Number.isInteger(v) || v < 1) {
+        return `${at} has an invalid grid ${k}. Cell and span values start at 1 (span).`;
+      }
+    }
+  }
+  return null;
+}
+
 function checkNode(n: unknown, depth: number, state: { count: number }): string | null {
   if (!isObj(n)) return 'Every node must be an object.';
   const id = typeof n.id === 'string' && n.id ? n.id : null;
@@ -84,6 +152,31 @@ function checkNode(n: unknown, depth: number, state: { count: number }): string 
   }
   if (n.clip !== undefined && (type !== 'board' || typeof n.clip !== 'boolean')) {
     return `${at} has an invalid clip setting.`;
+  }
+
+  if (n.layout !== undefined) {
+    if (type !== 'board') return `${at} cannot have a layout. Only boards can.`;
+    const err = checkLayout(n.layout, at);
+    if (err) return err;
+  }
+  if (n.sizing !== undefined) {
+    const sz = n.sizing;
+    if (!isObj(sz) || !['fixed', 'hug'].includes(sz.h as string) || !['fixed', 'hug'].includes(sz.v as string)) {
+      return `${at} has an invalid board sizing.`;
+    }
+    if ((sz.h === 'hug' || sz.v === 'hug') && n.layout === undefined) {
+      return `${at} can only use Hug when it has a layout.`;
+    }
+  }
+  if (n.layoutItem !== undefined) {
+    const err = checkLayoutItem(n.layoutItem, at);
+    if (err) return err;
+  }
+  if (n.constraints !== undefined) {
+    const c = n.constraints;
+    if (!isObj(c) || !CONSTRAINT_H.includes(c.h as string) || !CONSTRAINT_V.includes(c.v as string)) {
+      return `${at} has invalid constraints.`;
+    }
   }
 
   if (type === 'text') {
@@ -337,6 +430,24 @@ if (require.main === module) {
     }).includes('Boolean'),
     'bool text child',
   );
+  const flex = {
+    type: 'flex', direction: 'row', wrap: false, gap: { row: 0, column: 16 },
+    padding: [24, 24, 24, 24], alignItems: 'start', justifyContent: 'start', alignContent: 'start',
+  };
+  const lay = (extra: Obj, kid: Obj = {}) => ({
+    schema: 1,
+    nodes: [base('b', 'board', { children: [base('r', 'rect', kid)], ...extra })],
+  });
+  assert(validateDesignDoc(lay({ layout: flex }, { layoutItem: { sizingH: 'fill', sizingV: 'fixed', absolute: false } })) === null, 'valid flex');
+  assert(msg(lay({ layout: { ...flex, type: 'stack' } })).includes('layout'), 'bad layout type');
+  assert(
+    msg(lay({ layout: flex }, { layoutItem: { sizingH: 'fixed', sizingV: 'fixed', absolute: false, grid: { column: 1, row: 1, columnSpan: 0, rowSpan: 1 } } })).includes('span'),
+    'span 0',
+  );
+  assert(msg(lay({ sizing: { h: 'fixed', v: 'hug' } })).includes('Hug'), 'hug without layout');
+  assert(validateDesignDoc(lay({ layout: flex, sizing: { h: 'fixed', v: 'hug' } })) === null, 'hug with layout');
+  assert(msg(lay({}, { constraints: { h: 'middle', v: 'top' } })).includes('constraints'), 'bad constraint');
+  assert(validateDesignDoc(lay({}, { constraints: { h: 'right', v: 'top' } })) === null, 'good constraint');
   assert(!isVersionConflict(3, 3), 'same version');
   assert(isVersionConflict(2, 3), 'older version');
 
