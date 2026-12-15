@@ -9,7 +9,6 @@ import { ChatbotSetting } from '../chatbot-settings/chatbot-setting.entity';
 import { ProjectDiagram } from '../diagrams/project-diagram.entity';
 import { ProjectQaProfile } from '../qa-info/project-qa-profile.entity';
 import { ProjectWireframe } from '../wireframes/project-wireframe.entity';
-import { ProjectDesignBoardRevision } from '../design-system/project-design-board-revision.entity';
 import { ProjectDesign } from '../design/project-design.entity';
 import { ProjectDesignAsset } from '../design/project-design-asset.entity';
 import { ProjectDesignPage } from '../design/project-design-page.entity';
@@ -17,6 +16,8 @@ import { ProjectDesignComponent } from '../design/project-design-component.entit
 import { ProjectDesignBoard } from '../design-system/project-design-board.entity';
 import { ProjectDesignComment } from '../design-system/project-design-comment.entity';
 import { ProjectDesignSystem } from '../design-system/project-design-system.entity';
+import { ProjectDesignPageComment } from '../design/project-design-page-comment.entity';
+import { ProjectDesignVersion } from '../design/project-design-version.entity';
 import { ProjectNameSession } from '../name-sessions/project-name-session.entity';
 import { NameCandidateFeedback } from '../name-sessions/name-candidate-feedback.entity';
 import { McpToolSetting } from '../mcp-tools/mcp-tool-setting.entity';
@@ -68,7 +69,6 @@ export const entities = [
   ProjectDiagram,
   ProjectQaProfile,
   ProjectWireframe,
-  ProjectDesignSystem,
   ProjectDesign,
   ProjectDesignPage,
   ProjectDesignAsset,
@@ -76,6 +76,8 @@ export const entities = [
   ProjectDesignBoard,
   ProjectDesignBoardRevision,
   ProjectDesignComment,
+  ProjectDesignPageComment,
+  ProjectDesignVersion,
   ProjectNameSession,
   NameCandidateFeedback,
   McpToolSetting,

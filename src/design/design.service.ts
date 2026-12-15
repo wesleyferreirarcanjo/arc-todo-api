@@ -20,6 +20,8 @@ import {
   splitComponentName,
   validateDesignDoc,
 } from './design-doc.util';
+import { applyDesignOps } from './design-ops.util';
+import { ApplyDesignOpsDto, UploadBase64Dto } from './dto/design-extras.dto';
 import { CreateDesignPageDto } from './dto/create-design-page.dto';
 import { SaveDesignDocDto } from './dto/save-design-doc.dto';
 import { UpdateDesignComponentDto } from './dto/update-design-component.dto';
@@ -88,7 +90,7 @@ export class DesignService {
   ) {}
 
   /** Membership check, then the design (404 for page and asset routes). */
-  private async requireDesign(
+  async requireDesign(
     userId: string,
     orgId: string,
     projectId: string,
@@ -101,7 +103,7 @@ export class DesignService {
     return design;
   }
 
-  private async requirePage(
+  async requirePage(
     design: ProjectDesign,
     pageId: string,
   ): Promise<ProjectDesignPage> {
@@ -253,27 +255,99 @@ export class DesignService {
         lock: { mode: 'pessimistic_write' },
       });
       if (!page) throw new NotFoundException('Page not found');
-      if (isVersionConflict(dto.base_version, page.version)) {
-        const editor = page.updatedBy
-          ? await manager.findOne(User, {
-              where: { id: page.updatedBy },
-              select: ['id', 'username'],
-            })
-          : null;
-        throw new ConflictException({
-          message: 'This page changed somewhere else.',
-          current_version: page.version,
-          updated_by_name: editor?.username ?? null,
-          updated_at: page.updatedAt,
-        });
-      }
-      page.doc = dto.doc;
-      page.version += 1;
-      page.updatedBy = userId;
-      const saved = await manager.save(page);
-      await this.syncComponents(manager, design.id, pageId, dto.doc);
-      return { version: saved.version, updated_at: saved.updatedAt };
+      await this.assertFresh(manager, page, dto.base_version);
+      return this.commitDoc(manager, page, dto.doc, userId);
     });
+  }
+
+  /** Single write path for page content: every save, agent op and restore ends here. */
+  async commitDoc(
+    manager: EntityManager,
+    page: ProjectDesignPage,
+    doc: Record<string, unknown>,
+    userId: string,
+  ) {
+    page.doc = doc;
+    page.version += 1;
+    page.updatedBy = userId;
+    const saved = await manager.save(page);
+    await this.syncComponents(manager, page.designId, page.id, doc);
+    return { version: saved.version, updated_at: saved.updatedAt };
+  }
+
+  /** Throws 409 naming the last editor when baseVersion is stale. */
+  async assertFresh(
+    manager: EntityManager,
+    page: ProjectDesignPage,
+    baseVersion: number,
+  ): Promise<void> {
+    if (!isVersionConflict(baseVersion, page.version)) return;
+    const editor = page.updatedBy
+      ? await manager.findOne(User, {
+          where: { id: page.updatedBy },
+          select: ['id', 'username'],
+        })
+      : null;
+    throw new ConflictException({
+      message: 'This page changed somewhere else.',
+      current_version: page.version,
+      updated_by_name: editor?.username ?? null,
+      updated_at: page.updatedAt,
+    });
+  }
+
+  async applyOps(
+    userId: string,
+    orgId: string,
+    projectId: string,
+    pageId: string,
+    dto: ApplyDesignOpsDto,
+  ) {
+    const design = await this.requireDesign(userId, orgId, projectId);
+    await this.requirePage(design, pageId);
+    return this.dataSource.transaction(async (manager) => {
+      const page = await manager.findOne(ProjectDesignPage, {
+        where: { id: pageId, designId: design.id },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!page) throw new NotFoundException('Page not found');
+      await this.assertFresh(manager, page, dto.base_version);
+      const result = applyDesignOps(
+        page.doc as { schema: number; nodes: Record<string, unknown>[] },
+        dto.ops,
+        randomUUID,
+      );
+      if ('error' in result) throw new BadRequestException(result.error);
+      if (
+        Buffer.byteLength(JSON.stringify(result.doc)) > DESIGN_MAX_DOC_BYTES
+      ) {
+        throw new BadRequestException(
+          'This page is too large to save (5 MB max).',
+        );
+      }
+      const saved = await this.commitDoc(manager, page, result.doc, userId);
+      return { version: saved.version, created_ids: result.createdIds };
+    });
+  }
+
+  async uploadAssetBase64(
+    userId: string,
+    orgId: string,
+    projectId: string,
+    dto: UploadBase64Dto,
+  ) {
+    const data = dto.data_base64.replace(/^data:[^;]+;base64,/, '');
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(data) || data.length % 4 === 1) {
+      throw new BadRequestException('data_base64 is not valid base64.');
+    }
+    if (Math.floor((data.length * 3) / 4) > MAX_IMAGE_BYTES) {
+      throw new BadRequestException('Images must be 20 MB or smaller.');
+    }
+    const buffer = Buffer.from(data, 'base64');
+    return this.uploadAsset(userId, orgId, projectId, {
+      buffer,
+      size: buffer.length,
+    } as Express.Multer.File);
   }
 
   /**

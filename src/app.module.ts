@@ -11,7 +11,6 @@ import { DiagramsModule } from './diagrams/diagrams.module';
 import { QaInfoModule } from './qa-info/qa-info.module';
 import { QaQueueModule } from './qa-queue/qa-queue.module';
 import { VideosModule } from './videos/videos.module';
-import { DesignSystemModule } from './design-system/design-system.module';
 import { DesignModule } from './design/design.module';
 import { WireframesModule } from './wireframes/wireframes.module';
 import { NameSessionsModule } from './name-sessions/name-sessions.module';
@@ -58,7 +57,6 @@ import { UsersModule } from './users/users.module';
     QaInfoModule,
     QaQueueModule,
     WireframesModule,
-    DesignSystemModule,
     DesignModule,
     VideosModule,
     NameSessionsModule,

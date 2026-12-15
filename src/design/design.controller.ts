@@ -7,6 +7,7 @@ import {
   Patch,
   Post,
   Put,
+  Query,
   Req,
   Res,
   UploadedFile,
@@ -16,7 +17,18 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Request, Response } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { DesignCommentsService } from './design-comments.service';
+import { DesignVersionsService } from './design-versions.service';
 import { DesignService } from './design.service';
+import {
+  ApplyDesignOpsDto,
+  CreateDesignCommentDto,
+  CreateDesignVersionDto,
+  PatchDesignCommentDto,
+  ReplyDesignCommentDto,
+  RestoreDesignVersionDto,
+  UploadBase64Dto,
+} from './dto/design-extras.dto';
 import { CreateDesignPageDto } from './dto/create-design-page.dto';
 import { SaveDesignDocDto } from './dto/save-design-doc.dto';
 import { UpdateDesignComponentDto } from './dto/update-design-component.dto';
@@ -30,7 +42,11 @@ interface AuthRequest extends Request {
 @Controller('organizations/:orgId/projects/:projectId/design')
 @UseGuards(JwtAuthGuard)
 export class DesignController {
-  constructor(private readonly service: DesignService) {}
+  constructor(
+    private readonly service: DesignService,
+    private readonly comments: DesignCommentsService,
+    private readonly versions: DesignVersionsService,
+  ) {}
 
   @Get()
   get(
@@ -134,6 +150,121 @@ export class DesignController {
       orgId,
       projectId,
       componentId,
+      dto,
+    );
+  }
+
+  @Post('pages/:pageId/ops')
+  applyOps(
+    @Param('orgId') orgId: string,
+    @Param('projectId') projectId: string,
+    @Param('pageId') pageId: string,
+    @Body() dto: ApplyDesignOpsDto,
+    @Req() req: AuthRequest,
+  ) {
+    return this.service.applyOps(req.user.id, orgId, projectId, pageId, dto);
+  }
+
+  @Post('assets/base64')
+  uploadAssetBase64(
+    @Param('orgId') orgId: string,
+    @Param('projectId') projectId: string,
+    @Body() dto: UploadBase64Dto,
+    @Req() req: AuthRequest,
+  ) {
+    return this.service.uploadAssetBase64(req.user.id, orgId, projectId, dto);
+  }
+
+  @Get('comments')
+  listComments(
+    @Param('orgId') orgId: string,
+    @Param('projectId') projectId: string,
+    @Query('pageId') pageId: string | undefined,
+    @Query('status') status: string | undefined,
+    @Req() req: AuthRequest,
+  ) {
+    return this.comments.list(req.user.id, orgId, projectId, pageId, status);
+  }
+
+  @Post('comments')
+  createComment(
+    @Param('orgId') orgId: string,
+    @Param('projectId') projectId: string,
+    @Body() dto: CreateDesignCommentDto,
+    @Req() req: AuthRequest,
+  ) {
+    return this.comments.create(req.user.id, orgId, projectId, dto);
+  }
+
+  @Post('comments/:commentId/replies')
+  replyComment(
+    @Param('orgId') orgId: string,
+    @Param('projectId') projectId: string,
+    @Param('commentId') commentId: string,
+    @Body() dto: ReplyDesignCommentDto,
+    @Req() req: AuthRequest,
+  ) {
+    return this.comments.reply(req.user.id, orgId, projectId, commentId, dto);
+  }
+
+  @Patch('comments/:commentId')
+  patchComment(
+    @Param('orgId') orgId: string,
+    @Param('projectId') projectId: string,
+    @Param('commentId') commentId: string,
+    @Body() dto: PatchDesignCommentDto,
+    @Req() req: AuthRequest,
+  ) {
+    return this.comments.patch(req.user.id, orgId, projectId, commentId, dto);
+  }
+
+  @Get('pages/:pageId/versions')
+  listVersions(
+    @Param('orgId') orgId: string,
+    @Param('projectId') projectId: string,
+    @Param('pageId') pageId: string,
+    @Req() req: AuthRequest,
+  ) {
+    return this.versions.list(req.user.id, orgId, projectId, pageId);
+  }
+
+  @Post('pages/:pageId/versions')
+  createVersion(
+    @Param('orgId') orgId: string,
+    @Param('projectId') projectId: string,
+    @Param('pageId') pageId: string,
+    @Body() dto: CreateDesignVersionDto,
+    @Req() req: AuthRequest,
+  ) {
+    return this.versions.create(req.user.id, orgId, projectId, pageId, dto);
+  }
+
+  @Get('pages/:pageId/versions/:versionId')
+  getVersion(
+    @Param('orgId') orgId: string,
+    @Param('projectId') projectId: string,
+    @Param('pageId') pageId: string,
+    @Param('versionId') versionId: string,
+    @Req() req: AuthRequest,
+  ) {
+    return this.versions.get(req.user.id, orgId, projectId, pageId, versionId);
+  }
+
+  @Post('pages/:pageId/versions/:versionId/restore')
+  restoreVersion(
+    @Param('orgId') orgId: string,
+    @Param('projectId') projectId: string,
+    @Param('pageId') pageId: string,
+    @Param('versionId') versionId: string,
+    @Body() dto: RestoreDesignVersionDto,
+    @Req() req: AuthRequest,
+  ) {
+    return this.versions.restore(
+      req.user.id,
+      orgId,
+      projectId,
+      pageId,
+      versionId,
       dto,
     );
   }
