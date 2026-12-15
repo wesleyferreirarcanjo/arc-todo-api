@@ -1054,6 +1054,87 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     defaultEnabled: false,
     sortOrder: 176,
   },
+  {
+    key: 'get_design_system',
+    group: 'design_system',
+    displayName: 'Get design system',
+    description:
+      'Fetch the project\'s Design system (title, breakpoints, tokens_css, base_css) or null when none exists.',
+    defaultEnabled: true,
+    sortOrder: 200,
+  },
+  {
+    key: 'upsert_design_system',
+    group: 'design_system',
+    displayName: 'Upsert design system',
+    description:
+      'Create or update the project\'s Design system: title, breakpoints (1-8 widths, 240-3840), shared tokens_css and base_css.',
+    defaultEnabled: true,
+    sortOrder: 201,
+  },
+  {
+    key: 'list_design_boards',
+    group: 'design_system',
+    displayName: 'List design boards',
+    description:
+      'List component and page boards of the Design system (omits html); optional kind filter.',
+    defaultEnabled: true,
+    sortOrder: 202,
+  },
+  {
+    key: 'get_design_board',
+    group: 'design_system',
+    displayName: 'Get design board',
+    description:
+      'Fetch one design board including its html. Component boards hold <template data-variant="...">; pages use <arc-c name="<slug>" variant="..."></arc-c> and link with href="#page-<slug>".',
+    defaultEnabled: true,
+    sortOrder: 203,
+  },
+  {
+    key: 'create_design_board',
+    group: 'design_system',
+    displayName: 'Create design board',
+    description:
+      'Create a component or page board. Components hold <template data-variant="..."> blocks; pages reference them with <arc-c name="<slug>" variant="..."></arc-c> and link with href="#page-<slug>". Pages need status live|planned.',
+    defaultEnabled: true,
+    sortOrder: 204,
+  },
+  {
+    key: 'update_design_board',
+    group: 'design_system',
+    displayName: 'Update design board',
+    description:
+      'Update a design board (only provided fields are sent). Updating html keeps the previous version in History. Markup: <template data-variant> in components, <arc-c name variant> and href="#page-<slug>" in pages.',
+    defaultEnabled: true,
+    sortOrder: 205,
+  },
+  {
+    key: 'delete_design_board',
+    group: 'design_system',
+    displayName: 'Delete design board',
+    description:
+      'Delete a design board with its history and comments.',
+    defaultEnabled: true,
+    sortOrder: 206,
+  },
+  {
+    key: 'list_design_comments',
+    group: 'design_system',
+    displayName: 'List design comments',
+    description:
+      'List pinned design comments (board, breakpoint, position, body); defaults to open ones, optionally for one board.',
+    defaultEnabled: true,
+    sortOrder: 207,
+  },
+  {
+    key: 'resolve_design_comment',
+    group: 'design_system',
+    displayName: 'Resolve design comment',
+    description:
+      'Resolve a pinned design comment with a required reply (resolution_note) shown on the comment.',
+    defaultEnabled: true,
+    sortOrder: 208,
+  },
 ];
 
 export const MCP_TOOL_GROUPS = [
@@ -1069,6 +1150,7 @@ export const MCP_TOOL_GROUPS = [
   'observer',
   'metrics',
   'hub',
+  'design_system',
 ] as const;
 
 export type McpToolGroup = (typeof MCP_TOOL_GROUPS)[number];
