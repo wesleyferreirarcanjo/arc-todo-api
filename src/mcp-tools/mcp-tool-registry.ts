@@ -1172,11 +1172,20 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     sortOrder: 212,
   },
   {
+    key: 'list_project_product_maps',
+    group: 'product',
+    displayName: 'List project Product maps',
+    description:
+      'List a project\'s Product maps {items:[{id,name,revision,updatedAt}]}. A project holds one map per product it ships; records never cross maps.',
+    defaultEnabled: true,
+    sortOrder: 239,
+  },
+  {
     key: 'get_project_product',
     group: 'product',
     displayName: 'Get project Product',
     description:
-      'Read a project\'s Product explanations. Default is one page of the index {revision, items:[{id,kind,parentId,title,summary,links,hash}], next}; filter with q, kind or parent_id. Pass ids + fields (e.g. fields=["id","body"]) to read only the bodies you need. Never pages automatically.',
+      'Read one Product map of a project. Default is one page of the index {revision, name, items:[{id,kind,parentId,title,summary,links,hash}], next}; filter with q, kind or parent_id. Pass ids + fields (e.g. fields=["id","body"]) to read only the bodies you need. Never pages automatically.',
     defaultEnabled: true,
     sortOrder: 240,
   },
@@ -1185,9 +1194,17 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     group: 'product',
     displayName: 'Update project Product',
     description:
-      'Add or change Product records in one all-or-nothing batch. Send only changed, complete records with the base_revision you read. Reply: {revision, changedIds, unchangedCount}. A conflict names the current revision: read the affected ids again and retry; never resend the whole Product.',
+      'Add or change records of one Product map in one all-or-nothing batch; pass name to create the map. Send only changed, complete records with that map\'s base_revision. Reply: {revision, changedIds, unchangedCount}. A conflict names the current revision: read the affected ids again and retry; never resend the whole map.',
     defaultEnabled: true,
     sortOrder: 241,
+  },
+  {
+    key: 'delete_project_product_map',
+    group: 'product',
+    displayName: 'Delete project Product map',
+    description: 'Delete one Product map and every record in it. Cannot be undone.',
+    defaultEnabled: true,
+    sortOrder: 242,
   },
 ];
 

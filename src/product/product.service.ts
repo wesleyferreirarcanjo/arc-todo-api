@@ -36,6 +36,13 @@ const MAX_IDS = 50;
 const splitList = (v?: string) =>
   (v ?? '').split(',').map((s) => s.trim()).filter(Boolean);
 
+const MAP_ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
+function checkMapId(mapId: string): void {
+  if (!MAP_ID.test(mapId)) {
+    throw appError('VAL_REQUEST', 'Map id must be 1-63 lowercase letters, digits or hyphens.');
+  }
+}
+
 @Injectable()
 export class ProductService {
   constructor(
@@ -47,9 +54,33 @@ export class ProductService {
     private readonly projectsService: ProjectsService,
   ) {}
 
-  /** Paged index by default; ids + fields fetch exact records, body included only then. */
-  async read(userId: string, orgId: string, projectId: string, query: ProductQuery) {
+  /** Every Product map of the project, by name; no records. */
+  async listMaps(userId: string, orgId: string, projectId: string) {
     await this.projectsService.findOne(userId, orgId, projectId);
+    const maps = await this.productRepo.find({ where: { projectId }, order: { name: 'ASC' } });
+    return {
+      items: maps.map((m) => ({
+        id: m.mapId,
+        name: m.name,
+        revision: m.revision,
+        updatedAt: m.updatedAt,
+      })),
+    };
+  }
+
+  /** Deletes one map and all its records. */
+  async removeMap(userId: string, orgId: string, projectId: string, mapId: string) {
+    await this.projectsService.findOne(userId, orgId, projectId);
+    checkMapId(mapId);
+    const result = await this.productRepo.delete({ projectId, mapId });
+    if (!result.affected) throw appError('SYS_NOT_FOUND', `No Product map ${mapId} in this project.`);
+    return { deleted: mapId };
+  }
+
+  /** Paged index by default; ids + fields fetch exact records, body included only then. */
+  async read(userId: string, orgId: string, projectId: string, mapId: string, query: ProductQuery) {
+    await this.projectsService.findOne(userId, orgId, projectId);
+    checkMapId(mapId);
     const ids = splitList(query.ids);
     const fields = splitList(query.fields);
     if (ids.length > MAX_IDS) throw appError('VAL_REQUEST', `Ask for at most ${MAX_IDS} ids at once.`);
@@ -61,14 +92,14 @@ export class ProductService {
     }
     const limit = Math.min(Math.max(Number(query.limit) || 100, 1), 200);
 
-    const product = await this.productRepo.findOne({ where: { projectId } });
+    const product = await this.productRepo.findOne({ where: { projectId, mapId } });
     const revision = product?.revision ?? 0;
-    if (!product) return { revision, items: [], next: null };
+    if (!product) return { revision, name: null, items: [], next: null };
 
     const qb = this.recordRepo
       .createQueryBuilder('r')
       .select('r.id', 'id')
-      .where('r.project_id = :projectId', { projectId });
+      .where('r.project_id = :projectId AND r.map_id = :mapId', { projectId, mapId });
     for (const f of picked) if (f !== 'id') qb.addSelect(FIELD_COLUMNS[f], f);
     if (ids.length) qb.andWhere('r.id IN (:...ids)', { ids });
     if (query.kind) qb.andWhere('r.kind = :kind', { kind: query.kind });
@@ -91,39 +122,61 @@ export class ProductService {
       return out;
     });
     const next = rows.length > limit ? String(page[page.length - 1].id) : null;
-    return { revision, items, next };
+    return { revision, name: product.name, items, next };
   }
 
   /** Merge changed records in one transaction; a stale base or bad record changes nothing. */
-  async update(userId: string, orgId: string, projectId: string, dto: UpdateProductDto) {
+  async update(
+    userId: string,
+    orgId: string,
+    projectId: string,
+    mapId: string,
+    dto: UpdateProductDto,
+  ) {
     await this.projectsService.findOne(userId, orgId, projectId);
+    checkMapId(mapId);
+    const name = dto.name?.trim();
+    if (dto.name !== undefined && !name) throw appError('VAL_REQUEST', 'Map name cannot be empty.');
     return this.dataSource.transaction(async (manager) => {
-      // Serializes writers, including two first writes on an empty project.
+      // Serializes writers, including two first writes of one new map.
       await manager.query('SELECT id FROM projects WHERE id = $1 FOR UPDATE', [projectId]);
-      const product = await manager.findOne(ProjectProduct, { where: { projectId } });
+      const product = await manager.findOne(ProjectProduct, { where: { projectId, mapId } });
       const current = product?.revision ?? 0;
       if (dto.base_revision !== current) {
         throw appError(
           'SYS_CONFLICT',
-          `Product changed since your last read and is now at revision ${current}. Read the records you need again and retry.`,
+          `Product map ${mapId} changed since your last read and is now at revision ${current}. Read the records you need again and retry.`,
           { revision: current },
         );
       }
+      if (!product && !name) throw appError('VAL_REQUEST', `Give the new map ${mapId} a name.`);
       const existing = await manager
         .createQueryBuilder(ProductRecord, 'r')
         .select(['r.id', 'r.parentId', 'r.hash'])
-        .where('r.project_id = :projectId', { projectId })
+        .where('r.project_id = :projectId AND r.map_id = :mapId', { projectId, mapId })
         .getMany();
-      const plan = planProductPatch(existing, dto.upserts);
+      const plan = planProductPatch(existing, dto.upserts ?? []);
       if ('error' in plan) throw appError('VAL_REQUEST', plan.error);
       const { changed, unchangedIds } = plan.ok;
-      if (changed.length === 0) {
+      const renamed = !!name && name !== product?.name;
+      if (changed.length === 0 && !renamed) {
         return { revision: current, changedIds: [], unchangedCount: unchangedIds.length };
+      }
+      const revision = current + 1;
+      // The map row goes first: records reference it.
+      await manager.upsert(
+        ProjectProduct,
+        { projectId, mapId, name: name ?? product!.name, revision },
+        ['projectId', 'mapId'],
+      );
+      if (changed.length === 0) {
+        return { revision, changedIds: [], unchangedCount: unchangedIds.length };
       }
       await manager.upsert(
         ProductRecord,
         changed.map((r) => ({
           projectId,
+          mapId,
           id: r.id,
           kind: r.kind,
           parentId: r.parentId,
@@ -135,10 +188,8 @@ export class ProductService {
           searchText: r.searchText,
           updatedBy: userId,
         })) as QueryDeepPartialEntity<ProductRecord>[],
-        ['projectId', 'id'],
+        ['projectId', 'mapId', 'id'],
       );
-      const revision = current + 1;
-      await manager.upsert(ProjectProduct, { projectId, revision }, ['projectId']);
       return {
         revision,
         changedIds: changed.map((r) => r.id),
