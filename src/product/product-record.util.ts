@@ -197,10 +197,11 @@ function validateSource(v: unknown): void {
   if (!Number.isInteger(v.start_line) || (v.start_line as number) < 1) {
     throw new Error('body.source.start_line must be a line number');
   }
-  strList(v.lines, 'body.source.lines', 200, 400);
-  if (!Array.isArray(v.lines) || v.lines.length === 0) {
-    throw new Error('body.source.lines must hold the excerpt');
+  // Code excerpts keep their blank lines, so each line is any text, empty included.
+  if (!Array.isArray(v.lines) || v.lines.length === 0 || v.lines.length > 200) {
+    throw new Error('body.source.lines must hold the excerpt (at most 200 lines)');
   }
+  v.lines.forEach((s, i) => str(s ?? 0, `body.source.lines[${i}]`, 400));
   const start = v.start_line as number;
   const end = start + v.lines.length - 1;
   if (v.highlight !== undefined) {
@@ -453,6 +454,9 @@ if (require.main === module) {
     'error' in planProductPatch([], [{ ...src('a.ts'), body: { source: { path: 'a.ts', start_line: 10, lines: ['a'], highlight: [40] } } }]),
     'highlight outside excerpt rejected',
   );
+  const lines = (l: unknown[]) => ({ ...src('a.ts'), body: { source: { path: 'a.ts', start_line: 10, lines: l } } });
+  assert('ok' in planProductPatch([], [lines(['a', '', '  ', 'b'])]), 'blank excerpt lines accepted');
+  assert('error' in planProductPatch([], [lines(['a', null])]), 'non-text excerpt line rejected');
   const search = buildSearchText(okOf(normalizeUpsert(rec('f', { body: { limitations: ['RDAP timeout'], cases: [{ id: 'n', label: 'Normal', conditions: { rdap: 'available' }, decision: 'd', outcome: 'available' }] } }), 0)));
   assert(search.includes('rdap timeout') && search.includes('rdap'), 'limitations and conditions are searchable');
   assert(canonicalJson({ b: 1, a: [2, { d: 1, c: 2 }] }) === '{"a":[2,{"c":2,"d":1}],"b":1}', 'canonical json');
