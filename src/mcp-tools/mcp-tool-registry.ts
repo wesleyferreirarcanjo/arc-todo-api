@@ -1171,6 +1171,24 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     defaultEnabled: true,
     sortOrder: 212,
   },
+  {
+    key: 'get_project_product',
+    group: 'product',
+    displayName: 'Get project Product',
+    description:
+      'Read a project\'s Product explanations. Default is one page of the index {revision, items:[{id,kind,parentId,title,summary,links,hash}], next}; filter with q, kind or parent_id. Pass ids + fields (e.g. fields=["id","body"]) to read only the bodies you need. Never pages automatically.',
+    defaultEnabled: true,
+    sortOrder: 240,
+  },
+  {
+    key: 'update_project_product',
+    group: 'product',
+    displayName: 'Update project Product',
+    description:
+      'Add or change Product records in one all-or-nothing batch. Send only changed, complete records with the base_revision you read. Reply: {revision, changedIds, unchangedCount}. A conflict names the current revision: read the affected ids again and retry; never resend the whole Product.',
+    defaultEnabled: true,
+    sortOrder: 241,
+  },
 ];
 
 export const MCP_TOOL_GROUPS = [
@@ -1187,6 +1205,7 @@ export const MCP_TOOL_GROUPS = [
   'metrics',
   'hub',
   'design',
+  'product',
 ] as const;
 
 export type McpToolGroup = (typeof MCP_TOOL_GROUPS)[number];

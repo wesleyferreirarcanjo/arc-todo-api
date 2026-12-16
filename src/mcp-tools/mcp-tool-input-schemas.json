@@ -6430,5 +6430,245 @@
     "title": "SaveDesignVersionInput",
     "type": "object",
     "additionalProperties": false
+  },
+  "get_project_product": {
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Optional Arc Todo JWT when the HTTP connector drops Authorization (Grok/cloud). Same value as the arc_todo_token secret; Bearer prefix optional. Omit when mcp.json already sends Authorization.",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Organization UUID or slug. Optional when project is an acronym/slug.",
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Project UUID, acronym, slug, or name.",
+        "title": "Project Id"
+      },
+      "project": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Project acronym, slug, or name (e.g. arc).",
+        "title": "Project"
+      },
+      "q": {
+        "anyOf": [
+          {
+            "maxLength": 200,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Search titles, summaries, terms, rules, cases and limitations. Bodies are never returned by search.",
+        "title": "Q"
+      },
+      "kind": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "concept | module | feature | technical_concept | implementation | rule | okf | glossary | image",
+        "title": "Kind"
+      },
+      "parent_id": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Only direct children of this record id.",
+        "title": "Parent Id"
+      },
+      "ids": {
+        "anyOf": [
+          {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Exact record ids (max 50). Required to read body.",
+        "title": "Ids"
+      },
+      "fields": {
+        "anyOf": [
+          {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Fields to return: id, kind, parentId, title, summary, links, hash, body, updatedAt. Default is the index without body.",
+        "title": "Fields"
+      },
+      "cursor": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "next value from the previous page.",
+        "title": "Cursor"
+      },
+      "limit": {
+        "anyOf": [
+          {
+            "maximum": 200,
+            "minimum": 1,
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Page size (1-200, default 100).",
+        "title": "Limit"
+      }
+    },
+    "title": "GetProjectProductInput",
+    "type": "object",
+    "additionalProperties": false
+  },
+  "update_project_product": {
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Optional Arc Todo JWT when the HTTP connector drops Authorization (Grok/cloud). Same value as the arc_todo_token secret; Bearer prefix optional. Omit when mcp.json already sends Authorization.",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Organization UUID or slug. Optional when project is an acronym/slug.",
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Project UUID, acronym, slug, or name.",
+        "title": "Project Id"
+      },
+      "project": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Project acronym, slug, or name (e.g. arc).",
+        "title": "Project"
+      },
+      "base_revision": {
+        "description": "revision from your last read (0 for an empty Product).",
+        "minimum": 0,
+        "title": "Base Revision",
+        "type": "integer"
+      },
+      "upserts": {
+        "description": "Complete changed records {id, kind, parentId, title, summary, links, body}. Omitted records stay as they are; identical records are skipped.",
+        "items": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "maxItems": 100,
+        "minItems": 1,
+        "title": "Upserts",
+        "type": "array"
+      }
+    },
+    "required": [
+      "base_revision",
+      "upserts"
+    ],
+    "title": "UpdateProjectProductInput",
+    "type": "object",
+    "additionalProperties": false
   }
 }

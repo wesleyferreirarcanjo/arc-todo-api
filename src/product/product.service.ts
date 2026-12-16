@@ -105,7 +105,7 @@ export class ProductService {
       if (dto.base_revision !== current) {
         throw appError(
           'SYS_CONFLICT',
-          'Product changed since your last read. Read the records you need again and retry.',
+          `Product changed since your last read and is now at revision ${current}. Read the records you need again and retry.`,
           { revision: current },
         );
       }
