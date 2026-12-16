@@ -133,8 +133,16 @@ export class DesignController {
     @Param('orgId') orgId: string,
     @Param('projectId') projectId: string,
     @Req() req: AuthRequest,
+    @Query('include') include?: string,
+    @Query('ids') ids?: string,
   ) {
-    return this.service.listComponents(req.user.id, orgId, projectId);
+    return this.service.listComponents(
+      req.user.id,
+      orgId,
+      projectId,
+      include,
+      ids,
+    );
   }
 
   @Patch('components/:componentId')

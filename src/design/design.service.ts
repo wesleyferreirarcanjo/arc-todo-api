@@ -7,7 +7,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Response } from 'express';
-import { DataSource, EntityManager, Repository } from 'typeorm';
+import { DataSource, EntityManager, In, IsNull, Repository } from 'typeorm';
 import { ProjectsService } from '../projects/projects.service';
 import { MinioStorageService } from '../storage/minio-storage.service';
 import { User } from '../users/user.entity';
@@ -401,8 +401,40 @@ export class DesignService {
     }
   }
 
-  async listComponents(userId: string, orgId: string, projectId: string) {
+  async listComponents(
+    userId: string,
+    orgId: string,
+    projectId: string,
+    include?: unknown,
+    ids?: unknown,
+  ) {
     const design = await this.requireDesign(userId, orgId, projectId);
+    if (ids !== undefined) {
+      const wanted = typeof ids === 'string' ? ids.split(',') : [];
+      if (
+        include !== undefined ||
+        !wanted.length ||
+        wanted.length > 50 ||
+        !wanted.every((id) => UUID_RE.test(id))
+      ) {
+        throw new BadRequestException('ids must be 1 to 50 component ids.');
+      }
+      const chosen = await this.componentRepo.find({
+        where: { designId: design.id, id: In(wanted), deletedAt: IsNull() },
+        order: { path: 'ASC', name: 'ASC' },
+      });
+      return chosen.map(componentOut);
+    }
+    if (include === 'summary') {
+      return this.componentRepo.find({
+        select: { id: true, name: true, path: true, updatedAt: true },
+        where: { designId: design.id, deletedAt: IsNull() },
+        order: { path: 'ASC', name: 'ASC' },
+      });
+    }
+    if (include !== undefined) {
+      throw new BadRequestException('include must be summary.');
+    }
     const rows = await this.componentRepo.find({
       where: { designId: design.id },
       order: { path: 'ASC', name: 'ASC' },

@@ -6,6 +6,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
@@ -49,12 +50,17 @@ export class WireframesController {
     @Param('projectId') projectId: string,
     @Param('wireframeId') wireframeId: string,
     @Req() req: AuthRequest,
+    @Query('include') include?: string,
+    @Query('q') q?: string,
+    @Query('start') start?: string,
+    @Query('limit') limit?: string,
   ) {
-    return this.wireframesService.findOne(
+    return this.wireframesService.read(
       req.user.id,
       orgId,
       projectId,
       wireframeId,
+      { include, q, start, limit },
     );
   }
 

@@ -555,6 +555,22 @@ export const APP_ERRORS = {
     message: 'That wireframe HTML could not be saved. Check the markup and try again.',
   },
 
+  WIRE_STALE_REVISION: {
+    code: 'ERR-ARC-WIRE-04',
+    status: HttpStatus.CONFLICT,
+    message: 'This wireframe changed since you read it. Read it again and retry.',
+  },
+  WIRE_EDIT_REJECTED: {
+    code: 'ERR-ARC-WIRE-05',
+    status: HttpStatus.BAD_REQUEST,
+    message: 'That wireframe edit could not be applied.',
+  },
+  WIRE_READ_OPTIONS: {
+    code: 'ERR-ARC-WIRE-06',
+    status: HttpStatus.BAD_REQUEST,
+    message: 'Those wireframe read options are not valid.',
+  },
+
   VIDEO_TITLE_REQUIRED: {
     code: 'ERR-ARC-VIDEO-01',
     status: HttpStatus.BAD_REQUEST,
