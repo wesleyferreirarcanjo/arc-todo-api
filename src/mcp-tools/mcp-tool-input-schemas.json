@@ -6485,6 +6485,12 @@
         "description": "Project acronym, slug, or name (e.g. arc).",
         "title": "Project"
       },
+      "map_id": {
+        "description": "Product map id inside the project (e.g. cloud). list_project_product_maps lists them.",
+        "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+        "title": "Map Id",
+        "type": "string"
+      },
       "q": {
         "anyOf": [
           {
@@ -6587,9 +6593,11 @@
         "title": "Limit"
       }
     },
+    "required": [
+      "map_id"
+    ],
     "title": "GetProjectProductInput",
-    "type": "object",
-    "additionalProperties": false
+    "type": "object"
   },
   "update_project_product": {
     "properties": {
@@ -6645,11 +6653,32 @@
         "description": "Project acronym, slug, or name (e.g. arc).",
         "title": "Project"
       },
+      "map_id": {
+        "description": "Product map id inside the project (e.g. cloud). list_project_product_maps lists them.",
+        "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+        "title": "Map Id",
+        "type": "string"
+      },
       "base_revision": {
-        "description": "revision from your last read (0 for an empty Product).",
+        "description": "revision of this map from your last read (0 for a new map).",
         "minimum": 0,
         "title": "Base Revision",
         "type": "integer"
+      },
+      "name": {
+        "anyOf": [
+          {
+            "maxLength": 80,
+            "minLength": 1,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Map display name. Required to create a map; renames an existing one.",
+        "title": "Name"
       },
       "upserts": {
         "description": "Complete changed records {id, kind, parentId, title, summary, links, body}. Omitted records stay as they are; identical records are skipped.",
@@ -6658,17 +6687,140 @@
           "type": "object"
         },
         "maxItems": 100,
-        "minItems": 1,
         "title": "Upserts",
         "type": "array"
       }
     },
     "required": [
-      "base_revision",
-      "upserts"
+      "map_id",
+      "base_revision"
     ],
     "title": "UpdateProjectProductInput",
-    "type": "object",
-    "additionalProperties": false
+    "type": "object"
+  },
+  "list_project_product_maps": {
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Optional Arc Todo JWT when the HTTP connector drops Authorization (Grok/cloud). Same value as the arc_todo_token secret; Bearer prefix optional. Omit when mcp.json already sends Authorization.",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Organization UUID or slug. Optional when project is an acronym/slug.",
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Project UUID, acronym, slug, or name.",
+        "title": "Project Id"
+      },
+      "project": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Project acronym, slug, or name (e.g. arc).",
+        "title": "Project"
+      }
+    },
+    "title": "ProductProjectInput",
+    "type": "object"
+  },
+  "delete_project_product_map": {
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Optional Arc Todo JWT when the HTTP connector drops Authorization (Grok/cloud). Same value as the arc_todo_token secret; Bearer prefix optional. Omit when mcp.json already sends Authorization.",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Organization UUID or slug. Optional when project is an acronym/slug.",
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Project UUID, acronym, slug, or name.",
+        "title": "Project Id"
+      },
+      "project": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Project acronym, slug, or name (e.g. arc).",
+        "title": "Project"
+      },
+      "map_id": {
+        "description": "Product map id inside the project (e.g. cloud). list_project_product_maps lists them.",
+        "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+        "title": "Map Id",
+        "type": "string"
+      }
+    },
+    "required": [
+      "map_id"
+    ],
+    "title": "DeleteProjectProductMapInput",
+    "type": "object"
   }
 }

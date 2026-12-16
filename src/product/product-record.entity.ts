@@ -3,23 +3,28 @@ import {
   Entity,
   JoinColumn,
   ManyToOne,
-  OneToOne,
   PrimaryColumn,
   UpdateDateColumn,
 } from 'typeorm';
 import { Project } from '../projects/project.entity';
 import type { ProductLink } from './product-record.util';
 
-/** One row per project: the Product revision every conditional write checks. */
+/** One named Product map of a project; its revision is what every conditional write checks. */
 @Entity('project_products')
 export class ProjectProduct {
   @PrimaryColumn({ name: 'project_id', type: 'uuid' })
   projectId: string;
 
+  @PrimaryColumn({ name: 'map_id', type: 'text' })
+  mapId: string;
+
+  @Column({ type: 'text' })
+  name: string;
+
   @Column({ type: 'integer', default: 0 })
   revision: number;
 
-  @OneToOne(() => Project, { onDelete: 'CASCADE' })
+  @ManyToOne(() => Project, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'project_id' })
   project: Project;
 
@@ -27,11 +32,14 @@ export class ProjectProduct {
   updatedAt: Date;
 }
 
-/** A Product record keyed by a stable, project-local id. */
+/** A Product record keyed by a stable, map-local id. */
 @Entity('project_product_records')
 export class ProductRecord {
   @PrimaryColumn({ name: 'project_id', type: 'uuid' })
   projectId: string;
+
+  @PrimaryColumn({ name: 'map_id', type: 'text' })
+  mapId: string;
 
   @PrimaryColumn({ type: 'text' })
   id: string;
