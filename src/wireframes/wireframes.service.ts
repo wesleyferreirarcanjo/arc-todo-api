@@ -10,6 +10,29 @@ import {
 import { CreateProjectWireframeDto } from './dto/create-project-wireframe.dto';
 import { UpdateProjectWireframeDto } from './dto/update-project-wireframe.dto';
 import { ProjectWireframe } from './project-wireframe.entity';
+import {
+  applyWireframeEdits,
+  WireframeEditError,
+  wireframeOutline,
+  wireframeRevision,
+  wireframeSlice,
+} from './wireframe-edits.util';
+
+export interface WireframeReadOptions {
+  include?: unknown;
+  q?: unknown;
+  start?: unknown;
+  limit?: unknown;
+}
+
+/** Query values arrive as strings (or arrays when repeated). */
+function queryInt(value: unknown): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || !/^\d{1,9}$/.test(value)) {
+    throw appError('WIRE_READ_OPTIONS');
+  }
+  return Number(value);
+}
 
 export type ProjectWireframeSummary = Pick<
   ProjectWireframe,
@@ -93,23 +116,101 @@ export class WireframesService {
     return wireframe;
   }
 
+  async read(
+    userId: string,
+    orgId: string,
+    projectId: string,
+    wireframeId: string,
+    options: WireframeReadOptions,
+  ) {
+    const wireframe = await this.findOne(userId, orgId, projectId, wireframeId);
+    const { include, q } = options;
+    if (include === undefined) return wireframe;
+
+    const { id, title, html } = wireframe;
+    const revision = wireframeRevision(html);
+    if (include === 'outline') {
+      return { id, title, revision, length: html.length, ...wireframeOutline(html) };
+    }
+    if (include !== 'slice' || (q !== undefined && typeof q !== 'string')) {
+      throw appError('WIRE_READ_OPTIONS');
+    }
+    return {
+      revision,
+      ...wireframeSlice(html, {
+        q,
+        start: queryInt(options.start),
+        limit: queryInt(options.limit),
+      }),
+    };
+  }
+
   async update(
     userId: string,
     orgId: string,
     projectId: string,
     wireframeId: string,
     dto: UpdateProjectWireframeDto,
-  ): Promise<ProjectWireframe> {
-    const wireframe = await this.findOne(userId, orgId, projectId, wireframeId);
-
-    if (dto.title !== undefined) {
-      wireframe.title = this.requireTitle(dto.title);
+  ) {
+    const { edits, base_revision: base } = dto;
+    if (edits && (dto.html !== undefined || !base)) {
+      throw appError(
+        'WIRE_EDIT_REJECTED',
+        'Send edits with base_revision and without html.',
+      );
     }
-    if (dto.html !== undefined) {
-      wireframe.html = this.requireHtml(dto.html);
-    }
+    await this.projectsService.findOne(userId, orgId, projectId);
+    const title =
+      dto.title === undefined ? undefined : this.requireTitle(dto.title);
+    const html =
+      dto.html === undefined ? undefined : this.requireHtml(dto.html);
+    const where = { id: wireframeId, projectId };
 
-    return this.wireframeRepository.save(wireframe);
+    return this.wireframeRepository.manager.transaction(async (manager) => {
+      const repo = manager.getRepository(ProjectWireframe);
+      const current = await repo.findOne({
+        where,
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!current) {
+        throw appError('WIRE_NOT_FOUND');
+      }
+      if (base) {
+        const revision = wireframeRevision(current.html);
+        if (revision !== base) {
+          throw appError('WIRE_STALE_REVISION', undefined, { revision });
+        }
+      }
+
+      let nextHtml = html;
+      if (edits) {
+        try {
+          nextHtml = applyWireframeEdits(current.html, edits);
+        } catch (err) {
+          if (!(err instanceof WireframeEditError)) throw err;
+          throw appError('WIRE_EDIT_REJECTED', err.message);
+        }
+      }
+
+      const patch: { title?: string; html?: string } = {};
+      if (title !== undefined && title !== current.title) patch.title = title;
+      if (nextHtml !== undefined && nextHtml !== current.html) {
+        patch.html = nextHtml;
+      }
+      const changed = Object.keys(patch).length > 0;
+      if (changed) await repo.update(where, patch);
+
+      if (edits) {
+        const stored = nextHtml as string;
+        return {
+          id: current.id,
+          revision: wireframeRevision(stored),
+          changed,
+          length: stored.length,
+        };
+      }
+      return changed ? repo.findOneOrFail({ where }) : current;
+    });
   }
 
   async remove(

@@ -2185,6 +2185,19 @@
   },
   "get_project_wireframe": {
     "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Optional Arc Todo JWT when the HTTP connector drops Authorization (Grok/cloud). Same value as the arc_todo_token secret; Bearer prefix optional. Omit when mcp.json already sends Authorization.",
+        "title": "Arc Todo Token"
+      },
       "organization_id": {
         "description": "Organization UUID",
         "title": "Organization Id",
@@ -2200,9 +2213,13 @@
         "title": "Wireframe Id",
         "type": "string"
       },
-      "arc_todo_token": {
+      "include": {
         "anyOf": [
           {
+            "enum": [
+              "outline",
+              "slice"
+            ],
             "type": "string"
           },
           {
@@ -2210,8 +2227,52 @@
           }
         ],
         "default": null,
-        "description": "Optional Arc Todo JWT when the HTTP connector drops Authorization (Grok/cloud). Same value as the arc_todo_token secret; Bearer prefix optional. Omit when mcp.json already sends Authorization.",
-        "title": "Arc Todo Token"
+        "description": "outline: title, revision, length, screen ids and block names. slice: a bounded excerpt. Omit for the full HTML document.",
+        "title": "Include"
+      },
+      "q": {
+        "anyOf": [
+          {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "slice only: literal text to find",
+        "title": "Q"
+      },
+      "start": {
+        "anyOf": [
+          {
+            "minimum": 0,
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "slice only: offset to read or search from (the previous next)",
+        "title": "Start"
+      },
+      "limit": {
+        "anyOf": [
+          {
+            "maximum": 4096,
+            "minimum": 1,
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "slice only: excerpt size in characters (default 1200)",
+        "title": "Limit"
       }
     },
     "required": [
@@ -2277,7 +2338,43 @@
     "additionalProperties": false
   },
   "update_project_wireframe": {
+    "$defs": {
+      "WireframeEdit": {
+        "properties": {
+          "before": {
+            "description": "Literal text that occurs exactly once in the HTML",
+            "minLength": 1,
+            "title": "Before",
+            "type": "string"
+          },
+          "after": {
+            "description": "Replacement text",
+            "title": "After",
+            "type": "string"
+          }
+        },
+        "required": [
+          "before",
+          "after"
+        ],
+        "title": "WireframeEdit",
+        "type": "object"
+      }
+    },
     "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Optional Arc Todo JWT when the HTTP connector drops Authorization (Grok/cloud). Same value as the arc_todo_token secret; Bearer prefix optional. Omit when mcp.json already sends Authorization.",
+        "title": "Arc Todo Token"
+      },
       "organization_id": {
         "description": "Organization UUID",
         "title": "Organization Id",
@@ -2319,9 +2416,10 @@
         "description": "HTML document (inline CSS/JS; may contain several #page- sections)",
         "title": "Html"
       },
-      "arc_todo_token": {
+      "base_revision": {
         "anyOf": [
           {
+            "pattern": "^[0-9a-f]{64}$",
             "type": "string"
           },
           {
@@ -2329,8 +2427,26 @@
           }
         ],
         "default": null,
-        "description": "Optional Arc Todo JWT when the HTTP connector drops Authorization (Grok/cloud). Same value as the arc_todo_token secret; Bearer prefix optional. Omit when mcp.json already sends Authorization.",
-        "title": "Arc Todo Token"
+        "description": "Revision from an outline or slice read; required with edits",
+        "title": "Base Revision"
+      },
+      "edits": {
+        "anyOf": [
+          {
+            "items": {
+              "$ref": "#/$defs/WireframeEdit"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Small replacements applied all-or-nothing. Cannot be sent with html.",
+        "title": "Edits"
       }
     },
     "required": [
@@ -2344,6 +2460,19 @@
   },
   "delete_project_wireframe": {
     "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Optional Arc Todo JWT when the HTTP connector drops Authorization (Grok/cloud). Same value as the arc_todo_token secret; Bearer prefix optional. Omit when mcp.json already sends Authorization.",
+        "title": "Arc Todo Token"
+      },
       "organization_id": {
         "description": "Organization UUID",
         "title": "Organization Id",
@@ -2358,19 +2487,6 @@
         "description": "Project wireframe UUID",
         "title": "Wireframe Id",
         "type": "string"
-      },
-      "arc_todo_token": {
-        "anyOf": [
-          {
-            "type": "string"
-          },
-          {
-            "type": "null"
-          }
-        ],
-        "default": null,
-        "description": "Optional Arc Todo JWT when the HTTP connector drops Authorization (Grok/cloud). Same value as the arc_todo_token secret; Bearer prefix optional. Omit when mcp.json already sends Authorization.",
-        "title": "Arc Todo Token"
       }
     },
     "required": [
@@ -2378,7 +2494,7 @@
       "project_id",
       "wireframe_id"
     ],
-    "title": "GetProjectWireframeInput",
+    "title": "ProjectWireframeScopeInput",
     "type": "object",
     "additionalProperties": false
   },
@@ -6026,13 +6142,45 @@
         "description": "Project UUID",
         "title": "Project Id",
         "type": "string"
+      },
+      "include": {
+        "anyOf": [
+          {
+            "const": "summary",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "summary: ids, paths, names and change stamps of active components, without trees",
+        "title": "Include"
+      },
+      "ids": {
+        "anyOf": [
+          {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Return only these components, with their trees",
+        "title": "Ids"
       }
     },
     "required": [
       "organization_id",
       "project_id"
     ],
-    "title": "DesignProjectInput",
+    "title": "ListDesignComponentsInput",
     "type": "object",
     "additionalProperties": false
   },
