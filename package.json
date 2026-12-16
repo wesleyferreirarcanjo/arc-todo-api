@@ -46,7 +46,8 @@
     "test:cloud": "npm run build && node dist/cloud/cloud.util.js",
     "test:control-machines": "npm run build && node dist/control/machine-token.util.js",
     "test:devices": "npm run build && node dist/devices/device.util.js",
-    "test:video-edit-state": "npm run build && node dist/videos/video-edit-state.util.js"
+    "test:video-edit-state": "npm run build && node dist/videos/video-edit-state.util.js",
+    "test:product": "npm run build && node dist/product/product-record.util.js"
   },
   "dependencies": {
     "@nestjs/common": "^11.0.0",
