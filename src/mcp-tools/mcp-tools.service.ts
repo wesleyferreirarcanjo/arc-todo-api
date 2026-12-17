@@ -186,18 +186,17 @@ export class McpToolsService implements OnModuleInit {
     });
 
     const settingsByKey = new Map(settings.map((setting) => [setting.key, setting]));
-    const updated: McpToolSettingResponse[] = [];
-
-    for (const item of dto.tools) {
-      const setting = settingsByKey.get(item.key);
-      if (!setting) {
-        throw appError('MCP_TOOL_NOT_FOUND');
-      }
-      setting.enabled = item.enabled;
-      const saved = await this.settingsRepository.save(setting);
-      updated.push(this.toResponse(saved));
+    if (dto.tools.some((item) => !settingsByKey.has(item.key))) {
+      throw appError('MCP_TOOL_NOT_FOUND');
     }
 
-    return updated;
+    const saved = await this.settingsRepository.save(
+      dto.tools.map((item) => {
+        const setting = settingsByKey.get(item.key)!;
+        setting.enabled = item.enabled;
+        return setting;
+      }),
+    );
+    return saved.map((setting) => this.toResponse(setting));
   }
 }

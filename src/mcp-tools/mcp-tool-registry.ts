@@ -1211,6 +1211,7 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
 export const MCP_TOOL_GROUPS = [
   'system',
   'context',
+  'activity',
   'tasks',
   'diagrams',
   'wireframes',
