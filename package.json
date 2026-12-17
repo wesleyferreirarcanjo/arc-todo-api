@@ -45,7 +45,7 @@
     "test:qa-queue": "npm run build && node dist/qa-queue/qa-queue.util.js && node dist/qa-queue/qa-queue.routes.util.js && node dist/qa-queue/qa-queue-sse.util.js",
     "test:seo": "npm run build && node dist/seo/seo-host.util.js && node dist/seo/seo-rules.js",
     "test:cloud": "npm run build && node dist/cloud/cloud.util.js",
-    "test:control-machines": "npm run build && node dist/control/machine-token.util.js",
+    "test:control-machines": "npm run build && node dist/control/machine-token.util.js && node dist/control/control-connect.check.js",
     "test:devices": "npm run build && node dist/devices/device.util.js",
     "test:video-edit-state": "npm run build && node dist/videos/video-edit-state.util.js",
     "test:mcp-tools": "npm run build && node dist/mcp-tools/mcp-tools-bulk.util.js",

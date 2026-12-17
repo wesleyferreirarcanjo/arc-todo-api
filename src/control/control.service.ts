@@ -47,6 +47,8 @@ import { UpdateMachineDto } from './dto/update-machine.dto';
 import { UsageUploadDto } from './dto/usage-upload.dto';
 
 const TOOL_CALL_LIMIT = 200;
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 @Injectable()
 export class ControlService {
@@ -163,10 +165,60 @@ export class ControlService {
       codeExpiresAt: new Date(Date.now() + CONNECT_CODE_TTL_MS),
       codeUsedAt: null,
       machineName: dto.name?.trim() || null,
+      machineId: null,
     });
-    return this.connectSessions.save(row).then(() => ({
+    return this.connectSessions.save(row).then((saved) => ({
       callbackUrl: machineConnectCallbackUrl(code, dto.state),
+      sessionId: saved.id,
     }));
+  }
+
+  async connectStatus(sessionId: string, userId: string) {
+    if (!UUID_RE.test(sessionId)) {
+      throw appError('CONTROL_NOT_FOUND');
+    }
+    const session = await this.connectSessions.findOne({
+      where: { id: sessionId },
+    });
+    if (!session || session.userId !== userId) {
+      throw appError('CONTROL_NOT_FOUND');
+    }
+    const fallbackName = session.machineName || 'Windows PC';
+    if (!session.codeUsedAt || !session.machineId) {
+      return {
+        status: 'pending' as const,
+        machineId: null,
+        name: fallbackName,
+        online: false,
+        remoteEnabled: false,
+        relinked: false,
+      };
+    }
+    const machine = await this.machines.findOne({
+      where: { id: session.machineId },
+    });
+    if (!machine) {
+      return {
+        status: 'connected' as const,
+        machineId: session.machineId,
+        name: fallbackName,
+        online: false,
+        remoteEnabled: false,
+        relinked: false,
+      };
+    }
+    const relinked =
+      machine.createdAt != null &&
+      session.createdAt != null &&
+      machine.createdAt.getTime() < session.createdAt.getTime();
+    return {
+      status: 'connected' as const,
+      machineId: machine.id,
+      name: machine.name,
+      online: machineStatus(machine, Date.now()) === 'online',
+      remoteEnabled: machine.remoteEnabled,
+      relinked,
+    };
   }
 
   async exchangeMachineConnectCode(dto: MachineConnectTokenDto) {
@@ -209,6 +261,8 @@ export class ControlService {
         paused: false,
       });
       const saved = await manager.getRepository(Machine).save(machine);
+      locked.machineId = saved.id;
+      await repo.save(locked);
       return saved.id;
     });
 
