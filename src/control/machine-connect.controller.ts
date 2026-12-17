@@ -1,4 +1,4 @@
-import { Body, Controller, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Req, UseGuards } from '@nestjs/common';
 import { Request } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { ControlService } from './control.service';
@@ -22,6 +22,12 @@ export class MachineConnectController {
   @UseGuards(JwtAuthGuard)
   authorize(@Req() req: AuthRequest, @Body() dto: MachineConnectAuthorizeDto) {
     return this.control.authorizeMachineConnect(req.user.id, dto);
+  }
+
+  @Get('sessions/:id')
+  @UseGuards(JwtAuthGuard)
+  status(@Req() req: AuthRequest, @Param('id') id: string) {
+    return this.control.connectStatus(id, req.user.id);
   }
 
   @Post('token')

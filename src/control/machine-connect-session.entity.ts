@@ -42,6 +42,9 @@ export class MachineConnectSession {
   @Column({ name: 'install_id', type: 'varchar', nullable: true })
   installId: string | null;
 
+  @Column({ name: 'machine_id', type: 'uuid', nullable: true })
+  machineId: string | null;
+
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;
 }
