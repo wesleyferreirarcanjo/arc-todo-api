@@ -106,6 +106,7 @@ export function buildBugHistoryDrafts(
   updates: {
     isBug?: boolean;
     bugReason?: string | null;
+    reReport?: boolean;
   },
 ): TaskHistoryDraft[] {
   const drafts: TaskHistoryDraft[] = [];
@@ -132,6 +133,15 @@ export function buildBugHistoryDrafts(
       }
     }
     return drafts;
+  }
+
+  // Re-report while already a bug: record a new report so history and bug cycles see it.
+  if (updates.isBug === true && current.isBug && updates.reReport === true) {
+    drafts.push({
+      field: TaskHistoryField.IS_BUG,
+      oldValue: formatBool(true),
+      newValue: formatBool(true),
+    });
   }
 
   if (
@@ -257,6 +267,29 @@ if (require.main === module) {
   console.assert(
     buildAssigneeHistoryDraft('user-1', 'user-1', 'wesley', 'wesley') === null,
     'expected no assignee draft when unchanged',
+  );
+
+  const rereport = buildBugHistoryDrafts(
+    { isBug: true, bugReason: 'x' },
+    { isBug: true, bugReason: 'x', reReport: true },
+  );
+  console.assert(
+    buildBugHistoryDrafts(
+      { isBug: true, bugReason: 'x' },
+      { isBug: true, bugReason: 'x' },
+    ).length === 0,
+    'plain isBug resend writes nothing',
+  );
+  console.assert(
+    rereport.length === 1 &&
+      rereport[0]?.field === TaskHistoryField.IS_BUG &&
+      rereport[0].oldValue === 'true' &&
+      rereport[0].newValue === 'true',
+    'expected one IS_BUG draft on re-report',
+  );
+  console.assert(
+    countBugCyclesFromHistory(rereport).bugReportCount === 1,
+    're-report counts as a new bug report',
   );
 
   const afterSecondClear = buildBugHistoryDrafts(

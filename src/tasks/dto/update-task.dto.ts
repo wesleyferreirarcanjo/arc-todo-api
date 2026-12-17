@@ -69,6 +69,11 @@ export class UpdateTaskDto {
   @IsBoolean()
   isBug?: boolean;
 
+  /** Marks a new bug report on a task that is already a bug (history only, not persisted). */
+  @IsOptional()
+  @IsBoolean()
+  reReport?: boolean;
+
   @IsOptional()
   @IsString()
   bugReason?: string | null;
