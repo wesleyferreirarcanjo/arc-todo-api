@@ -136,7 +136,7 @@ export const APP_ERRORS = {
     code: 'ERR-ARC-ACL-05',
     status: HttpStatus.FORBIDDEN,
     message:
-      'Only the session owner or an administrator can start or close a feedback round, pick finalists, or crown a winner.',
+      'Only the session owner or an administrator can change this session’s settings, run feedback rounds, pick finalists, or delete it.',
   },
   ACL_COMMENT_AUTHOR: {
     code: 'ERR-ARC-ACL-06',
