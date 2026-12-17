@@ -1,12 +1,14 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { DataSource, In, Repository } from 'typeorm';
 import { ensureUniqueProjectAcronym } from '../common/utils/acronym.util';
 import { appError } from '../errors/app-errors';
 import { ProjectAccessService } from './project-access.service';
 import { CreateProjectDto } from './dto/create-project.dto';
 import { UpdateProjectDto } from './dto/update-project.dto';
+import { MinioStorageService } from '../storage/minio-storage.service';
 import { Project } from './project.entity';
+import { purgeProjectObjects } from './project-storage-purge';
 
 const DEFAULT_PROJECT_COLOR = '#737373';
 
@@ -16,6 +18,8 @@ export class ProjectsService {
     @InjectRepository(Project)
     private readonly projectsRepository: Repository<Project>,
     private readonly projectAccessService: ProjectAccessService,
+    private readonly dataSource: DataSource,
+    private readonly storageService: MinioStorageService,
   ) {}
 
   async findAll(userId: string, orgId: string): Promise<Project[]> {
@@ -122,6 +126,7 @@ export class ProjectsService {
   async remove(userId: string, orgId: string, projectId: string): Promise<void> {
     await this.projectAccessService.assertAdmin(userId);
     const project = await this.findOne(userId, orgId, projectId);
+    await purgeProjectObjects(this.dataSource.manager, this.storageService, project.id);
     await this.projectsRepository.remove(project);
   }
 

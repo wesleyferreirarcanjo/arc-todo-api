@@ -1,11 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { DataSource, Repository } from 'typeorm';
 import { ensureUniqueSlug, slugify } from '../common/utils/slug.util';
 import { appError } from '../errors/app-errors';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { CreateOrganizationDto } from './dto/create-organization.dto';
 import { UpdateOrganizationDto } from './dto/update-organization.dto';
+import { purgeProjectObjects } from '../projects/project-storage-purge';
+import { MinioStorageService } from '../storage/minio-storage.service';
 import { Organization } from './organization.entity';
 
 const DEFAULT_ORGANIZATION_COLOR = '#737373';
@@ -16,6 +18,8 @@ export class OrganizationsService {
     @InjectRepository(Organization)
     private readonly organizationsRepository: Repository<Organization>,
     private readonly projectAccessService: ProjectAccessService,
+    private readonly dataSource: DataSource,
+    private readonly storageService: MinioStorageService,
   ) {}
 
   async findForUser(userId: string): Promise<Organization[]> {
@@ -85,6 +89,13 @@ export class OrganizationsService {
   async remove(userId: string, orgId: string): Promise<void> {
     await this.projectAccessService.assertAdmin(userId);
     const organization = await this.findOneForMember(userId, orgId);
+    const projects: Array<{ id: string }> = await this.dataSource.query(
+      'SELECT id FROM projects WHERE organization_id = $1',
+      [organization.id],
+    );
+    for (const project of projects) {
+      await purgeProjectObjects(this.dataSource.manager, this.storageService, project.id);
+    }
     await this.organizationsRepository.remove(organization);
   }
 

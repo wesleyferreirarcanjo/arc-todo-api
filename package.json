@@ -47,7 +47,8 @@
     "test:control-machines": "npm run build && node dist/control/machine-token.util.js",
     "test:devices": "npm run build && node dist/devices/device.util.js",
     "test:video-edit-state": "npm run build && node dist/videos/video-edit-state.util.js",
-    "test:product": "npm run build && node dist/product/product-record.util.js"
+    "test:product": "npm run build && node dist/product/product-record.util.js",
+    "test:project-purge": "npm run build && node dist/projects/project-storage-purge.js"
   },
   "dependencies": {
     "@nestjs/common": "^11.0.0",
