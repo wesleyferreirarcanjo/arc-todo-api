@@ -5046,7 +5046,7 @@
           }
         ],
         "default": null,
-        "description": "Max lines, 1-500 (default 100).",
+        "description": "Max lines, 1-500 (default 200).",
         "title": "Limit"
       }
     },
@@ -5097,7 +5097,7 @@
       "minutes": {
         "anyOf": [
           {
-            "maximum": 1440,
+            "maximum": 43200,
             "minimum": 1,
             "type": "integer"
           },
@@ -5106,7 +5106,7 @@
           }
         ],
         "default": null,
-        "description": "Look-back window in minutes (default 60, max 1440).",
+        "description": "Look-back window in minutes (default 60, max 43200).",
         "title": "Minutes"
       },
       "query": {

@@ -19,12 +19,12 @@ export class ExplainLogsDto {
   @MaxLength(120)
   app?: string;
 
-  /** How far back to look for errors, capped at 24h. */
+  /** How far back to look for errors, capped at 30 days. */
   @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(1)
-  @Max(1440)
+  @Max(43200)
   minutes?: number;
 
   /** Optional extra context or question for the explanation. */
