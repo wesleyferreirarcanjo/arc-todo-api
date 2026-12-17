@@ -1217,6 +1217,19 @@
         "description": "Required non-blank reason when reporting a bug (is_bug=true)",
         "title": "Bug Reason"
       },
+      "re_report": {
+        "anyOf": [
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Set true with is_bug=true to report a task that is already a bug again; records a 'reported again' history row.",
+        "title": "Re Report"
+      },
       "qa_checklist_state": {
         "anyOf": [
           {
