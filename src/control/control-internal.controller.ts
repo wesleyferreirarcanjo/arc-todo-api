@@ -2,6 +2,7 @@ import { Body, Controller, Post, UseGuards } from '@nestjs/common';
 import { ControlInternalGuard } from './control-internal.guard';
 import { ControlService } from './control.service';
 import { InternalMachineAuthenticateDto } from './dto/internal-machine-authenticate.dto';
+import { InternalMachineRemoteDto } from './dto/internal-machine-remote.dto';
 import { InternalSessionCloseDto } from './dto/internal-session-close.dto';
 import { InternalSessionOpenDto } from './dto/internal-session-open.dto';
 import { InternalSessionTouchDto } from './dto/internal-session-touch.dto';
@@ -22,6 +23,11 @@ export class ControlInternalController {
   @Post('machines/authenticate')
   authenticate(@Body() dto: InternalMachineAuthenticateDto) {
     return this.control.authenticateMachine(dto);
+  }
+
+  @Post('machines/remote')
+  setRemote(@Body() dto: InternalMachineRemoteDto) {
+    return this.control.setRemoteFromMachine(dto.machineToken, dto.on);
   }
 
   @Post('sessions/open')

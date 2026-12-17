@@ -163,6 +163,7 @@ export class ControlService {
       codeExpiresAt: new Date(Date.now() + CONNECT_CODE_TTL_MS),
       codeUsedAt: null,
       machineName: dto.name?.trim() || null,
+      installId: dto.installId ?? null,
     });
     return this.connectSessions.save(row).then(() => ({
       callbackUrl: machineConnectCallbackUrl(code, dto.state),
@@ -183,7 +184,7 @@ export class ControlService {
     }
 
     const machineToken = mintMachineToken();
-    const machineId = await this.dataSource.transaction(async (manager) => {
+    const result = await this.dataSource.transaction(async (manager) => {
       const repo = manager.getRepository(MachineConnectSession);
       const locked = await repo.findOne({
         where: { id: found.id },
@@ -199,36 +200,55 @@ export class ControlService {
       locked.codeUsedAt = new Date();
       await repo.save(locked);
 
-      const machine = manager.getRepository(Machine).create({
+      const machineRepo = manager.getRepository(Machine);
+      const existing = locked.installId
+        ? await machineRepo.findOne({
+            where: {
+              ownerUserId: locked.userId,
+              kind: 'windows',
+              sourceId: locked.installId,
+            },
+          })
+        : null;
+
+      if (existing) {
+        existing.tokenHash = hashMachineToken(machineToken);
+        existing.name = locked.machineName || existing.name;
+        if (existing.revokedAt != null) {
+          existing.revokedAt = null;
+          existing.remoteEnabled = WINDOWS_REMOTE_ENABLED_DEFAULT;
+        }
+        const saved = await machineRepo.save(existing);
+        return { machineId: saved.id, name: saved.name, relinked: true };
+      }
+
+      const machine = machineRepo.create({
         ownerUserId: locked.userId,
         kind: 'windows',
         name: locked.machineName || 'Windows PC',
         tokenHash: hashMachineToken(machineToken),
+        sourceId: locked.installId ?? null,
         consentMode: 'ask',
         remoteEnabled: WINDOWS_REMOTE_ENABLED_DEFAULT,
         paused: false,
       });
-      const saved = await manager.getRepository(Machine).save(machine);
-      return saved.id;
+      const saved = await machineRepo.save(machine);
+      return { machineId: saved.id, name: saved.name, relinked: false };
     });
 
     return {
-      machineId,
+      machineId: result.machineId,
       machineToken,
-      name: found.machineName || 'Windows PC',
+      name: result.name,
+      relinked: result.relinked,
     };
   }
 
   // ----- Internal service-token routes (/internal/control/*) -----
 
   async authenticateMachine(dto: InternalMachineAuthenticateDto) {
-    const presented = hashMachineToken(dto.machineToken);
-    const machine = await this.machines.findOne({
-      where: { tokenHash: presented },
-    });
-    const verdict = inspectMachineAuth(
-      machine ? { tokenHash: machine.tokenHash, revokedAt: machine.revokedAt } : null,
-      presented,
+    const { machine, verdict } = await this.lookupMachineByToken(
+      dto.machineToken,
     );
     if (verdict === 'mismatch' || !machine || !isWindowsKind(machine.kind)) {
       throw appError('CONTROL_TOKEN_INVALID');
@@ -244,6 +264,20 @@ export class ControlService {
       revoked,
       remoteEnabled: machine.remoteEnabled,
       paused: machine.paused,
+    };
+  }
+
+  async setRemoteFromMachine(machineToken: string, on: boolean) {
+    const { machine, verdict } = await this.lookupMachineByToken(machineToken);
+    if (verdict !== 'ok' || !machine || !isWindowsKind(machine.kind)) {
+      throw appError('CONTROL_TOKEN_INVALID');
+    }
+    machine.remoteEnabled = on;
+    await this.machines.save(machine);
+    this.pushRemoteEnabled(machine.id, on);
+    return {
+      machineId: machine.id,
+      remoteEnabled: machine.remoteEnabled,
     };
   }
 
@@ -310,6 +344,20 @@ export class ControlService {
   }
 
   // ----- internals -----
+
+  private async lookupMachineByToken(machineToken: string) {
+    const presented = hashMachineToken(machineToken);
+    const machine = await this.machines.findOne({
+      where: { tokenHash: presented },
+    });
+    const verdict = inspectMachineAuth(
+      machine
+        ? { tokenHash: machine.tokenHash, revokedAt: machine.revokedAt }
+        : null,
+      presented,
+    );
+    return { machine, verdict };
+  }
 
   /** Same row must never be recorded twice — `turn_id` is unique (BR-IDE-58). */
   private async insertUsage(dto: UsageUploadDto, enforcedUserId?: string) {

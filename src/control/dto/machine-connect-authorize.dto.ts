@@ -1,4 +1,10 @@
-import { IsOptional, IsString, Matches, MaxLength } from 'class-validator';
+import {
+  IsOptional,
+  IsString,
+  IsUUID,
+  Matches,
+  MaxLength,
+} from 'class-validator';
 
 export class MachineConnectAuthorizeDto {
   @IsString()
@@ -13,4 +19,8 @@ export class MachineConnectAuthorizeDto {
   @IsString()
   @MaxLength(120)
   name?: string;
+
+  @IsOptional()
+  @IsUUID('4')
+  installId?: string;
 }
