@@ -1,6 +1,6 @@
 import { Injectable, OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { In, Not, Repository } from 'typeorm';
 import { appError } from '../errors/app-errors';
 import { UpdateMcpToolSettingDto } from './dto/update-mcp-tool-setting.dto';
 import { UpdateMcpToolSettingsDto } from './dto/update-mcp-tool-settings.dto';
@@ -116,6 +116,10 @@ export class McpToolsService implements OnModuleInit {
   }
 
   private async seedRegistry() {
+    // Retired tools: drop rows with no registry entry (they have no input schema).
+    await this.settingsRepository.delete({
+      key: Not(In(MCP_TOOL_REGISTRY.map((entry) => entry.key))),
+    });
     for (const entry of MCP_TOOL_REGISTRY) {
       const existing = await this.settingsRepository.findOne({
         where: { key: entry.key },
