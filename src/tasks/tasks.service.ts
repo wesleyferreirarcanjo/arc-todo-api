@@ -470,6 +470,7 @@ export class TasksService {
         {
           isBug: dto.isBug,
           bugReason: dto.bugReason,
+          reReport: dto.reReport,
         },
       ),
     ];

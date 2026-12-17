@@ -106,6 +106,7 @@ export function buildBugHistoryDrafts(
   updates: {
     isBug?: boolean;
     bugReason?: string | null;
+    reReport?: boolean;
   },
 ): TaskHistoryDraft[] {
   const drafts: TaskHistoryDraft[] = [];
@@ -135,7 +136,7 @@ export function buildBugHistoryDrafts(
   }
 
   // Re-report while already a bug: record a new report so history and bug cycles see it.
-  if (updates.isBug === true && current.isBug) {
+  if (updates.isBug === true && current.isBug && updates.reReport === true) {
     drafts.push({
       field: TaskHistoryField.IS_BUG,
       oldValue: formatBool(true),
@@ -270,7 +271,14 @@ if (require.main === module) {
 
   const rereport = buildBugHistoryDrafts(
     { isBug: true, bugReason: 'x' },
-    { isBug: true, bugReason: 'x' },
+    { isBug: true, bugReason: 'x', reReport: true },
+  );
+  console.assert(
+    buildBugHistoryDrafts(
+      { isBug: true, bugReason: 'x' },
+      { isBug: true, bugReason: 'x' },
+    ).length === 0,
+    'plain isBug resend writes nothing',
   );
   console.assert(
     rereport.length === 1 &&
