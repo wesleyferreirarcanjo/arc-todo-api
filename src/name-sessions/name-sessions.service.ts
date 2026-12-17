@@ -1,3 +1,4 @@
+import { touchesOwnerOnlyFields } from './name-owner-fields.util';
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomUUID } from 'crypto';
@@ -255,6 +256,9 @@ export class NameSessionsService {
     return this.withSessionLock(
       sessionId,
       async (session) => {
+        if (touchesOwnerOnlyFields(dto)) {
+          await this.assertCanManageFeedback(userId, session);
+        }
         if (dto.title !== undefined) {
           session.title = this.requireTitle(dto.title);
         }
@@ -271,7 +275,6 @@ export class NameSessionsService {
           }
         }
         if (dto.participationMode !== undefined) {
-          await this.assertCanManageFeedback(userId, session);
           const parsed = validateParticipationSwitch({
             stored: session.participationMode,
             rounds: session.feedbackRounds,
@@ -311,8 +314,9 @@ export class NameSessionsService {
     );
   }
 
-  async remove(sessionId: string): Promise<void> {
+  async remove(userId: string, sessionId: string): Promise<void> {
     const session = await this.findOne(sessionId);
+    await this.assertCanManageFeedback(userId, session);
     await this.sessionRepository.remove(session);
   }
 

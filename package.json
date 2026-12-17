@@ -31,6 +31,7 @@
     "test:name-feedback": "npm run build && node dist/name-sessions/name-feedback.util.js",
     "test:name-evidence": "npm run build && node dist/name-sessions/name-evidence.util.js",
     "test:name-batch": "npm run build && node dist/name-sessions/name-batch.util.js",
+    "test:name-owner-fields": "npm run build && node dist/name-sessions/name-owner-fields.util.js",
     "test:name-participation": "npm run build && node dist/name-sessions/name-participation.util.js",
     "test:qa-info": "npm run build && node dist/qa-info/qa-info.util.js",
     "test:bug-flags": "npm run build && node dist/analytics/bug-flag-dossier.util.js",

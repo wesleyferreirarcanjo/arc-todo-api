@@ -78,8 +78,8 @@ export class NameSessionsController {
   }
 
   @Delete(':sessionId')
-  remove(@Param('sessionId') sessionId: string) {
-    return this.nameSessionsService.remove(sessionId);
+  remove(@Param('sessionId') sessionId: string, @Req() req: AuthRequest) {
+    return this.nameSessionsService.remove(req.user.id, sessionId);
   }
 
   @Post(':sessionId/check')
