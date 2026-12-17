@@ -47,6 +47,7 @@
     "test:control-machines": "npm run build && node dist/control/machine-token.util.js",
     "test:devices": "npm run build && node dist/devices/device.util.js",
     "test:video-edit-state": "npm run build && node dist/videos/video-edit-state.util.js",
+    "test:mcp-tools": "npm run build && node dist/mcp-tools/mcp-tools-bulk.util.js",
     "test:product": "npm run build && node dist/product/product-record.util.js"
   },
   "dependencies": {
