@@ -21,6 +21,10 @@ function atUtcMidnight(date: Date): Date {
   );
 }
 
+export function getUtcToday(referenceDate: Date = new Date()): string {
+  return toDateString(atUtcMidnight(referenceDate));
+}
+
 export function compareDateStrings(a: string, b: string): number {
   return a.localeCompare(b);
 }

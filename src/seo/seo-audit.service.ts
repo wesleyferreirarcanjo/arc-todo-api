@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { APP_ERRORS, appError } from '../errors/app-errors';
@@ -31,9 +31,9 @@ export type SeoAuditView = {
 };
 
 @Injectable()
-export class SeoAuditService {
+export class SeoAuditService implements OnModuleInit {
   private readonly logger = new Logger(SeoAuditService.name);
-  private busy = false;
+  private readonly busySites = new Set<string>();
 
   constructor(
     @InjectRepository(ProjectSeoAuditRun)
@@ -47,13 +47,24 @@ export class SeoAuditService {
     private readonly settingsService: SeoSettingsService,
   ) {}
 
+  async onModuleInit(): Promise<void> {
+    await this.runsRepository.update(
+      { status: 'running' },
+      {
+        status: 'failed',
+        errorMessage: 'Interrupted by server restart',
+        finishedAt: new Date(),
+      },
+    );
+  }
+
   enqueue(site: ProjectSeoSite): Promise<{ id: string; status: string }> {
-    if (this.busy) {
+    if (this.busySites.has(site.id)) {
       throw appError('SEO_AUDIT_BUSY');
     }
-    this.busy = true;
+    this.busySites.add(site.id);
     return this.startRun(site).catch((error) => {
-      this.busy = false;
+      this.busySites.delete(site.id);
       throw error;
     });
   }
@@ -100,7 +111,7 @@ export class SeoAuditService {
       }),
     );
     void this.processRun(site, run.id).finally(() => {
-      this.busy = false;
+      this.busySites.delete(site.id);
     });
     return { id: run.id, status: run.status };
   }

@@ -19,6 +19,7 @@ import {
   compareDateStrings,
   getNextCycleBounds,
   getProjectAnchoredCycleBounds,
+  getUtcToday,
   isCyclePeriodEnded,
   selectTasksForArchival,
 } from './board-cycle.util';
@@ -145,7 +146,7 @@ export class BoardCyclesService {
       .createQueryBuilder('cycle')
       .innerJoin(Project, 'project', 'project.id = cycle.project_id')
       .where('cycle.status = :status', { status: BoardCycleStatus.ACTIVE })
-      .andWhere('cycle.end_date < CURRENT_DATE')
+      .andWhere('cycle.end_date < :today', { today: getUtcToday() })
       .select(['cycle.project_id AS project_id'])
       .distinct(true)
       .getRawMany<{ project_id: string }>();
