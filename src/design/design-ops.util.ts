@@ -356,5 +356,26 @@ if (require.main === module) {
   );
   const t1after = (r.doc.nodes[0].children as Obj[])[0];
   assert(Object.getPrototypeOf(t1after) === Object.prototype, 'no prototype change');
+
+  const fade = {
+    id: 'm1', name: 'Fade', trigger: { kind: 'load' }, duration: 400,
+    tracks: [{ id: 'k1', targetId: 't1', property: 'opacity', keyframes: [{ offset: 0, value: 0 }, { offset: 1, value: 1 }] }],
+  };
+  r = ok(applyDesignOps(start(), [{ op: 'update', id: 'b1', patch: { motion: [fade] } }], newId));
+  assert(JSON.stringify(r.doc.nodes[0].motion) === JSON.stringify([fade]), 'motion saved through update');
+  const animated = r.doc;
+  const animatedCopy = JSON.stringify(animated);
+  const badMotion = applyDesignOps(
+    animated,
+    [
+      { op: 'update', id: 't1', patch: { text: { content: 'Changed' } } },
+      { op: 'update', id: 'b1', patch: { motion: [{ ...fade, iterations: 1000 }] } },
+    ],
+    newId,
+  );
+  assert('error' in badMotion && badMotion.error.includes('repeat'), 'malformed motion rejected');
+  assert(JSON.stringify(animated) === animatedCopy, 'rejected motion write changes nothing');
+  const orphan = applyDesignOps(animated, [{ op: 'delete', id: 't1' }], newId);
+  assert(!('error' in orphan), 'deleting an animated layer still saves; Preview reports the missing target');
   console.log('design ops self-check OK');
 }

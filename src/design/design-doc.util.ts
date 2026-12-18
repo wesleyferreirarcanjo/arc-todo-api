@@ -93,6 +93,121 @@ function checkLayoutItem(li: unknown, at: string): string | null {
   return null;
 }
 
+const MOTION_MAX_MS = 60000;
+const MOTION_MAX_ITERATIONS = 100;
+const MOTION_TRIGGERS = ['load', 'click', 'hover', 'focus', 'press', 'after'];
+const MOTION_CURVES = ['linear', 'ease', 'ease-in', 'ease-out', 'ease-in-out'];
+const MOTION_DIRECTIONS = ['normal', 'reverse', 'alternate'];
+const inMs = (v: unknown, min: number) => isNum(v) && v >= min && v <= MOTION_MAX_MS;
+
+function curveOk(c: unknown): boolean {
+  if (typeof c === 'string') return MOTION_CURVES.includes(c);
+  if (!isObj(c)) return false;
+  if (c.type === 'cubic') {
+    return [c.x1, c.y1, c.x2, c.y2].every(isNum) &&
+      (c.x1 as number) >= 0 && (c.x1 as number) <= 1 && (c.x2 as number) >= 0 && (c.x2 as number) <= 1;
+  }
+  return c.type === 'spring' && isNum(c.stiffness) && c.stiffness > 0 && isNum(c.mass) && c.mass > 0 &&
+    isNum(c.damping) && c.damping >= 0;
+}
+
+/** Optional timing fields shared by motions and named presets. */
+function checkTiming(m: Obj, at: string): string | null {
+  if (m.duration !== undefined && (!inMs(m.duration, 1))) return `${at} needs a duration from 1 to ${MOTION_MAX_MS} ms.`;
+  for (const k of ['delay', 'stagger']) {
+    if (m[k] !== undefined && !inMs(m[k], 0)) return `${at} needs a ${k} from 0 to ${MOTION_MAX_MS} ms.`;
+  }
+  if (m.iterations !== undefined &&
+      (!Number.isInteger(m.iterations) || (m.iterations as number) < 1 || (m.iterations as number) > MOTION_MAX_ITERATIONS)) {
+    return `${at} can repeat 1 to ${MOTION_MAX_ITERATIONS} times.`;
+  }
+  if (m.direction !== undefined && !MOTION_DIRECTIONS.includes(m.direction as string)) return `${at} has an unknown direction.`;
+  if (m.easing !== undefined && !curveOk(m.easing)) return `${at} has an invalid curve.`;
+  return null;
+}
+
+function motionValueOk(property: string, v: unknown): boolean {
+  switch (property) {
+    case 'opacity': return isNum(v) && v >= 0 && v <= 1;
+    case 'scale': return isNum(v) && v >= 0;
+    case 'rotate': return isNum(v);
+    case 'translate': return Array.isArray(v) && v.length === 2 && v.every(isNum);
+    case 'fill': return typeof v === 'string' && HEX_RE.test(v);
+    case 'visible': return typeof v === 'boolean';
+    default: return false;
+  }
+}
+
+/**
+ * Board motion: stable ids, ordered keys, typed values, bounded loops, no `after` cycles. A track or trigger that
+ * points at a deleted layer or motion stays valid so normal editing never fails; the web evaluator reports it.
+ */
+function checkMotion(board: Obj, at: string): string | null {
+  const list = board.motion;
+  if (!Array.isArray(list) || list.length > 200) return `${at} has an invalid motion list.`;
+  const after = new Map<string, string>();
+  const seen = new Set<string>();
+  for (const m of list) {
+    if (!isObj(m) || typeof m.id !== 'string' || !m.id || typeof m.name !== 'string') {
+      return `${at} has a motion without an id or name.`;
+    }
+    const where = `Motion "${m.name}" on ${at.toLowerCase()}`;
+    if (seen.has(m.id)) return `${where} reuses the id "${m.id}".`;
+    seen.add(m.id);
+    const tr = m.trigger;
+    if (!isObj(tr) || !MOTION_TRIGGERS.includes(tr.kind as string)) return `${where} has an unknown trigger.`;
+    if (tr.kind === 'after') {
+      if (typeof tr.motionId !== 'string') return `${where} must name the motion it waits for.`;
+      after.set(m.id, tr.motionId);
+    } else if (tr.kind !== 'load' && typeof tr.sourceId !== 'string') {
+      return `${where} must name the layer that starts it.`;
+    }
+    if (m.presetId !== undefined && typeof m.presetId !== 'string') return `${where} has an invalid preset.`;
+    const timing = checkTiming(m, where);
+    if (timing) return timing;
+    if (!Array.isArray(m.tracks) || m.tracks.length > 200) return `${where} has invalid tracks.`;
+    const pairs = new Set<string>();
+    for (const t of m.tracks) {
+      if (!isObj(t) || typeof t.id !== 'string' || typeof t.targetId !== 'string') return `${where} has a track without ids.`;
+      const pair = `${t.targetId}|${String(t.property)}`;
+      if (pairs.has(pair)) return `${where} animates ${String(t.property)} of one layer twice.`;
+      pairs.add(pair);
+      const keys = t.keyframes;
+      if (!Array.isArray(keys) || keys.length < 1 || keys.length > 100) return `${where} needs 1 to 100 keys per track.`;
+      let last = -1;
+      for (const k of keys) {
+        if (!isObj(k) || !isNum(k.offset) || k.offset < 0 || k.offset > 1 || k.offset <= last) {
+          return `${where} keys must be in time order between start and end.`;
+        }
+        last = k.offset;
+        if (!motionValueOk(String(t.property), k.value)) return `${where} has an invalid ${String(t.property)} key.`;
+        if (k.easing !== undefined && !curveOk(k.easing)) return `${where} has an invalid curve.`;
+      }
+    }
+  }
+  for (const [id, target] of after) {
+    const path = new Set<string>();
+    for (let cur: string | undefined = id; cur !== undefined; cur = after.get(cur)) {
+      if (path.has(cur)) return `Motions on ${at.toLowerCase()} start each other in a loop.`;
+      path.add(cur);
+    }
+  }
+  return null;
+}
+
+function checkPresets(list: unknown): string | null {
+  if (!Array.isArray(list) || list.length > 500) return 'Motion presets must be a list.';
+  const seen = new Set<string>();
+  for (const p of list) {
+    if (!isObj(p) || typeof p.id !== 'string' || !p.id || typeof p.name !== 'string') return 'A motion preset needs an id and a name.';
+    if (seen.has(p.id)) return `Motion preset id "${p.id}" is used twice.`;
+    seen.add(p.id);
+    const err = checkTiming(p, `Motion preset "${p.name}"`);
+    if (err) return err;
+  }
+  return null;
+}
+
 function checkNode(n: unknown, depth: number, state: { count: number }): string | null {
   if (!isObj(n)) return 'Every node must be an object.';
   const id = typeof n.id === 'string' && n.id ? n.id : null;
@@ -171,6 +286,11 @@ function checkNode(n: unknown, depth: number, state: { count: number }): string 
   if (n.layout !== undefined) {
     if (type !== 'board') return `${at} cannot have a layout. Only boards can.`;
     const err = checkLayout(n.layout, at);
+    if (err) return err;
+  }
+  if (n.motion !== undefined) {
+    if (type !== 'board') return `${at} cannot have motion. Only boards can.`;
+    const err = checkMotion(n, at);
     if (err) return err;
   }
   if (n.sizing !== undefined) {
@@ -282,6 +402,10 @@ export function validateDesignDoc(doc: unknown): string | null {
   if (!isObj(doc)) return 'The page content must be an object.';
   if (doc.schema !== 1) return 'Unsupported schema version. Expected schema 1.';
   if (!Array.isArray(doc.nodes)) return 'The page content needs a nodes list.';
+  if (doc.motionPresets !== undefined) {
+    const err = checkPresets(doc.motionPresets);
+    if (err) return err;
+  }
   const state = { count: 0 };
   for (const n of doc.nodes) {
     const err = checkNode(n, 1, state);
@@ -561,6 +685,34 @@ if (require.main === module) {
   assert(findCycle([a, b]) !== null, 'A->B->A cycle');
   assert(findCycle([{ id: CA, name: 'A', tree: base('a', 'board', { children: [inst('s', CA)] }) }]) === 'A', 'self cycle');
   assert(findCycle([a, { id: CB, name: 'B', tree: base('b', 'board') }]) === null, 'no cycle');
+
+  const fadeMotion = (extra: Obj = {}): Obj => ({
+    id: 'm1', name: 'Fade', trigger: { kind: 'load' }, duration: 400,
+    tracks: [{ id: 't1', targetId: 'r', property: 'opacity', keyframes: [{ offset: 0, value: 0 }, { offset: 1, value: 1 }] }],
+    ...extra,
+  });
+  const animated = (motion: unknown, extra: Obj = {}) => ({
+    schema: 1, nodes: [base('b', 'board', { children: [base('r', 'rect')], motion })], ...extra,
+  });
+  assert(validateDesignDoc(animated([fadeMotion({ easing: { type: 'spring', stiffness: 170, damping: 12, mass: 1 } })])) === null, 'valid motion');
+  const legacy = lay({ interaction: { kind: 'button', duration: 150, easing: 'ease' } });
+  assert(validateDesignDoc(legacy) === null && JSON.stringify(JSON.parse(JSON.stringify(legacy))) === JSON.stringify(legacy), 'duration-only interaction round-trips');
+  const motionDoc = animated([fadeMotion()], { motionPresets: [{ id: 'p', name: 'Quick', duration: 200 }] });
+  assert(JSON.stringify(JSON.parse(JSON.stringify(motionDoc))) === JSON.stringify(motionDoc), 'motion round-trips');
+  assert(validateDesignDoc(motionDoc) === null, 'motion presets valid');
+  assert(msg(animated([fadeMotion({ iterations: 0 })])).includes('repeat'), 'unbounded repeat');
+  assert(msg(animated([fadeMotion({ duration: Infinity })])).includes('duration'), 'infinite duration');
+  assert(msg(animated([fadeMotion({ easing: { type: 'cubic', x1: 2, y1: 0, x2: 0, y2: 1 } })])).includes('curve'), 'bad curve');
+  assert(validateDesignDoc(animated([fadeMotion({ tracks: [{ id: 't', targetId: 'gone', property: 'opacity', keyframes: [{ offset: 0, value: 0 }] }] })])) === null, 'deleted target stays saveable');
+  assert(msg(animated([fadeMotion({ tracks: [{ id: 't', targetId: 'r', property: 'opacity', keyframes: [{ offset: 1, value: 0 }, { offset: 0.5, value: 1 }] }] })])).includes('order'), 'key order');
+  assert(msg(animated([fadeMotion({ tracks: [{ id: 't', targetId: 'r', property: 'fill', keyframes: [{ offset: 0, value: 'red' }] }] })])).includes('fill'), 'value type');
+  assert(
+    msg(animated([fadeMotion({ id: 'x', trigger: { kind: 'after', motionId: 'y' } }), fadeMotion({ id: 'y', trigger: { kind: 'after', motionId: 'x' } })])).includes('loop'),
+    'after cycle',
+  );
+  assert(msg(animated([fadeMotion({ trigger: { kind: 'click' } })])).includes('starts it'), 'click without source');
+  assert(msg({ schema: 1, nodes: [base('r', 'rect', { motion: [] })] }).includes('Only boards'), 'motion on rect');
+  assert(msg(animated([], { motionPresets: [{ id: 'p', name: 'P', iterations: 1000 }] })).includes('repeat'), 'preset bounds');
 
   const png = Buffer.alloc(32);
   Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(png);
