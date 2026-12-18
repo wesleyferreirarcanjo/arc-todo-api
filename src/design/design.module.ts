@@ -3,6 +3,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { ProjectsModule } from '../projects/projects.module';
 import { User } from '../users/user.entity';
 import { DesignCommentsService } from './design-comments.service';
+import { DesignRenderService } from './design-render.service';
 import { DesignVersionsService } from './design-versions.service';
 import { DesignController } from './design.controller';
 import { DesignService } from './design.service';
@@ -27,6 +28,6 @@ import { ProjectDesign } from './project-design.entity';
     ProjectsModule,
   ],
   controllers: [DesignController],
-  providers: [DesignService, DesignCommentsService, DesignVersionsService],
+  providers: [DesignService, DesignCommentsService, DesignVersionsService, DesignRenderService],
 })
 export class DesignModule {}

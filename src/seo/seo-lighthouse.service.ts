@@ -38,7 +38,7 @@ function chromeMissingResult(url: string): SeoLighthouseResult {
   };
 }
 
-function resolveChromePath(): string | undefined {
+export function resolveChromePath(): string | undefined {
   const fromEnv = process.env.CHROME_PATH || process.env.CHROMIUM_PATH;
   if (fromEnv && existsSync(fromEnv)) return fromEnv;
   for (const candidate of [
