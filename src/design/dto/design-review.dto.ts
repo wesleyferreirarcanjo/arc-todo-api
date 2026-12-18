@@ -1,5 +1,6 @@
 import {
   IsArray,
+  IsIn,
   IsInt,
   IsObject,
   IsOptional,
@@ -10,6 +11,11 @@ import {
   MinLength,
 } from 'class-validator';
 import type { DesignOp } from '../design-ops.util';
+import {
+  AGENT_MESSAGE_MAX,
+  type ReviewAgentState,
+  type ReviewOutcomeKind,
+} from '../design-review.util';
 
 export class SaveDesignReviewDto {
   @IsObject()
@@ -52,6 +58,11 @@ export class ProposeDesignReviewDto {
   @MaxLength(100)
   request_id?: string;
 
+  /** Target page; defaults to the page of request_id (#arc-1061). */
+  @IsOptional()
+  @IsUUID()
+  page_id?: string;
+
   @IsString()
   @MinLength(1)
   @MaxLength(80)
@@ -63,4 +74,27 @@ export class ProposeDesignReviewDto {
 
   @IsArray()
   ops: DesignOp[];
+}
+
+export class DesignReviewOutcomeDto {
+  @IsUUID()
+  proposal_id: string;
+
+  @IsIn(['accepted', 'rejected'])
+  kind: ReviewOutcomeKind;
+}
+
+export class DesignReviewStatusDto {
+  @IsIn(['working', 'idle'])
+  state: ReviewAgentState;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(AGENT_MESSAGE_MAX)
+  message?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  request_id?: string;
 }
