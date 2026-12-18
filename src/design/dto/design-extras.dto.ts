@@ -1,4 +1,4 @@
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   IsArray,
   IsBoolean,
@@ -13,6 +13,10 @@ import {
   MinLength,
 } from 'class-validator';
 import type { DesignOp } from '../design-ops.util';
+import { REVIEW_STATUSES, type ReviewStatus } from '../design-reviewer.util';
+
+const trim = ({ value }: { value: unknown }) =>
+  typeof value === 'string' ? value.trim() : value;
 
 export class ApplyDesignOpsDto {
   @IsInt()
@@ -21,6 +25,38 @@ export class ApplyDesignOpsDto {
 
   @IsArray()
   ops: DesignOp[];
+
+  /** The agent's product name, e.g. "Claude Code". */
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MinLength(1)
+  @MaxLength(80)
+  agent_name?: string;
+
+  /** The Arc Todo task id the agent is working on, e.g. "#arc-1055". */
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MinLength(1)
+  @MaxLength(40)
+  task_ref?: string;
+}
+
+export class MarkDesignPageSeenDto {
+  @IsInt()
+  @Min(0)
+  version: number;
+}
+
+export class SetDesignReviewStatusDto {
+  @IsIn(REVIEW_STATUSES)
+  status: ReviewStatus;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  note?: string;
 }
 
 export class UploadBase64Dto {

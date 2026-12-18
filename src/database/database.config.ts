@@ -15,6 +15,7 @@ import { ProjectDesignPage } from '../design/project-design-page.entity';
 import { ProjectDesignComponent } from '../design/project-design-component.entity';
 import { ProjectDesignPageComment } from '../design/project-design-page-comment.entity';
 import { ProjectDesignVersion } from '../design/project-design-version.entity';
+import { ProjectDesignPageView } from '../design/project-design-page-view.entity';
 import { ProjectDesignReview } from '../design/design-review.entity';
 import { ProjectNameSession } from '../name-sessions/project-name-session.entity';
 import { ProductRecord, ProjectProduct } from '../product/product-record.entity';
@@ -74,6 +75,7 @@ export const entities = [
   ProjectDesignComponent,
   ProjectDesignPageComment,
   ProjectDesignVersion,
+  ProjectDesignPageView,
   ProjectDesignReview,
   ProjectNameSession,
   NameCandidateFeedback,

@@ -23,7 +23,13 @@ import {
 import { DesignOrganizationService } from './design-organization.service';
 import { DesignOrganizationDto, DesignPageQuery } from './dto/design-organization.dto';
 import { applyDesignOps } from './design-ops.util';
-import { ApplyDesignOpsDto, UploadBase64Dto } from './dto/design-extras.dto';
+import { DesignWriter, reviewFields } from './design-reviewer.util';
+import {
+  ApplyDesignOpsDto,
+  MarkDesignPageSeenDto,
+  SetDesignReviewStatusDto,
+  UploadBase64Dto,
+} from './dto/design-extras.dto';
 import { CreateDesignPageDto } from './dto/create-design-page.dto';
 import { SaveDesignDocDto } from './dto/save-design-doc.dto';
 import { UpdateDesignComponentDto } from './dto/update-design-component.dto';
@@ -32,8 +38,11 @@ import { UpsertDesignDto } from './dto/upsert-design.dto';
 import { ProjectDesignAsset } from './project-design-asset.entity';
 import { ProjectDesignComponent } from './project-design-component.entity';
 import { ProjectDesignPage } from './project-design-page.entity';
+import { ProjectDesignVersion } from './project-design-version.entity';
 import { ProjectDesign } from './project-design.entity';
 
+export const AUTO_VERSION_GAP_MS = 10 * 60 * 1000;
+export const AUTO_VERSION_KEEP = 50;
 const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -157,12 +166,12 @@ export class DesignService {
 
   async organization(userId: string, orgId: string, projectId: string, dto?: DesignOrganizationDto) {
     const design = await this.requireDesign(userId, orgId, projectId);
-    return dto ? this.organizationService.change(design, dto) : this.organizationService.read(design);
+    return dto ? this.organizationService.change(design, dto, userId) : this.organizationService.read(design);
   }
 
   async listPages(userId: string, orgId: string, projectId: string, query?: DesignPageQuery) {
     const design = await this.requireDesign(userId, orgId, projectId);
-    return this.organizationService.pages(design, query);
+    return this.organizationService.pages(design, query, undefined, undefined, false, userId);
   }
 
   async createPage(
@@ -189,14 +198,14 @@ export class DesignService {
       );
       await this.organizationService.links(manager, design, [page.id], 'tag', dto.tag_ids);
       await this.organizationService.links(manager, design, [page.id], 'task', dto.task_ids);
-      return this.organizationService.pageOut(design, page.id, true, manager);
+      return this.organizationService.pageOut(design, page.id, true, manager, userId);
     });
   }
 
   async getPage(userId: string, orgId: string, projectId: string, pageId: string) {
     const design = await this.requireDesign(userId, orgId, projectId);
     if (!UUID_RE.test(pageId)) throw new NotFoundException('Page not found');
-    return this.organizationService.pageOut(design, pageId, true);
+    return this.organizationService.pageOut(design, pageId, true, undefined, userId);
   }
 
   async updatePage(
@@ -219,7 +228,54 @@ export class DesignService {
       if (dto.name != null) {
         await manager.update(ProjectDesignPage, pageId, { name: requireName(dto.name, 'Name') });
       }
-      return this.organizationService.pageOut(design, pageId, false, manager);
+      return this.organizationService.pageOut(design, pageId, false, manager, userId);
+    });
+  }
+
+  /** BR-DESIGN-18: the caller's seen version only rises and never passes the page version. */
+  async markSeen(
+    userId: string,
+    orgId: string,
+    projectId: string,
+    pageId: string,
+    dto: MarkDesignPageSeenDto,
+  ) {
+    const design = await this.requireDesign(userId, orgId, projectId);
+    const page = await this.requirePage(design, pageId);
+    const [row] = await this.dataSource.query(
+      `INSERT INTO project_design_page_views(page_id,user_id,seen_version,seen_at)
+       SELECT id,$2,LEAST($3,version),now() FROM project_design_pages WHERE id=$1
+       ON CONFLICT (page_id,user_id) DO UPDATE SET
+         seen_version=GREATEST(project_design_page_views.seen_version, EXCLUDED.seen_version),
+         seen_at=now()
+       RETURNING seen_version`,
+      [page.id, userId, dto.version],
+    );
+    return { seen_version: row.seen_version as number };
+  }
+
+  /** BR-DESIGN-19: a person (never an agent tool) sets or clears the page's review status. */
+  async setReviewStatus(
+    userId: string,
+    orgId: string,
+    projectId: string,
+    pageId: string,
+    dto: SetDesignReviewStatusDto,
+  ) {
+    const design = await this.requireDesign(userId, orgId, projectId);
+    await this.requirePage(design, pageId);
+    return this.dataSource.transaction(async (manager) => {
+      const page = await manager.findOne(ProjectDesignPage, {
+        where: { id: pageId, designId: design.id },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!page) throw new NotFoundException('Page not found');
+      await manager.update(
+        ProjectDesignPage,
+        page.id,
+        reviewFields(dto.status, dto.note, page.version, userId, new Date()),
+      );
+      return this.organizationService.pageOut(design, pageId, false, manager, userId);
     });
   }
 
@@ -262,16 +318,22 @@ export class DesignService {
     });
   }
 
-  /** Single write path for page content: every save, agent op and restore ends here. */
+  /**
+   * Single write path for page content: every save, agent op and restore ends here.
+   * BR-DESIGN-17: `by` labels an agent write; any write without it clears the label.
+   */
   async commitDoc(
     manager: EntityManager,
     page: ProjectDesignPage,
     doc: Record<string, unknown>,
     userId: string,
+    by?: DesignWriter,
   ) {
     page.doc = doc;
     page.version += 1;
     page.updatedBy = userId;
+    page.updatedByAgent = by?.agentName ?? null;
+    page.updatedTaskRef = by?.taskRef ?? null;
     const saved = await manager.save(page);
     await this.syncComponents(manager, page.designId, page.id, doc);
     return { version: saved.version, updated_at: saved.updatedAt };
@@ -327,9 +389,57 @@ export class DesignService {
           'This page is too large to save (5 MB max).',
         );
       }
-      const saved = await this.commitDoc(manager, page, result.doc, userId);
+      const by = { agentName: dto.agent_name, taskRef: dto.task_ref };
+      // BR-DESIGN-17: keep the doc from before the ops, under the BR-DESIGN-11 10-minute rule.
+      await this.saveVersion(manager, page, { name: null, auto: true, userId, by, gap: true });
+      const saved = await this.commitDoc(manager, page, result.doc, userId, by);
       return { version: saved.version, created_ids: result.createdIds };
     });
+  }
+
+  /**
+   * BR-DESIGN-11: stores the page's current doc as a version. With `gap`, an automatic one is
+   * skipped (the newest automatic is returned) when that one is under 10 minutes old; only the
+   * newest 50 automatic versions per page are kept.
+   */
+  async saveVersion(
+    manager: EntityManager,
+    page: ProjectDesignPage,
+    opts: { name: string | null; auto: boolean; userId: string; by?: DesignWriter; gap?: boolean },
+  ) {
+    const repo = manager.getRepository(ProjectDesignVersion);
+    if (opts.auto && opts.gap) {
+      const latest = await repo.findOne({
+        where: { pageId: page.id, auto: true },
+        order: { createdAt: 'DESC' },
+      });
+      if (latest && Date.now() - latest.createdAt.getTime() < AUTO_VERSION_GAP_MS) {
+        return latest;
+      }
+    }
+    const saved = await repo.save(
+      repo.create({
+        pageId: page.id,
+        name: opts.name,
+        auto: opts.auto,
+        doc: page.doc,
+        pageVersion: page.version,
+        authorId: opts.userId,
+        agentName: opts.by?.agentName ?? null,
+        taskRef: opts.by?.taskRef ?? null,
+      }),
+    );
+    if (opts.auto) {
+      // ponytail: 50 automatic versions per page; upgrade to age-based thinning if more history is needed.
+      const old = await repo.find({
+        where: { pageId: page.id, auto: true },
+        select: ['id'],
+        order: { createdAt: 'DESC' },
+        skip: AUTO_VERSION_KEEP,
+      });
+      if (old.length) await repo.delete(old.map((o) => o.id));
+    }
+    return saved;
   }
 
   async uploadAssetBase64(

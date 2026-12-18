@@ -9,6 +9,7 @@ import {
   Matches,
   ValidateIf,
 } from 'class-validator';
+import { REVIEW_FILTERS, type ReviewFilter } from '../design-reviewer.util';
 
 export const operands = {
   create_folder: ['name', 'parent_id', 'before_folder_id'],
@@ -124,4 +125,8 @@ export class DesignPageQuery {
   @IsOptional()
   @IsIn(['true', 'false'])
   has_open_comments?: string;
+
+  @IsOptional()
+  @IsIn(REVIEW_FILTERS)
+  review_status?: ReviewFilter;
 }
