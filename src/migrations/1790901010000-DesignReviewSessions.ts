@@ -4,8 +4,8 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  * #arc-1061: the agent connection moves from one row per page to one row per design and person.
  * Pairings are short-lived, so nothing is migrated; connected agents reconnect.
  */
-export class DesignReviewSessions1790901000000 implements MigrationInterface {
-  name = 'DesignReviewSessions1790901000000';
+export class DesignReviewSessions1790901010000 implements MigrationInterface {
+  name = 'DesignReviewSessions1790901010000';
 
   public async up(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(`

@@ -1,6 +1,6 @@
 import { MigrationInterface, QueryRunner } from 'typeorm';
 
-export class DesignPresentations1790901000000 implements MigrationInterface {
+export class DesignPresentations1790901020000 implements MigrationInterface {
   async up(runner: QueryRunner) {
     await runner.query(`
       CREATE TABLE project_design_presentations (
