@@ -28,9 +28,11 @@ import {
   ApplyDesignOpsDto,
   CreateDesignCommentDto,
   CreateDesignVersionDto,
+  MarkDesignPageSeenDto,
   PatchDesignCommentDto,
   ReplyDesignCommentDto,
   RestoreDesignVersionDto,
+  SetDesignReviewStatusDto,
   UploadBase64Dto,
 } from './dto/design-extras.dto';
 import { CreateDesignPageDto } from './dto/create-design-page.dto';
@@ -225,6 +227,29 @@ export class DesignController {
     @Req() req: AuthRequest,
   ) {
     return this.service.applyOps(req.user.id, orgId, projectId, pageId, dto);
+  }
+
+  @Post('pages/:pageId/seen')
+  @HttpCode(200)
+  markSeen(
+    @Param('orgId') orgId: string,
+    @Param('projectId') projectId: string,
+    @Param('pageId') pageId: string,
+    @Body() dto: MarkDesignPageSeenDto,
+    @Req() req: AuthRequest,
+  ) {
+    return this.service.markSeen(req.user.id, orgId, projectId, pageId, dto);
+  }
+
+  @Patch('pages/:pageId/review-status')
+  setReviewStatus(
+    @Param('orgId') orgId: string,
+    @Param('projectId') projectId: string,
+    @Param('pageId') pageId: string,
+    @Body() dto: SetDesignReviewStatusDto,
+    @Req() req: AuthRequest,
+  ) {
+    return this.service.setReviewStatus(req.user.id, orgId, projectId, pageId, dto);
   }
 
   @Post('assets/base64')

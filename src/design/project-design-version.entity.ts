@@ -32,6 +32,12 @@ export class ProjectDesignVersion {
   @Column({ name: 'author_id', type: 'uuid', nullable: true })
   authorId: string | null;
 
+  @Column({ name: 'agent_name', type: 'text', nullable: true })
+  agentName: string | null;
+
+  @Column({ name: 'task_ref', type: 'text', nullable: true })
+  taskRef: string | null;
+
   @ManyToOne(() => ProjectDesignPage, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'page_id' })
   page: ProjectDesignPage;

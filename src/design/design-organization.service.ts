@@ -15,6 +15,7 @@ import {
   DesignPageQuery,
   operands,
 } from './dto/design-organization.dto';
+import { matchesReview } from './design-reviewer.util';
 import { ProjectDesign } from './project-design.entity';
 
 export interface NamedFolder extends Folder {
@@ -35,6 +36,15 @@ export interface Page {
   tag_ids: string[];
   task_ids: string[];
   open_comment_count: number;
+  updated_by_agent: string | null;
+  updated_task_ref: string | null;
+  review_status: string;
+  review_note: string | null;
+  reviewed_version: number | null;
+  reviewed_by_name: string | null;
+  reviewed_at: Date | null;
+  /** The caller's own seen version (BR-DESIGN-18); null when never seen. */
+  seen_version: number | null;
   doc?: Record<string, unknown>;
 }
 
@@ -87,11 +97,15 @@ export class DesignOrganizationService {
     manager = this.db.manager,
     id?: string,
     doc = false,
+    userId?: string,
   ) {
     const pages: Page[] = await manager.query(
       `
       SELECT p.id, p.design_id, p.folder_id, p.name, p.kind, p.sort_order, p.version,
         p.created_at, p.updated_at, ${doc ? 'p.doc,' : ''}
+        p.updated_by_agent, p.updated_task_ref, p.review_status, p.review_note, p.reviewed_version,
+        (SELECT username FROM users WHERE id=p.reviewed_by) reviewed_by_name, p.reviewed_at,
+        (SELECT seen_version FROM project_design_page_views WHERE page_id=p.id AND user_id=$3::uuid) seen_version,
         ARRAY(SELECT tag_id FROM project_design_page_tags WHERE page_id=p.id ORDER BY tag_id) tag_ids,
         ARRAY(SELECT task_id FROM project_design_page_tasks WHERE page_id=p.id ORDER BY task_id) task_ids,
         (SELECT count(*)::int FROM project_design_page_comments
@@ -99,7 +113,7 @@ export class DesignOrganizationService {
       FROM project_design_pages p WHERE p.design_id=$1 AND ($2::uuid IS NULL OR p.id=$2)
       ORDER BY (p.kind='components') DESC, p.sort_order, p.created_at, p.id
     `,
-      [design.id, id ?? null],
+      [design.id, id ?? null, userId ?? null],
     );
     const term = query.q?.trim().toLowerCase();
     const folders =
@@ -128,7 +142,8 @@ export class DesignOrganizationService {
         (!query.updated_before ||
           page.updated_at.getTime() < Date.parse(query.updated_before)) &&
         (query.has_open_comments === undefined ||
-          page.open_comment_count > 0 === (query.has_open_comments === 'true'))
+          page.open_comment_count > 0 === (query.has_open_comments === 'true')) &&
+        matchesReview(page, query.review_status)
       );
     });
   }
@@ -138,8 +153,9 @@ export class DesignOrganizationService {
     id: string,
     doc: boolean,
     manager = this.db.manager,
+    userId?: string,
   ) {
-    const [page] = await this.pages(design, {}, manager, id, doc);
+    const [page] = await this.pages(design, {}, manager, id, doc, userId);
     if (!page) throw new NotFoundException('Page not found');
     return page;
   }
@@ -177,7 +193,7 @@ export class DesignOrganizationService {
     }
   }
 
-  async change(design: ProjectDesign, dto: DesignOrganizationDto) {
+  async change(design: ProjectDesign, dto: DesignOrganizationDto, userId?: string) {
     return this.locked(design, async (manager) => {
       const { action, folder_id, parent_id, tag_id, color } = dto;
       const name = dto.name?.trim();
@@ -259,7 +275,7 @@ export class DesignOrganizationService {
       }
       return {
         ...(await this.read(design, manager)),
-        pages: await this.pages(design, {}, manager),
+        pages: await this.pages(design, {}, manager, undefined, false, userId),
       };
     });
   }

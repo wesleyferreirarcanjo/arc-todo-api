@@ -12,8 +12,6 @@ import { ProjectDesignVersion } from './project-design-version.entity';
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-export const AUTO_VERSION_GAP_MS = 10 * 60 * 1000;
-export const AUTO_VERSION_KEEP = 50;
 
 @Injectable()
 export class DesignVersionsService {
@@ -40,6 +38,8 @@ export class DesignVersionsService {
       page_version: x.pageVersion,
       author_id: x.authorId,
       author_name: x.authorId ? (names.get(x.authorId) ?? null) : null,
+      agent_name: x.agentName,
+      task_ref: x.taskRef,
       created_at: x.createdAt,
       ...(withDoc ? { doc: x.doc } : {}),
     }));
@@ -50,7 +50,7 @@ export class DesignVersionsService {
     await this.design.requirePage(design, pageId);
     const rows = await this.repo.find({
       where: { pageId },
-      select: ['id', 'pageId', 'name', 'auto', 'pageVersion', 'authorId', 'createdAt'],
+      select: ['id', 'pageId', 'name', 'auto', 'pageVersion', 'authorId', 'agentName', 'taskRef', 'createdAt'],
       order: { createdAt: 'DESC' },
     });
     return this.out(rows, false);
@@ -81,51 +81,17 @@ export class DesignVersionsService {
   ) {
     const design = await this.design.requireDesign(userId, orgId, projectId);
     const page = await this.design.requirePage(design, pageId);
-    if (dto.auto) {
-      const latest = await this.repo.findOne({
-        where: { pageId, auto: true },
-        order: { createdAt: 'DESC' },
-      });
-      if (latest && Date.now() - latest.createdAt.getTime() < AUTO_VERSION_GAP_MS) {
-        return (await this.out([latest], false))[0];
-      }
-    }
     const name = dto.auto ? null : dto.name?.trim() || null;
     if (!dto.auto && !name) {
       throw new BadRequestException('Give the version a name.');
     }
-    const saved = await this.insert(page, name, dto.auto, userId);
+    const saved = await this.design.saveVersion(this.dataSource.manager, page, {
+      name,
+      auto: dto.auto,
+      userId,
+      gap: true,
+    });
     return (await this.out([saved], false))[0];
-  }
-
-  private async insert(
-    page: ProjectDesignPage,
-    name: string | null,
-    auto: boolean,
-    userId: string,
-    repo: Repository<ProjectDesignVersion> = this.repo,
-  ) {
-    const saved = await repo.save(
-      repo.create({
-        pageId: page.id,
-        name,
-        auto,
-        doc: page.doc,
-        pageVersion: page.version,
-        authorId: userId,
-      }),
-    );
-    if (auto) {
-      // ponytail: 50 automatic versions per page; upgrade to age-based thinning if more history is needed.
-      const old = await repo.find({
-        where: { pageId: page.id, auto: true },
-        select: ['id'],
-        order: { createdAt: 'DESC' },
-        skip: AUTO_VERSION_KEEP,
-      });
-      if (old.length) await repo.delete(old.map((o) => o.id));
-    }
-    return saved;
   }
 
   /** Keeps the current doc as an automatic version, then writes the old doc through the normal save path. */
@@ -151,13 +117,7 @@ export class DesignVersionsService {
       });
       if (!page) throw new NotFoundException('Page not found');
       await this.design.assertFresh(manager, page, dto.base_version);
-      await this.insert(
-        page,
-        null,
-        true,
-        userId,
-        manager.getRepository(ProjectDesignVersion),
-      );
+      await this.design.saveVersion(manager, page, { name: null, auto: true, userId });
       return this.design.commitDoc(manager, page, version.doc, userId);
     });
   }
