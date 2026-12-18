@@ -52,6 +52,22 @@ const MAX_ASSET_BYTES = 32 * 1024 * 1024;
 const MAX_IN_FLIGHT = 2;
 const RENDER_TIMEOUT_MS = 15_000;
 const FONT_HOSTS = ['https://fonts.googleapis.com/', 'https://fonts.gstatic.com/'];
+/** Presentation slides render at twice the board size so PDF and slideshow text stays sharp. */
+const SLIDE_SCALE = 2;
+const PDF_FOOTER =
+  '<div style="width:100%;font-size:9px;color:#666;text-align:right;padding:0 10mm">' +
+  '<span class="pageNumber"></span> / <span class="totalPages"></span></div>';
+
+const componentJob = (c: ProjectDesignComponent) => ({
+  id: c.id,
+  name: c.name,
+  path: c.path,
+  main_page_id: c.mainPageId,
+  main_node_id: c.mainNodeId,
+  tree: c.tree,
+  deleted_at: c.deletedAt,
+  updated_at: c.updatedAt,
+});
 
 /**
  * Saved-board inspection in an isolated headless browser that runs the web Preview renderer.
@@ -160,16 +176,7 @@ export class DesignRenderService implements OnModuleDestroy {
       hit = await this.render(
         {
           doc: { schema: 1, nodes },
-          components: used.map((c) => ({
-            id: c.id,
-            name: c.name,
-            path: c.path,
-            main_page_id: c.mainPageId,
-            main_node_id: c.mainNodeId,
-            tree: c.tree,
-            deleted_at: c.deletedAt,
-            updated_at: c.updatedAt,
-          })),
+          components: used.map(componentJob),
           boardId: dto.board_id,
           width: dto.width,
           variant: dto.variant,
@@ -215,6 +222,72 @@ export class DesignRenderService implements OnModuleDestroy {
       out.image_bytes = hit.image.length;
     }
     return out;
+  }
+
+  /**
+   * PNG of one saved top-level board at its own width and twice its pixel density, for presentations.
+   * Callers have already checked membership; the cache is skipped because builds are rare.
+   */
+  async boardPng(
+    designId: string,
+    nodes: Record<string, unknown>[],
+    boardId: string,
+  ): Promise<{ image: Buffer; w: number; h: number }> {
+    const board = nodes.find((n) => n.id === boardId && n.type === 'board');
+    if (!board) throw new NotFoundException('Board not found on this page');
+    const all = await this.componentRepo.find({ where: { designId } });
+    const byId = new Map(all.map((c) => [c.id, c]));
+    const refs = collectRefs({ children: [board, ...nodes.filter((n) => n.mainComponentId)] }, byId);
+    const assets = await this.loadAssets(designId, refs.assetIds);
+    const hit = await this.render(
+      {
+        doc: { schema: 1, nodes },
+        components: refs.componentIds.map((id) => componentJob(byId.get(id)!)),
+        boardId,
+        assets: assets.data,
+      },
+      {},
+      `present|${designId}`,
+      SLIDE_SCALE,
+    );
+    if (!hit.image || !hit.bounds) throw new ServiceUnavailableException('The board could not be rendered.');
+    return { image: hit.image, w: hit.bounds.w, h: hit.bounds.h };
+  }
+
+  /** Print self-contained HTML (data-URI images only, no network) to an A4 PDF with page numbers. */
+  async pdfFromHtml(html: string): Promise<Buffer> {
+    if (this.inFlight >= MAX_IN_FLIGHT) {
+      throw new ServiceUnavailableException('Design rendering is busy. Try again in a moment.');
+    }
+    this.inFlight++;
+    const browser = await this.launch().catch((e) => {
+      this.inFlight--;
+      throw e;
+    });
+    const context = await browser.createBrowserContext();
+    try {
+      const page = await context.newPage();
+      page.setDefaultTimeout(RENDER_TIMEOUT_MS * 4);
+      await page.setRequestInterception(true);
+      page.on('request', (req) => void (req.url().startsWith('data:') ? req.continue() : req.abort('blockedbyclient')));
+      await page.setContent(html, { waitUntil: 'load' });
+      return Buffer.from(
+        await page.pdf({
+          printBackground: true,
+          preferCSSPageSize: true,
+          displayHeaderFooter: true,
+          headerTemplate: '<span></span>',
+          footerTemplate: PDF_FOOTER,
+          timeout: RENDER_TIMEOUT_MS * 4,
+        }),
+      );
+    } catch (error) {
+      this.logger.warn(`Design PDF failed: ${(error as Error).message}`);
+      throw new ServiceUnavailableException('The PDF could not be made in time. Try again in a moment.');
+    } finally {
+      this.inFlight--;
+      await context.close().catch((e: Error) => this.logger.warn(`PDF context close failed: ${e.message}`));
+    }
   }
 
   private async loadAssets(designId: string, ids: string[]) {
@@ -272,6 +345,7 @@ export class DesignRenderService implements OnModuleDestroy {
     /** Clip: explicit region, else the changed area since a cached revision, else the board. */
     capture: { region?: Box; since?: string } | null,
     scope: string,
+    deviceScaleFactor = 1,
   ): Promise<Rendered> {
     const url = process.env.DESIGN_RENDER_URL;
     if (!url) throw new ServiceUnavailableException('Design rendering is not configured (DESIGN_RENDER_URL).');
@@ -299,7 +373,7 @@ export class DesignRenderService implements OnModuleDestroy {
         // API calls and every other host are blocked: the page only sees what the job injects.
         void (allowed && !target.startsWith(origin + 'api/') ? req.continue() : req.abort('blockedbyclient'));
       });
-      await page.setViewport({ width: 1280, height: 800, deviceScaleFactor: 1 });
+      await page.setViewport({ width: 1280, height: 800, deviceScaleFactor });
       await page.goto(url, { waitUntil: 'domcontentloaded' });
       await page.waitForFunction(() => typeof (window as { arcDesignRender?: unknown }).arcDesignRender === 'function');
       const surface = (await page.evaluate(
