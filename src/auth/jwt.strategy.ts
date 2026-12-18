@@ -9,6 +9,8 @@ export interface JwtPayload {
   sub: string;
   username: string;
   purpose?: string;
+  /** Set on scoped non-member tokens, e.g. 'presentation' viewer tokens (#arc-1069). */
+  typ?: string;
 }
 
 @Injectable()
@@ -27,6 +29,10 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   async validate(payload: JwtPayload) {
     if (payload.purpose) {
       throw appError('AUTH_MOBILE_TOKEN_SCOPE');
+    }
+    // A presentation viewer token never authenticates a member route.
+    if (payload.typ || !payload.sub) {
+      throw appError('AUTH_SESSION_EXPIRED');
     }
     const user = await this.usersService.findById(payload.sub);
     if (!user) {

@@ -1,10 +1,20 @@
 import { DesignOrganizationService } from './design-organization.service';
-import { Module } from '@nestjs/common';
+import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ProjectsModule } from '../projects/projects.module';
 import { User } from '../users/user.entity';
 import { DesignCommentsService } from './design-comments.service';
+import { ProjectDesignPresentationLink } from './design-presentation-link.entity';
+import { DesignPresentationLinksService } from './design-presentation-links.service';
+import {
+  DesignPresentationPublicController,
+  presentationPublicHeaders,
+} from './design-presentation-public.controller';
+import { ProjectDesignPresentation } from './design-presentation.entity';
+import { DesignPresentationsController } from './design-presentations.controller';
+import { DesignPresentationsService } from './design-presentations.service';
 import { DesignRenderService } from './design-render.service';
+import { PresentationAccessGuard } from './presentation-access.guard';
 import { DesignReviewController } from './design-review.controller';
 import { ProjectDesignReviewSession } from './design-review-session.entity';
 import { ProjectDesignReview } from './design-review.entity';
@@ -30,11 +40,18 @@ import { ProjectDesign } from './project-design.entity';
       ProjectDesignVersion,
       ProjectDesignReview,
       ProjectDesignReviewSession,
+      ProjectDesignPresentation,
+      ProjectDesignPresentationLink,
       User,
     ]),
     ProjectsModule,
   ],
-  controllers: [DesignController, DesignReviewController],
+  controllers: [
+    DesignController,
+    DesignReviewController,
+    DesignPresentationsController,
+    DesignPresentationPublicController,
+  ],
   providers: [
     DesignService,
     DesignOrganizationService,
@@ -42,6 +59,13 @@ import { ProjectDesign } from './project-design.entity';
     DesignVersionsService,
     DesignReviewService,
     DesignRenderService,
+    DesignPresentationsService,
+    DesignPresentationLinksService,
+    PresentationAccessGuard,
   ],
 })
-export class DesignModule {}
+export class DesignModule implements NestModule {
+  configure(consumer: MiddlewareConsumer) {
+    consumer.apply(presentationPublicHeaders).forRoutes(DesignPresentationPublicController);
+  }
+}
