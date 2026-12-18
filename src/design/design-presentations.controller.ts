@@ -14,8 +14,13 @@ import {
 } from '@nestjs/common';
 import { Request, Response } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { DesignPresentationLinksService } from './design-presentation-links.service';
 import { DesignPresentationsService } from './design-presentations.service';
-import { CreatePresentationDto, UpdatePresentationDto } from './dto/presentation.dto';
+import {
+  CreatePresentationDto,
+  CreatePresentationLinkDto,
+  UpdatePresentationDto,
+} from './dto/presentation.dto';
 
 interface AuthRequest extends Request {
   user: { id: string; username: string };
@@ -25,7 +30,10 @@ interface AuthRequest extends Request {
 @Controller('organizations/:orgId/projects/:projectId/design/presentations')
 @UseGuards(JwtAuthGuard)
 export class DesignPresentationsController {
-  constructor(private readonly service: DesignPresentationsService) {}
+  constructor(
+    private readonly service: DesignPresentationsService,
+    private readonly links: DesignPresentationLinksService,
+  ) {}
 
   @Get()
   list(@Param('orgId') orgId: string, @Param('projectId') projectId: string, @Req() req: AuthRequest) {
@@ -114,5 +122,38 @@ export class DesignPresentationsController {
     res.setHeader('Content-Disposition', 'attachment; filename="presentation.pdf"');
     res.setHeader('Cache-Control', 'private, no-store');
     stream.pipe(res);
+  }
+
+  @Get(':id/links')
+  listLinks(
+    @Param('orgId') orgId: string,
+    @Param('projectId') projectId: string,
+    @Param('id') id: string,
+    @Req() req: AuthRequest,
+  ) {
+    return this.links.list(req.user.id, orgId, projectId, id);
+  }
+
+  @Post(':id/links')
+  createLink(
+    @Param('orgId') orgId: string,
+    @Param('projectId') projectId: string,
+    @Param('id') id: string,
+    @Body() dto: CreatePresentationLinkDto,
+    @Req() req: AuthRequest,
+  ) {
+    return this.links.create(req.user.id, orgId, projectId, id, dto);
+  }
+
+  @Delete(':id/links/:linkId')
+  @HttpCode(204)
+  async revokeLink(
+    @Param('orgId') orgId: string,
+    @Param('projectId') projectId: string,
+    @Param('id') id: string,
+    @Param('linkId') linkId: string,
+    @Req() req: AuthRequest,
+  ) {
+    await this.links.revoke(req.user.id, orgId, projectId, id, linkId);
   }
 }
