@@ -15,6 +15,18 @@ export type DesignOpsResult =
 
 export const DESIGN_MAX_OPS = 500;
 
+/** Fields a copy may override (BR-DESIGN-09). */
+const OVERRIDE_FIELDS = new Set(['fill', 'stroke', 'opacity', 'visible', 'image', 'text']);
+const UNSAFE_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
+
+export interface DesignOpsOptions {
+  /**
+   * Review proposals (#arc-1025) may update copy content as `copyId/innerKey`; the patch becomes
+   * an override on that copy. Off for `apply_design_ops`, which keeps editing real layers only.
+   */
+  copyOverrides?: boolean;
+}
+
 const isObj = (v: unknown): v is Obj =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
 
@@ -44,6 +56,7 @@ function collectIds(n: Obj, into: Set<string>): void {
 
 function merge(target: Obj, patch: Obj): void {
   for (const [k, v] of Object.entries(patch)) {
+    if (UNSAFE_KEYS.has(k)) continue;
     if (isObj(v) && isObj(target[k])) merge(target[k] as Obj, v);
     else target[k] = v;
   }
@@ -89,6 +102,21 @@ function prepare(
   return null;
 }
 
+/** `copyId/innerKey` update: merge into that copy's overrides[innerKey]. */
+function overrideCopy(nodes: Obj[], id: string, patch: Obj): string | null {
+  const slash = id.indexOf('/');
+  const copy = slash > 0 ? locate(nodes, id.slice(0, slash)) : null;
+  if (!copy || copy.node.type !== 'instance') return `no layer with id "${id}".`;
+  const extra = Object.keys(patch).find((k) => !OVERRIDE_FIELDS.has(k));
+  if (extra) return `a copy can't change "${extra}". Edit the main component instead.`;
+  const key = id.slice(slash + 1);
+  const overrides = isObj(copy.node.overrides) ? (copy.node.overrides as Obj) : {};
+  const current = isObj(overrides[key]) ? structuredClone(overrides[key] as Obj) : {};
+  merge(current, patch);
+  copy.node.overrides = { ...overrides, [key]: current };
+  return null;
+}
+
 function insertAt(list: Obj[], index: number | undefined, node: Obj): void {
   const at =
     index === undefined || index > list.length ? list.length : Math.max(0, index);
@@ -103,6 +131,7 @@ export function applyDesignOps(
   input: DesignDoc,
   ops: DesignOp[],
   newId: () => string,
+  options: DesignOpsOptions = {},
 ): DesignOpsResult {
   if (!Array.isArray(ops) || ops.length === 0) {
     return { error: 'Send at least one operation.' };
@@ -137,8 +166,13 @@ export function applyDesignOps(
       insertAt(list, op.index as number | undefined, op.node as Obj);
     } else if (op.op === 'update') {
       const hit = locate(doc.nodes, String(op.id));
-      if (!hit) return { error: `${at}: no layer with id "${String(op.id)}".` };
       if (!isObj(op.patch)) return { error: `${at}: patch must be an object.` };
+      if (!hit && options.copyOverrides) {
+        const err = overrideCopy(doc.nodes, String(op.id), op.patch);
+        if (err) return { error: `${at}: ${err}` };
+        continue;
+      }
+      if (!hit) return { error: `${at}: no layer with id "${String(op.id)}".` };
       for (const locked of ['id', 'type', 'children']) {
         if (locked in op.patch) {
           return {
@@ -295,5 +329,32 @@ if (require.main === module) {
     newId,
   );
   assert('error' in loop, 'move into itself rejected');
+  const withCopy = (): DesignDoc => ({
+    schema: 1,
+    nodes: [base('i1', 'instance', { componentId: '11111111-1111-4111-8111-111111111111', overrides: {} })],
+  });
+  const relabel: DesignOp[] = [{ op: 'update', id: 'i1/label', patch: { text: { content: 'Sale' } } }];
+  assert('error' in applyDesignOps(withCopy(), relabel, newId), 'copy paths stay off for apply_design_ops');
+  r = ok(applyDesignOps(withCopy(), relabel, newId, { copyOverrides: true }));
+  assert(
+    JSON.stringify(r.doc.nodes[0].overrides) === '{"label":{"text":{"content":"Sale"}}}',
+    'copy path becomes an override',
+  );
+  const geo = applyDesignOps(
+    withCopy(),
+    [{ op: 'update', id: 'i1/label', patch: { x: 3 } }],
+    newId,
+    { copyOverrides: true },
+  );
+  assert('error' in geo && geo.error.includes('"x"'), 'copy geometry refused');
+  r = ok(
+    applyDesignOps(
+      start(),
+      [{ op: 'update', id: 't1', patch: JSON.parse('{"__proto__":{"polluted":1}}') as Obj }],
+      newId,
+    ),
+  );
+  const t1after = (r.doc.nodes[0].children as Obj[])[0];
+  assert(Object.getPrototypeOf(t1after) === Object.prototype, 'no prototype change');
   console.log('design ops self-check OK');
 }
