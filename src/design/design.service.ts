@@ -20,6 +20,8 @@ import {
   splitComponentName,
   validateDesignDoc,
 } from './design-doc.util';
+import { DesignOrganizationService } from './design-organization.service';
+import { DesignOrganizationDto, DesignPageQuery } from './dto/design-organization.dto';
 import { applyDesignOps } from './design-ops.util';
 import { ApplyDesignOpsDto, UploadBase64Dto } from './dto/design-extras.dto';
 import { CreateDesignPageDto } from './dto/create-design-page.dto';
@@ -42,16 +44,6 @@ const designOut = (d: ProjectDesign) => ({
   title: d.title,
   created_at: d.createdAt,
   updated_at: d.updatedAt,
-});
-
-const pageOut = (p: ProjectDesignPage, withDoc: boolean) => ({
-  id: p.id,
-  name: p.name,
-  kind: p.kind,
-  sort_order: p.sortOrder,
-  version: p.version,
-  updated_at: p.updatedAt,
-  ...(withDoc ? { doc: p.doc } : {}),
 });
 
 const componentOut = (c: ProjectDesignComponent) => ({
@@ -86,6 +78,7 @@ export class DesignService {
     private readonly userRepo: Repository<User>,
     private readonly dataSource: DataSource,
     private readonly projectsService: ProjectsService,
+    private readonly organizationService: DesignOrganizationService,
     private readonly storage: MinioStorageService,
   ) {}
 
@@ -162,14 +155,14 @@ export class DesignService {
     return designOut(saved);
   }
 
-  async listPages(userId: string, orgId: string, projectId: string) {
+  async organization(userId: string, orgId: string, projectId: string, dto?: DesignOrganizationDto) {
     const design = await this.requireDesign(userId, orgId, projectId);
-    const pages = await this.pageRepo.find({
-      where: { designId: design.id },
-      select: ['id', 'name', 'kind', 'sortOrder', 'version', 'updatedAt'],
-      order: { sortOrder: 'ASC', createdAt: 'ASC' },
-    });
-    return pages.map((p) => pageOut(p, false));
+    return dto ? this.organizationService.change(design, dto) : this.organizationService.read(design);
+  }
+
+  async listPages(userId: string, orgId: string, projectId: string, query?: DesignPageQuery) {
+    const design = await this.requireDesign(userId, orgId, projectId);
+    return this.organizationService.pages(design, query);
   }
 
   async createPage(
@@ -180,31 +173,30 @@ export class DesignService {
   ) {
     const design = await this.requireDesign(userId, orgId, projectId);
     const name = requireName(dto.name, 'Name');
-    const max = await this.pageRepo
-      .createQueryBuilder('p')
-      .select('COALESCE(MAX(p.sort_order), 0)', 'max')
-      .where('p.design_id = :id', { id: design.id })
-      .getRawOne<{ max: string }>();
-    const page = await this.pageRepo.save(
-      this.pageRepo.create({
-        designId: design.id,
-        name,
-        kind: 'screen',
-        sortOrder: Number(max?.max ?? 0) + 1,
-        updatedBy: userId,
-      }),
-    );
-    return pageOut(page, true);
+    return this.organizationService.locked(design, async manager => {
+      if (dto.folder_id) {
+        const folders = await manager.query(
+          'SELECT id FROM project_design_folders WHERE design_id=$1 AND id=$2',
+          [design.id, dto.folder_id],
+        );
+        if (!folders.length) throw new BadRequestException('Invalid destination folder');
+      }
+      const [page] = await manager.query(
+        `INSERT INTO project_design_pages(design_id,name,kind,sort_order,updated_by,folder_id)
+         SELECT $1,$2,'screen',COALESCE(MAX(sort_order),0)+1,$3,$4
+         FROM project_design_pages WHERE design_id=$1 RETURNING id`,
+        [design.id, name, userId, dto.folder_id],
+      );
+      await this.organizationService.links(manager, design, [page.id], 'tag', dto.tag_ids);
+      await this.organizationService.links(manager, design, [page.id], 'task', dto.task_ids);
+      return this.organizationService.pageOut(design, page.id, true, manager);
+    });
   }
 
-  async getPage(
-    userId: string,
-    orgId: string,
-    projectId: string,
-    pageId: string,
-  ) {
+  async getPage(userId: string, orgId: string, projectId: string, pageId: string) {
     const design = await this.requireDesign(userId, orgId, projectId);
-    return pageOut(await this.requirePage(design, pageId), true);
+    if (!UUID_RE.test(pageId)) throw new NotFoundException('Page not found');
+    return this.organizationService.pageOut(design, pageId, true);
   }
 
   async updatePage(
@@ -215,10 +207,20 @@ export class DesignService {
     dto: UpdateDesignPageDto,
   ) {
     const design = await this.requireDesign(userId, orgId, projectId);
-    const page = await this.requirePage(design, pageId);
-    if (dto.name !== undefined) page.name = requireName(dto.name, 'Name');
-    if (dto.sort_order !== undefined) page.sortOrder = dto.sort_order;
-    return pageOut(await this.pageRepo.save(page), false);
+    if (!UUID_RE.test(pageId)) throw new NotFoundException('Page not found');
+    return this.organizationService.locked(design, async manager => {
+      const page = await this.organizationService.pageOut(design, pageId, false, manager);
+      if (dto.sort_order != null) {
+        if (page.kind === 'components' && dto.sort_order !== 0) {
+          throw new BadRequestException('The Components page cannot be moved.');
+        }
+        await manager.query('UPDATE project_design_pages SET sort_order=$2 WHERE id=$1', [pageId, dto.sort_order]);
+      }
+      if (dto.name != null) {
+        await manager.update(ProjectDesignPage, pageId, { name: requireName(dto.name, 'Name') });
+      }
+      return this.organizationService.pageOut(design, pageId, false, manager);
+    });
   }
 
   async removePage(

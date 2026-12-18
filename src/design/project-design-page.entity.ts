@@ -20,6 +20,9 @@ export class ProjectDesignPage {
   @Column({ name: 'design_id', type: 'uuid' })
   designId: string;
 
+  @Column({ name: 'folder_id', type: 'uuid', nullable: true })
+  folderId: string | null;
+
   @Column({ type: 'text' })
   name: string;
 

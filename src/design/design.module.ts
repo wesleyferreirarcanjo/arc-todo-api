@@ -1,3 +1,4 @@
+import { DesignOrganizationService } from './design-organization.service';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ProjectsModule } from '../projects/projects.module';
@@ -34,6 +35,7 @@ import { ProjectDesign } from './project-design.entity';
   controllers: [DesignController, DesignReviewController],
   providers: [
     DesignService,
+    DesignOrganizationService,
     DesignCommentsService,
     DesignVersionsService,
     DesignReviewService,

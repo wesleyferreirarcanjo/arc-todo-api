@@ -16,6 +16,7 @@ import {
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
+import { DesignOrganizationDto, DesignPageQuery } from './dto/design-organization.dto';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Request, Response } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -72,13 +73,33 @@ export class DesignController {
     return this.service.upsert(req.user.id, orgId, projectId, dto);
   }
 
-  @Get('pages')
-  listPages(
+  @Get('organization')
+  organization(
     @Param('orgId') orgId: string,
     @Param('projectId') projectId: string,
     @Req() req: AuthRequest,
   ) {
-    return this.service.listPages(req.user.id, orgId, projectId);
+    return this.service.organization(req.user.id, orgId, projectId);
+  }
+
+  @Post('organization')
+  changeOrganization(
+    @Param('orgId') orgId: string,
+    @Param('projectId') projectId: string,
+    @Body() dto: DesignOrganizationDto,
+    @Req() req: AuthRequest,
+  ) {
+    return this.service.organization(req.user.id, orgId, projectId, dto);
+  }
+
+  @Get('pages')
+  listPages(
+    @Query() query: DesignPageQuery,
+    @Param('orgId') orgId: string,
+    @Param('projectId') projectId: string,
+    @Req() req: AuthRequest,
+  ) {
+    return this.service.listPages(req.user.id, orgId, projectId, query);
   }
 
   @Post('pages')
