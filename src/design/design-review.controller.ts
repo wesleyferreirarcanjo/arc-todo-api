@@ -15,6 +15,8 @@ import { Request } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { DesignReviewService } from './design-review.service';
 import {
+  DesignReviewOutcomeDto,
+  DesignReviewStatusDto,
   PairDesignReviewDto,
   ProposeDesignReviewDto,
   SaveDesignReviewDto,
@@ -25,7 +27,7 @@ interface AuthRequest extends Request {
   user: { id: string; username: string };
 }
 
-/** Private review sessions and agent pairing for the Design editor (#arc-1025). */
+/** Private review sessions and the design-wide agent connection for the Design editor (#arc-1025, #arc-1061). */
 @Controller('organizations/:orgId/projects/:projectId/design')
 @UseGuards(JwtAuthGuard)
 export class DesignReviewController {
@@ -52,14 +54,13 @@ export class DesignReviewController {
     return this.reviews.save(req.user.id, orgId, projectId, pageId, dto);
   }
 
-  @Post('pages/:pageId/review/invite')
+  @Post('review/invite')
   invite(
     @Param('orgId') orgId: string,
     @Param('projectId') projectId: string,
-    @Param('pageId') pageId: string,
     @Req() req: AuthRequest,
   ) {
-    return this.reviews.invite(req.user.id, orgId, projectId, pageId);
+    return this.reviews.invite(req.user.id, orgId, projectId);
   }
 
   @Post('pages/:pageId/review/requests')
@@ -73,15 +74,25 @@ export class DesignReviewController {
     return this.reviews.sendRequest(req.user.id, orgId, projectId, pageId, dto);
   }
 
-  @Delete('pages/:pageId/review/pair')
+  @Post('pages/:pageId/review/outcomes')
+  sendOutcome(
+    @Param('orgId') orgId: string,
+    @Param('projectId') projectId: string,
+    @Param('pageId') pageId: string,
+    @Body() dto: DesignReviewOutcomeDto,
+    @Req() req: AuthRequest,
+  ) {
+    return this.reviews.sendOutcome(req.user.id, orgId, projectId, pageId, dto);
+  }
+
+  @Delete('review/pair')
   @HttpCode(204)
   disconnect(
     @Param('orgId') orgId: string,
     @Param('projectId') projectId: string,
-    @Param('pageId') pageId: string,
     @Req() req: AuthRequest,
   ) {
-    return this.reviews.disconnect(req.user.id, orgId, projectId, pageId);
+    return this.reviews.disconnect(req.user.id, orgId, projectId);
   }
 
   @Post('review/pair')
@@ -100,6 +111,7 @@ export class DesignReviewController {
     @Param('projectId') projectId: string,
     @Param('sessionId') sessionId: string,
     @Query('after') after: string | undefined,
+    @Query('wait') wait: string | undefined,
     @Req() req: AuthRequest,
   ) {
     return this.reviews.pull(
@@ -108,6 +120,7 @@ export class DesignReviewController {
       projectId,
       sessionId,
       Number(after ?? 0),
+      wait,
     );
   }
 
@@ -120,6 +133,24 @@ export class DesignReviewController {
     @Req() req: AuthRequest,
   ) {
     return this.reviews.propose(req.user.id, orgId, projectId, sessionId, dto);
+  }
+
+  @Post('review/sessions/:sessionId/status')
+  @HttpCode(200)
+  setStatus(
+    @Param('orgId') orgId: string,
+    @Param('projectId') projectId: string,
+    @Param('sessionId') sessionId: string,
+    @Body() dto: DesignReviewStatusDto,
+    @Req() req: AuthRequest,
+  ) {
+    return this.reviews.setStatus(
+      req.user.id,
+      orgId,
+      projectId,
+      sessionId,
+      dto,
+    );
   }
 
   @Delete('review/sessions/:sessionId')

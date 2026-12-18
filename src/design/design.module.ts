@@ -6,6 +6,7 @@ import { User } from '../users/user.entity';
 import { DesignCommentsService } from './design-comments.service';
 import { DesignRenderService } from './design-render.service';
 import { DesignReviewController } from './design-review.controller';
+import { ProjectDesignReviewSession } from './design-review-session.entity';
 import { ProjectDesignReview } from './design-review.entity';
 import { DesignReviewService } from './design-review.service';
 import { DesignVersionsService } from './design-versions.service';
@@ -28,6 +29,7 @@ import { ProjectDesign } from './project-design.entity';
       ProjectDesignPageComment,
       ProjectDesignVersion,
       ProjectDesignReview,
+      ProjectDesignReviewSession,
       User,
     ]),
     ProjectsModule,
