@@ -1,8 +1,10 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
   Get,
+  HttpCode,
   Param,
   Patch,
   Post,
@@ -18,6 +20,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { Request, Response } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { DesignCommentsService } from './design-comments.service';
+import { DesignRenderService } from './design-render.service';
 import { DesignVersionsService } from './design-versions.service';
 import { DesignService } from './design.service';
 import {
@@ -30,6 +33,7 @@ import {
   UploadBase64Dto,
 } from './dto/design-extras.dto';
 import { CreateDesignPageDto } from './dto/create-design-page.dto';
+import { InspectDesignDto } from './dto/inspect-design.dto';
 import { SaveDesignDocDto } from './dto/save-design-doc.dto';
 import { UpdateDesignComponentDto } from './dto/update-design-component.dto';
 import { UpdateDesignPageDto } from './dto/update-design-page.dto';
@@ -46,6 +50,7 @@ export class DesignController {
     private readonly service: DesignService,
     private readonly comments: DesignCommentsService,
     private readonly versions: DesignVersionsService,
+    private readonly render: DesignRenderService,
   ) {}
 
   @Get()
@@ -94,6 +99,34 @@ export class DesignController {
     @Req() req: AuthRequest,
   ) {
     return this.service.getPage(req.user.id, orgId, projectId, pageId);
+  }
+
+  @Get('pages/:pageId/outline')
+  outline(
+    @Param('orgId') orgId: string,
+    @Param('projectId') projectId: string,
+    @Param('pageId') pageId: string,
+    @Query('boardId') boardId: string | undefined,
+    @Query('depth') depth: string | undefined,
+    @Req() req: AuthRequest,
+  ) {
+    const levels = depth === undefined ? undefined : Number.parseInt(depth, 10);
+    if (levels !== undefined && !(levels >= 0 && levels <= 64)) {
+      throw new BadRequestException('depth must be 0 to 64.');
+    }
+    return this.render.outline(req.user.id, orgId, projectId, pageId, boardId, levels);
+  }
+
+  @Post('pages/:pageId/inspect')
+  @HttpCode(200)
+  inspect(
+    @Param('orgId') orgId: string,
+    @Param('projectId') projectId: string,
+    @Param('pageId') pageId: string,
+    @Body() dto: InspectDesignDto,
+    @Req() req: AuthRequest,
+  ) {
+    return this.render.inspect(req.user.id, orgId, projectId, pageId, dto);
   }
 
   @Patch('pages/:pageId')

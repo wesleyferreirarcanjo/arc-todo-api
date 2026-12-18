@@ -1148,6 +1148,51 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     sortOrder: 212,
   },
   {
+    key: 'get_design_outline',
+    group: 'design',
+    displayName: 'Get design outline',
+    description:
+      'Compact outline of a Design page: ids, names, types, hierarchy and saved bounds [x,y,w,h]. Copies stay one line (ref = component id, variant, override count); styles and image data are left out. Start here, then inspect_design_node or render_design_board for details.',
+    defaultEnabled: true,
+    sortOrder: 213,
+  },
+  {
+    key: 'inspect_design_node',
+    group: 'design',
+    displayName: 'Inspect design layers',
+    description:
+      'Resolved properties (copies and overrides applied) and measured box of chosen layers on a board, at a width or interaction state. No image.',
+    defaultEnabled: true,
+    sortOrder: 214,
+  },
+  {
+    key: 'render_design_board',
+    group: 'design',
+    displayName: 'Render design board',
+    description:
+      'PNG of a board exactly as Preview shows it, at a width, variant or interaction state (hover, focus, press, selected, expanded, menu), plus grouped layout findings and its revision. Pass since=<revision> on repeat reads: unchanged boards return no image, edits return only the changed area. Unsupported states and missing images are listed under unsupported.',
+    defaultEnabled: true,
+    sortOrder: 215,
+  },
+  {
+    key: 'render_design_region',
+    group: 'design',
+    displayName: 'Render design region',
+    description:
+      'PNG of one area of a board (board pixels), rendered like render_design_board.',
+    defaultEnabled: true,
+    sortOrder: 216,
+  },
+  {
+    key: 'check_design_layout',
+    group: 'design',
+    displayName: 'Check design layout',
+    description:
+      'Layout findings for a board at up to 4 widths: cut-off text, clipping, overlaps, low contrast, missing main components and images. Grouped with counts and layer ids; regressions lists what breaks at a width but not at the first one. Render a finding\'s region for a closer look.',
+    defaultEnabled: true,
+    sortOrder: 217,
+  },
+  {
     key: 'list_project_product_maps',
     group: 'product',
     displayName: 'List project Product maps',

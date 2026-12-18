@@ -6669,5 +6669,808 @@
     ],
     "title": "DeleteProjectProductMapInput",
     "type": "object"
+  },
+  "get_design_outline": {
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Optional Arc Todo JWT when the HTTP connector drops Authorization (Grok/cloud). Same value as the arc_todo_token secret; Bearer prefix optional. Omit when mcp.json already sends Authorization.",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "description": "Organization UUID",
+        "title": "Organization Id",
+        "type": "string"
+      },
+      "project_id": {
+        "description": "Project UUID",
+        "title": "Project Id",
+        "type": "string"
+      },
+      "page_id": {
+        "description": "Design page UUID",
+        "title": "Page Id",
+        "type": "string"
+      },
+      "board_id": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Only this top-level board",
+        "title": "Board Id"
+      },
+      "depth": {
+        "anyOf": [
+          {
+            "maximum": 64,
+            "minimum": 0,
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Levels below the boards; deeper layers become a count",
+        "title": "Depth"
+      }
+    },
+    "required": [
+      "organization_id",
+      "project_id",
+      "page_id"
+    ],
+    "title": "DesignOutlineInput",
+    "type": "object",
+    "additionalProperties": false
+  },
+  "inspect_design_node": {
+    "$defs": {
+      "DesignState": {
+        "properties": {
+          "kind": {
+            "description": "Interaction state to show",
+            "enum": [
+              "default",
+              "hover",
+              "focus",
+              "press",
+              "selected",
+              "expanded",
+              "menu"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Layer with the Preview action (required unless default)",
+            "title": "Node Id"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "DesignState",
+        "type": "object"
+      }
+    },
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Optional Arc Todo JWT when the HTTP connector drops Authorization (Grok/cloud). Same value as the arc_todo_token secret; Bearer prefix optional. Omit when mcp.json already sends Authorization.",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "description": "Organization UUID",
+        "title": "Organization Id",
+        "type": "string"
+      },
+      "project_id": {
+        "description": "Project UUID",
+        "title": "Project Id",
+        "type": "string"
+      },
+      "page_id": {
+        "description": "Design page UUID",
+        "title": "Page Id",
+        "type": "string"
+      },
+      "board_id": {
+        "description": "Top-level board (or copy) id from get_design_outline",
+        "title": "Board Id",
+        "type": "string"
+      },
+      "width": {
+        "anyOf": [
+          {
+            "maximum": 4096,
+            "minimum": 1,
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Render width in px (default: the board's own)",
+        "title": "Width"
+      },
+      "variant": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Variant name for a board with variants",
+        "title": "Variant"
+      },
+      "state": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/DesignState"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Interaction state to show"
+      },
+      "source": {
+        "default": "saved",
+        "description": "saved: the stored page. live: a draft the designer shared (needs session_id and draft_revision)",
+        "enum": [
+          "saved",
+          "live"
+        ],
+        "title": "Source",
+        "type": "string"
+      },
+      "session_id": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Live review session id",
+        "title": "Session Id"
+      },
+      "draft_revision": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Live draft revision",
+        "title": "Draft Revision"
+      },
+      "node_ids": {
+        "description": "Layer ids (copies' inner layers use copy/inner ids) to resolve",
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 50,
+        "minItems": 1,
+        "title": "Node Ids",
+        "type": "array"
+      }
+    },
+    "required": [
+      "organization_id",
+      "project_id",
+      "page_id",
+      "board_id",
+      "node_ids"
+    ],
+    "title": "InspectDesignNodeInput",
+    "type": "object",
+    "additionalProperties": false
+  },
+  "render_design_board": {
+    "$defs": {
+      "DesignState": {
+        "properties": {
+          "kind": {
+            "description": "Interaction state to show",
+            "enum": [
+              "default",
+              "hover",
+              "focus",
+              "press",
+              "selected",
+              "expanded",
+              "menu"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Layer with the Preview action (required unless default)",
+            "title": "Node Id"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "DesignState",
+        "type": "object"
+      }
+    },
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Optional Arc Todo JWT when the HTTP connector drops Authorization (Grok/cloud). Same value as the arc_todo_token secret; Bearer prefix optional. Omit when mcp.json already sends Authorization.",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "description": "Organization UUID",
+        "title": "Organization Id",
+        "type": "string"
+      },
+      "project_id": {
+        "description": "Project UUID",
+        "title": "Project Id",
+        "type": "string"
+      },
+      "page_id": {
+        "description": "Design page UUID",
+        "title": "Page Id",
+        "type": "string"
+      },
+      "board_id": {
+        "description": "Top-level board (or copy) id from get_design_outline",
+        "title": "Board Id",
+        "type": "string"
+      },
+      "width": {
+        "anyOf": [
+          {
+            "maximum": 4096,
+            "minimum": 1,
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Render width in px (default: the board's own)",
+        "title": "Width"
+      },
+      "variant": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Variant name for a board with variants",
+        "title": "Variant"
+      },
+      "state": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/DesignState"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Interaction state to show"
+      },
+      "source": {
+        "default": "saved",
+        "description": "saved: the stored page. live: a draft the designer shared (needs session_id and draft_revision)",
+        "enum": [
+          "saved",
+          "live"
+        ],
+        "title": "Source",
+        "type": "string"
+      },
+      "session_id": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Live review session id",
+        "title": "Session Id"
+      },
+      "draft_revision": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Live draft revision",
+        "title": "Draft Revision"
+      },
+      "since": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "revision from an earlier read: returns unchanged, or only the changed area",
+        "title": "Since"
+      },
+      "time_ms": {
+        "anyOf": [
+          {
+            "minimum": 0,
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Animation timestamp (resting state until animations play)",
+        "title": "Time Ms"
+      }
+    },
+    "required": [
+      "organization_id",
+      "project_id",
+      "page_id",
+      "board_id"
+    ],
+    "title": "RenderDesignBoardInput",
+    "type": "object",
+    "additionalProperties": false
+  },
+  "render_design_region": {
+    "$defs": {
+      "DesignRegion": {
+        "properties": {
+          "x": {
+            "description": "Left edge, board pixels",
+            "title": "X",
+            "type": "number"
+          },
+          "y": {
+            "description": "Top edge, board pixels",
+            "title": "Y",
+            "type": "number"
+          },
+          "w": {
+            "description": "Width, board pixels",
+            "exclusiveMinimum": 0,
+            "title": "W",
+            "type": "number"
+          },
+          "h": {
+            "description": "Height, board pixels",
+            "exclusiveMinimum": 0,
+            "title": "H",
+            "type": "number"
+          }
+        },
+        "required": [
+          "x",
+          "y",
+          "w",
+          "h"
+        ],
+        "title": "DesignRegion",
+        "type": "object"
+      },
+      "DesignState": {
+        "properties": {
+          "kind": {
+            "description": "Interaction state to show",
+            "enum": [
+              "default",
+              "hover",
+              "focus",
+              "press",
+              "selected",
+              "expanded",
+              "menu"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Layer with the Preview action (required unless default)",
+            "title": "Node Id"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "DesignState",
+        "type": "object"
+      }
+    },
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Optional Arc Todo JWT when the HTTP connector drops Authorization (Grok/cloud). Same value as the arc_todo_token secret; Bearer prefix optional. Omit when mcp.json already sends Authorization.",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "description": "Organization UUID",
+        "title": "Organization Id",
+        "type": "string"
+      },
+      "project_id": {
+        "description": "Project UUID",
+        "title": "Project Id",
+        "type": "string"
+      },
+      "page_id": {
+        "description": "Design page UUID",
+        "title": "Page Id",
+        "type": "string"
+      },
+      "board_id": {
+        "description": "Top-level board (or copy) id from get_design_outline",
+        "title": "Board Id",
+        "type": "string"
+      },
+      "width": {
+        "anyOf": [
+          {
+            "maximum": 4096,
+            "minimum": 1,
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Render width in px (default: the board's own)",
+        "title": "Width"
+      },
+      "variant": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Variant name for a board with variants",
+        "title": "Variant"
+      },
+      "state": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/DesignState"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Interaction state to show"
+      },
+      "source": {
+        "default": "saved",
+        "description": "saved: the stored page. live: a draft the designer shared (needs session_id and draft_revision)",
+        "enum": [
+          "saved",
+          "live"
+        ],
+        "title": "Source",
+        "type": "string"
+      },
+      "session_id": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Live review session id",
+        "title": "Session Id"
+      },
+      "draft_revision": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Live draft revision",
+        "title": "Draft Revision"
+      },
+      "region": {
+        "$ref": "#/$defs/DesignRegion",
+        "description": "Area of the board to return"
+      }
+    },
+    "required": [
+      "organization_id",
+      "project_id",
+      "page_id",
+      "board_id",
+      "region"
+    ],
+    "title": "RenderDesignRegionInput",
+    "type": "object",
+    "additionalProperties": false
+  },
+  "check_design_layout": {
+    "$defs": {
+      "DesignState": {
+        "properties": {
+          "kind": {
+            "description": "Interaction state to show",
+            "enum": [
+              "default",
+              "hover",
+              "focus",
+              "press",
+              "selected",
+              "expanded",
+              "menu"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Layer with the Preview action (required unless default)",
+            "title": "Node Id"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "DesignState",
+        "type": "object"
+      }
+    },
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Optional Arc Todo JWT when the HTTP connector drops Authorization (Grok/cloud). Same value as the arc_todo_token secret; Bearer prefix optional. Omit when mcp.json already sends Authorization.",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "description": "Organization UUID",
+        "title": "Organization Id",
+        "type": "string"
+      },
+      "project_id": {
+        "description": "Project UUID",
+        "title": "Project Id",
+        "type": "string"
+      },
+      "page_id": {
+        "description": "Design page UUID",
+        "title": "Page Id",
+        "type": "string"
+      },
+      "board_id": {
+        "description": "Top-level board (or copy) id from get_design_outline",
+        "title": "Board Id",
+        "type": "string"
+      },
+      "width": {
+        "anyOf": [
+          {
+            "maximum": 4096,
+            "minimum": 1,
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Render width in px (default: the board's own)",
+        "title": "Width"
+      },
+      "variant": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Variant name for a board with variants",
+        "title": "Variant"
+      },
+      "state": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/DesignState"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Interaction state to show"
+      },
+      "source": {
+        "default": "saved",
+        "description": "saved: the stored page. live: a draft the designer shared (needs session_id and draft_revision)",
+        "enum": [
+          "saved",
+          "live"
+        ],
+        "title": "Source",
+        "type": "string"
+      },
+      "session_id": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Live review session id",
+        "title": "Session Id"
+      },
+      "draft_revision": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Live draft revision",
+        "title": "Draft Revision"
+      },
+      "widths": {
+        "anyOf": [
+          {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 4,
+            "minItems": 1,
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Widths to check, first is the baseline (default: the board's own)",
+        "title": "Widths"
+      }
+    },
+    "required": [
+      "organization_id",
+      "project_id",
+      "page_id",
+      "board_id"
+    ],
+    "title": "CheckDesignLayoutInput",
+    "type": "object",
+    "additionalProperties": false
   }
 }
