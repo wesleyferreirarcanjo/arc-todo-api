@@ -1193,6 +1193,42 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     sortOrder: 217,
   },
   {
+    key: 'pair_design_review',
+    group: 'design',
+    displayName: 'Pair with design review',
+    description:
+      'Join a designer\'s private Review session with the single-use code they show in the Design editor. Returns session_id and page. Then poll get_design_review_requests and answer with propose_design_review.',
+    defaultEnabled: true,
+    sortOrder: 218,
+  },
+  {
+    key: 'get_design_review_requests',
+    group: 'design',
+    displayName: 'Get design review requests',
+    description:
+      'Pull the designer\'s pending requests (pinned layers, notes, page version) for a paired review session. Pass after=<last seq handled>. A 410 means the designer disconnected.',
+    defaultEnabled: true,
+    sortOrder: 219,
+  },
+  {
+    key: 'propose_design_review',
+    group: 'design',
+    displayName: 'Propose design change',
+    description:
+      'Send a temporary proposal to the paired designer. It is validated against the current page but never saved; the designer previews, compares and accepts it. A stale base_version is a conflict. Node contract: a page doc is {schema:1, nodes:[...]}. Every node needs id, type (board, rect, ellipse, text, image, group), name, x, y, w, h, rotation, opacity (0-1), visible, locked, fill ({color:#RRGGBB, opacity}|null), stroke ({color, width, style:solid|dashed}|null) and radius; on add the server fills missing base fields and ids. Only board and group hold children. Text needs text:{content, fontFamily, fontSize, fontWeight, lineHeight, letterSpacing, align, color, autoSize}; image needs image:{assetId, fit}. Writes need the page\'s current version and are rejected as a conflict if a person saved newer; a bad layer changes nothing.',
+    defaultEnabled: true,
+    sortOrder: 220,
+  },
+  {
+    key: 'disconnect_design_review',
+    group: 'design',
+    displayName: 'Disconnect design review',
+    description:
+      'Leave a paired review session. Pending requests are dropped and later proposals are refused.',
+    defaultEnabled: true,
+    sortOrder: 221,
+  },
+  {
     key: 'list_project_product_maps',
     group: 'product',
     displayName: 'List project Product maps',

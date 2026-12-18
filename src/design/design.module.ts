@@ -4,6 +4,9 @@ import { ProjectsModule } from '../projects/projects.module';
 import { User } from '../users/user.entity';
 import { DesignCommentsService } from './design-comments.service';
 import { DesignRenderService } from './design-render.service';
+import { DesignReviewController } from './design-review.controller';
+import { ProjectDesignReview } from './design-review.entity';
+import { DesignReviewService } from './design-review.service';
 import { DesignVersionsService } from './design-versions.service';
 import { DesignController } from './design.controller';
 import { DesignService } from './design.service';
@@ -23,11 +26,18 @@ import { ProjectDesign } from './project-design.entity';
       ProjectDesignComponent,
       ProjectDesignPageComment,
       ProjectDesignVersion,
+      ProjectDesignReview,
       User,
     ]),
     ProjectsModule,
   ],
-  controllers: [DesignController],
-  providers: [DesignService, DesignCommentsService, DesignVersionsService, DesignRenderService],
+  controllers: [DesignController, DesignReviewController],
+  providers: [
+    DesignService,
+    DesignCommentsService,
+    DesignVersionsService,
+    DesignReviewService,
+    DesignRenderService,
+  ],
 })
 export class DesignModule {}
