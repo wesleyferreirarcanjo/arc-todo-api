@@ -6669,5 +6669,234 @@
     ],
     "title": "DeleteProjectProductMapInput",
     "type": "object"
+  },
+  "pair_design_review": {
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Optional Arc Todo JWT when the HTTP connector drops Authorization (Grok/cloud). Same value as the arc_todo_token secret; Bearer prefix optional. Omit when mcp.json already sends Authorization.",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "description": "Organization UUID",
+        "title": "Organization Id",
+        "type": "string"
+      },
+      "project_id": {
+        "description": "Project UUID",
+        "title": "Project Id",
+        "type": "string"
+      },
+      "code": {
+        "description": "Single-use code the designer shows under Review > Connect agent (e.g. ABCD-EF23)",
+        "maxLength": 20,
+        "minLength": 8,
+        "title": "Code",
+        "type": "string"
+      },
+      "agent_name": {
+        "description": "Name the designer sees while paired, e.g. Claude Code",
+        "maxLength": 80,
+        "minLength": 1,
+        "title": "Agent Name",
+        "type": "string"
+      }
+    },
+    "required": [
+      "organization_id",
+      "project_id",
+      "code",
+      "agent_name"
+    ],
+    "title": "PairDesignReviewInput",
+    "type": "object",
+    "additionalProperties": false
+  },
+  "get_design_review_requests": {
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Optional Arc Todo JWT when the HTTP connector drops Authorization (Grok/cloud). Same value as the arc_todo_token secret; Bearer prefix optional. Omit when mcp.json already sends Authorization.",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "description": "Organization UUID",
+        "title": "Organization Id",
+        "type": "string"
+      },
+      "project_id": {
+        "description": "Project UUID",
+        "title": "Project Id",
+        "type": "string"
+      },
+      "session_id": {
+        "description": "Review session id returned by pair_design_review",
+        "title": "Session Id",
+        "type": "string"
+      },
+      "after": {
+        "default": 0,
+        "description": "Return requests with seq greater than this (the last seq you handled)",
+        "minimum": 0,
+        "title": "After",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "organization_id",
+      "project_id",
+      "session_id"
+    ],
+    "title": "GetDesignReviewRequestsInput",
+    "type": "object",
+    "additionalProperties": false
+  },
+  "propose_design_review": {
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Optional Arc Todo JWT when the HTTP connector drops Authorization (Grok/cloud). Same value as the arc_todo_token secret; Bearer prefix optional. Omit when mcp.json already sends Authorization.",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "description": "Organization UUID",
+        "title": "Organization Id",
+        "type": "string"
+      },
+      "project_id": {
+        "description": "Project UUID",
+        "title": "Project Id",
+        "type": "string"
+      },
+      "session_id": {
+        "description": "Review session id returned by pair_design_review",
+        "title": "Session Id",
+        "type": "string"
+      },
+      "label": {
+        "description": "Short name the designer sees, e.g. Bolder title",
+        "maxLength": 80,
+        "minLength": 1,
+        "title": "Label",
+        "type": "string"
+      },
+      "base_version": {
+        "description": "page.version from the request you are answering",
+        "minimum": 1,
+        "title": "Base Version",
+        "type": "integer"
+      },
+      "ops": {
+        "description": "Proposed operations, same shapes as apply_design_ops. Copy content may be targeted as 'copyId/innerKey' with override fields only (fill, stroke, opacity, visible, image, text). Nothing is saved until the designer accepts.",
+        "items": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "minItems": 1,
+        "title": "Ops",
+        "type": "array"
+      },
+      "request_id": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "request_id this proposal answers",
+        "title": "Request Id"
+      },
+      "proposal_id": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Your own UUID for this proposal; resending the same id is ignored",
+        "title": "Proposal Id"
+      }
+    },
+    "required": [
+      "organization_id",
+      "project_id",
+      "session_id",
+      "label",
+      "base_version",
+      "ops"
+    ],
+    "title": "ProposeDesignReviewInput",
+    "type": "object",
+    "additionalProperties": false
+  },
+  "disconnect_design_review": {
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Optional Arc Todo JWT when the HTTP connector drops Authorization (Grok/cloud). Same value as the arc_todo_token secret; Bearer prefix optional. Omit when mcp.json already sends Authorization.",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "description": "Organization UUID",
+        "title": "Organization Id",
+        "type": "string"
+      },
+      "project_id": {
+        "description": "Project UUID",
+        "title": "Project Id",
+        "type": "string"
+      },
+      "session_id": {
+        "description": "Review session id returned by pair_design_review",
+        "title": "Session Id",
+        "type": "string"
+      }
+    },
+    "required": [
+      "organization_id",
+      "project_id",
+      "session_id"
+    ],
+    "title": "DesignReviewSessionInput",
+    "type": "object",
+    "additionalProperties": false
   }
 }
