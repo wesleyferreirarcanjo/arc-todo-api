@@ -532,6 +532,7 @@ async function pilot() {
       }) + '\n',
     );
     await require('./qa-journey.extended')({
+      setup: app.get(require('../dist/qa-runs/setup').QaSetup),
       api,
       auth,
       org,

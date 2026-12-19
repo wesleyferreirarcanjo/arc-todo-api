@@ -5,6 +5,7 @@ const { join } = require('node:path');
 const output = (value) => process.stdout.write(JSON.stringify(value) + '\n');
 
 module.exports = async ({
+  setup,
   api,
   auth,
   org,
@@ -245,6 +246,8 @@ arcBackground:{dispatch:msg=>window.receive({...msg,type:'workflow.content.execu
     assert.equal(denied.decision, 'deny');
     await post(production + '/stop', {});
     output({ production, challenge: challenge.decision, denied: denied.decision });
+    // Only the replacement API process may recover the crashed child's ledger.
+    setup.onModuleDestroy();
     await restartFixture({
       db,
       project,
@@ -394,13 +397,17 @@ async function restartFixture({
     await death;
     const status = async () =>
       (await db.query('SELECT status FROM qa_fixture_ledger WHERE run_id=$1', [run]))[0].status;
-    assert.equal(await status(), 'owned');
+    assert.equal(await status(), 'owned', 'Ledger must remain owned after the crash');
     child = boot();
     const [recovered] = await once(child, 'message', { signal: AbortSignal.timeout(30000) });
     assert(recovered);
-    assert.equal(await status(), 'removed');
-    assert.equal(removals, 1);
-    assert.equal((await get('qa-runs/' + run)).branches[0].status, 'stopped');
+    assert.equal(await status(), 'removed', 'Replacement API must reconcile the ledger');
+    assert.equal(removals, 1, 'Recovery must not repeat gateway removal');
+    assert.equal(
+      (await get('qa-runs/' + run)).branches[0].status,
+      'stopped',
+      'Recovered branch must remain stopped',
+    );
     output({ run, crash: 'after removal before commit', recovered: 'removed', removals });
   } finally {
     if (child?.exitCode === null && child.signalCode === null) {
