@@ -15,6 +15,7 @@ export type Job = {
   setupRef: string;
   persona: string;
   mode: string;
+  replayAction?: Action;
   decision?: { action: string; state: string; expiresAt: number };
   environment: { id: string; origins: string[]; kind: string };
   step: {
@@ -22,7 +23,7 @@ export type Job = {
     action: string;
     target?: string;
     requiresAi?: boolean;
-    outcome?: { deadlineMs: number };
+    outcome?: { deadlineMs: number; forbidden?: string[] };
   };
 };
 export type Action = {
@@ -31,6 +32,10 @@ export type Action = {
   reviewedPages?: { path: string; mask: string[] }[];
   selector?: string;
   value?: string;
+  role?: 'button' | 'textbox' | 'link' | 'checkbox' | 'combobox';
+  name?: string;
+  inputRef?: string;
+  beforeCheck?: Action['check'];
   path?: string;
   expect: { selector: string; text: string };
   waitMs?: number;
@@ -265,7 +270,31 @@ export async function dispatch(
       await route.fulfill({ response });
       await response.dispose();
     };
-    const locator = page.locator(action.selector ?? action.target ?? 'body');
+    const apiCheck = async (check: Action['check']) => {
+      if (!check) return;
+      const endpoint = url(check.path);
+      await permit('navigate', endpoint);
+      const result = await page.request.get(endpoint, { timeout: 5000, maxRedirects: 0 });
+      try {
+        if (
+          !result.ok() ||
+          result.status() !== check.status ||
+          (await result.text()) !== check.body
+        )
+          throw Error('api-check');
+      } finally {
+        await result.dispose();
+      }
+    };
+    await apiCheck(action.beforeCheck);
+    const input =
+      action.inputRef && /^QA_(INPUT|SECRET)_[A-Z0-9_]{1,64}$/.test(action.inputRef)
+        ? process.env[action.inputRef]
+        : action.value;
+    if (action.inputRef && !input) throw Error('Missing input reference');
+    const locator = action.role
+      ? page.getByRole(action.role, { name: action.name, exact: true })
+      : page.locator(action.selector ?? action.target ?? 'body');
     switch (action.action) {
       case 'navigate':
         state = evidence.sourceState!;
@@ -285,8 +314,8 @@ export async function dispatch(
         }
         await permit('submit', action.target!);
         if (action.action === 'click') await locator.click();
-        if (action.action === 'fill') await locator.fill(action.value!);
-        if (action.action === 'select') await locator.selectOption(action.value!);
+        if (action.action === 'fill') await locator.fill(input!);
+        if (action.action === 'select') await locator.selectOption(input!);
         if (action.action === 'check') await locator.check();
         break;
       case 'assert':
@@ -307,17 +336,11 @@ export async function dispatch(
     reason = await verify(session, action.expect.selector, action.expect.text, deadline);
     if (reason) throw Error(reason);
     reason = 'api-check';
-    if (action.check) {
-      const endpoint = url(action.check.path);
-      await permit('navigate', endpoint);
-      const result = await page.request.get(endpoint, { timeout: 5000, maxRedirects: 0 });
-      if (
-        !result.ok() ||
-        result.status() !== action.check.status ||
-        (await result.text()) !== action.check.body
-      )
+    await apiCheck(action.check);
+    reason = 'forbidden';
+    for (const text of job.step.outcome?.forbidden ?? []) {
+      if (await page.getByText(text, { exact: true }).filter({ visible: true }).count())
         throw Error(reason);
-      await result.dispose();
     }
     await capture();
     if (

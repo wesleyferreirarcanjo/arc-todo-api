@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -71,6 +72,13 @@ export async function run(
           r.persona === claim.persona &&
           r.setupRef === claim.setupRef,
       );
+      const registered =
+        recipe && Object.prototype.hasOwnProperty.call(recipe.steps, step.id)
+          ? recipe.steps[step.id]
+          : undefined;
+      const publicAction =
+        registered && registered.value === undefined ? { ...registered } : undefined;
+      if (publicAction) delete publicAction.reviewedPages;
       let session = sessions.get(key)?.session;
       let report: {
         evidence?: object;
@@ -97,14 +105,18 @@ export async function run(
             session.page.url() === 'about:blank'
           )
             report = { result: 'reset', state: 'fresh', errors: [] };
-        } else if (session && Object.prototype.hasOwnProperty.call(recipe.steps, step.id)) {
+        } else if (
+          session &&
+          registered &&
+          (!claim.replayAction || isDeepStrictEqual(publicAction, claim.replayAction))
+        ) {
           const tabId = session.tabId;
           const origin = recipe.origin;
           const live = join(directory, runId + '.watch');
           report = await dispatch(
             session,
             claim,
-            recipe.steps[step.id],
+            registered,
             async (operation, target, state) => {
               const response = await post(runId + '/authorize', {
                 ...scope,
@@ -133,6 +145,7 @@ export async function run(
         result: report.result,
         observation,
         evidence,
+        recipe: report.result === 'passed' && claim.mode === 'assisted' ? publicAction : undefined,
         evidenceRef: report.maskedFrameRef,
         nextStepId,
         fixtureHandles: report.result === 'reset' ? claim.fixtureHandles : undefined,

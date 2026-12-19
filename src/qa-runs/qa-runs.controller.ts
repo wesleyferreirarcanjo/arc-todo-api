@@ -35,6 +35,47 @@ export class QaRunsController {
     private decisions: Decisions,
   ) {}
 
+  @Get(':id/readiness')
+  @Header('Cache-Control', 'private, no-store')
+  async readiness(
+    @Param('projectId', ParseUUIDPipe) project: string,
+    @Req() req: User,
+    @Param('id') id: string,
+  ) {
+    return (await this.runner.offline(project, req.user.id, id)).summary;
+  }
+  @Post(':id/learn')
+  async learn(
+    @Param('projectId', ParseUUIDPipe) project: string,
+    @Req() req: User,
+    @Param('id') id: string,
+    @Body('branchId', ParseUUIDPipe) branch: string,
+    @Body('actions') actions?: unknown,
+  ) {
+    return (await this.runner.offline(project, req.user.id, id, branch, true, actions)).summary;
+  }
+  @Post(':id/replay')
+  replay(
+    @Param('projectId', ParseUUIDPipe) project: string,
+    @Req() req: User,
+    @Param('id') id: string,
+    @Body() body: { branchId: string; requestId: string; clef?: boolean },
+  ) {
+    return this.runner.replay(project, req.user.id, id, body.branchId, body.requestId, body.clef);
+  }
+  @Get(':id/export/:branchId')
+  @Header('Content-Type', 'text/plain; charset=utf-8')
+  @Header('Cache-Control', 'private, no-store')
+  @Header('Content-Disposition', 'attachment; filename="workflow.spec.ts"')
+  download(
+    @Param('projectId', ParseUUIDPipe) project: string,
+    @Req() req: User,
+    @Param('id') id: string,
+    @Param('branchId', ParseUUIDPipe) branch: string,
+  ) {
+    return this.runner.export(project, req.user.id, id, branch);
+  }
+
   @Get('decisions')
   @Header('Cache-Control', 'private, no-store')
   pending(

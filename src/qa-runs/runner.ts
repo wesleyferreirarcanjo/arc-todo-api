@@ -7,6 +7,9 @@ import {
   equivalent,
   TechnicalProof,
 } from './diagnosis';
+import { Candidate, learn, readiness, validatedAction } from './learn';
+import { exportSpec } from './export-spec';
+import type { Action } from '../qa-worker/dispatch';
 import { DecisionRequest, requestDecision } from './decisions';
 import { Events, Evidence } from './events';
 import { QaSetup } from './setup';
@@ -68,6 +71,7 @@ export type Start = Options & {
   budgets?: Partial<typeof defaults>;
 };
 export type Observation = {
+  recipe?: Action;
   evidence?: Evidence;
   observation?: {
     roles?: string[];
@@ -87,6 +91,7 @@ export type Observation = {
   equivalentProofRef?: string;
 };
 type Branch = {
+  candidate?: Candidate;
   id: string;
   persona: string;
   stepId: string;
@@ -121,6 +126,7 @@ type Branch = {
     evaluation?: Evaluation;
     diagnosis?: Diagnosis;
     observation?: Observation['observation'];
+    recipe?: Action;
     authorized?: boolean;
     result?: string;
     evidenceRef?: string;
@@ -131,6 +137,7 @@ type Branch = {
   approvals: { seq: number; userId: string; at: number }[];
 };
 export type RunState = {
+  replay?: Candidate;
   lastSeq?: number;
   revision: Revision | null;
   goal?: string;
@@ -232,7 +239,7 @@ export class Runner {
     private events: Events,
   ) {}
 
-  async start(request: Start, requestId: string): Promise<string[]> {
+  async start(request: Start, requestId: string, replay?: Candidate): Promise<string[]> {
     const {
       userId,
       projectId,
@@ -251,7 +258,9 @@ export class Runner {
     const limits = validate(request, requestId);
     const options = { strategy, mode, supervision, browser, clef, sourceBinding };
     const fingerprint = createHash('sha256')
-      .update(JSON.stringify([revisionRefs, goal, environmentRef, personas, options, limits]))
+      .update(
+        JSON.stringify([revisionRefs, goal, environmentRef, personas, options, limits, replay?.id]),
+      )
       .digest('hex');
     return this.db.transaction(async (tx) => {
       const where = { projectId, userId, requestId };
@@ -283,6 +292,12 @@ export class Runner {
           budgets.timeoutMs = Math.min(budgets.timeoutMs, draft.budgets.timeoutMs);
         }
         const state: RunState = {
+          replay: replay && {
+            id: replay.id,
+            revisionId: replay.revisionId,
+            setupRef: replay.setupRef,
+            path: replay.path,
+          },
           revision,
           goal,
           environment,
@@ -435,6 +450,10 @@ export class Runner {
           leaseId: lease.id,
           until: lease.until,
           step,
+          replayAction:
+            step.action === 'reset'
+              ? undefined
+              : state.replay?.path.find((p) => p.stepId === step.id)?.recipe,
           decision: branch.decision,
           persona: branch.persona,
           ...options,
@@ -684,7 +703,7 @@ export class Runner {
         'includeInClef' in step &&
         step.includeInClef &&
         attempt.action !== 'reset' &&
-        ['passed', 'failed'].includes(result)
+        ['passed', 'failed', 'changed'].includes(result)
       ) {
         const screen = state.revision?.draft.screens.find((s) => s.id === step.screenId);
         const reference =
@@ -698,6 +717,19 @@ export class Runner {
           step,
           reference,
         );
+      }
+      if (
+        !localUser &&
+        state.options.mode === 'assisted' &&
+        result === 'passed' &&
+        step.action !== 'goal'
+      )
+        attempt.recipe = validatedAction(step, observation.recipe);
+      if (state.replay && result === 'passed' && attempt.action !== 'reset') {
+        const index = branch.attempts.filter((a) => a.result === 'passed').length - 1;
+        const pinned = state.replay.path[index];
+        if (!pinned || pinned.stepId !== step.id || pinned.recipe.nextStepId !== nextStepId)
+          throw new ConflictException('Replay path changed.');
       }
       const accepted = branch.decision;
       delete branch.decision;
@@ -848,6 +880,100 @@ export class Runner {
     });
     if (outcome.terminal) await this.setup?.cleanup(runId);
     return { seq: outcome.seq, status: outcome.status };
+  }
+
+  async offline(
+    projectId: string,
+    userId: string,
+    id: string,
+    branchId?: string,
+    save = false,
+    actions?: unknown,
+  ) {
+    await this.access.assertProjectAccess(userId, projectId);
+    return this.db.transaction(async (tx) => {
+      const run = await this.load(tx, id, { projectId, userId });
+      const { state } = run;
+      const branch = state.branches.find((b) => b.id === branchId);
+      if ((branchId !== undefined || save) && !branch) throw new NotFoundException();
+      if (save && branch) {
+        const result = learn(state, branch, actions);
+        if (actions !== undefined && !result.candidate)
+          throw new BadRequestException(result.blockers[0]);
+        if (result.candidate) branch.candidate = result.candidate;
+      }
+      let changed = save;
+      for (const b of state.branches) {
+        const c = b.candidate;
+        if (!c?.replayRunId || c.verifiedRunId === c.replayRunId) continue;
+        const replay = await tx.findOneBy(QaRun, { id: c.replayRunId, projectId, userId });
+        if (replay?.state.replay?.id === c.id && replay.state.branches[0].status === 'passed') {
+          c.verifiedRunId = c.replayRunId;
+          changed = true;
+        }
+      }
+      if (changed) await tx.save(run);
+      const summary = readiness(state);
+      return {
+        summary,
+        candidate: branch?.candidate,
+        persona: branch?.persona,
+        environmentRef: state.environment.id,
+        budgets: state.budgets,
+      };
+    });
+  }
+
+  async replay(
+    projectId: string,
+    userId: string,
+    id: string,
+    branchId: string,
+    requestId: string,
+    clef = false,
+  ) {
+    const { candidate, persona, environmentRef, budgets } = await this.offline(
+      projectId,
+      userId,
+      id,
+      branchId,
+    );
+    if (!candidate || !persona) throw new ConflictException('Learn this path first.');
+    const runIds = await this.start(
+      {
+        projectId,
+        userId,
+        revisionRefs: [candidate.revisionId],
+        environmentRef,
+        personas: [persona],
+        budgets,
+        mode: 'offline',
+        strategy: 'strict',
+        supervision: 'autonomous',
+        clef,
+      },
+      requestId,
+      candidate,
+    );
+    await this.db.transaction(async (tx) => {
+      const run = await this.load(tx, id, { projectId, userId });
+      const saved = run.state.branches.find((b) => b.id === branchId)?.candidate;
+      if (saved?.id !== candidate.id) throw new ConflictException();
+      saved.replayRunId = runIds[0];
+      delete saved.verifiedRunId;
+      await tx.save(run);
+    });
+    return { runIds };
+  }
+
+  async export(projectId: string, userId: string, id: string, branchId: string) {
+    const { candidate, summary } = await this.offline(projectId, userId, id, branchId);
+    if (!candidate)
+      throw new ConflictException(
+        summary.branches.find((b) => b.branchId === branchId)?.blockers[0] ??
+          'Learn this path first.',
+      );
+    return exportSpec(candidate);
   }
 
   async progress(projectId: string, userId: string, id: string) {
