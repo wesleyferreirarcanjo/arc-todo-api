@@ -20,6 +20,8 @@ async function check() {
   const events = new Events(db, access, new Artifacts(db));
   for (let i = 1; i <= 6; i++) {
     const attempt = {
+      comparison: { expected: '200', observed: '500' },
+      verdict: 'wrong-failure',
       stepId: 'checkout',
       action: i % 2 ? 'click' : 'fill',
       observation: { errors: ['clipped', 'private-value'] },
@@ -39,6 +41,8 @@ async function check() {
   const read = (n) => events.read('p', 'owner', 'r', n);
   state.revision = { workflowId: 'checkout', revision: 3 };
   assert.equal((await read()).state.workflowId, 'checkout');
+  assert.equal((await read()).events[0].comparison.observed, '500');
+  assert.equal((await read()).events[0].verdict, 'wrong-failure');
   const seen = (await read(0)).events.slice(0, 3);
   for (let i = 0; i < 2; i++) seen.push(...(await read(seen.at(-1).seq)).events);
   assert.deepEqual(

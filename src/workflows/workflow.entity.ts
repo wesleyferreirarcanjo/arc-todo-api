@@ -27,6 +27,11 @@ export const actions = [
   'fail',
 ] as const;
 export interface WorkflowDraft {
+  expectedFailure?: {
+    stepId: string;
+    errorCode: 'api-check' | 'text' | 'missing';
+    observedValue?: string;
+  };
   module: string;
   journey: string;
   entry: string;

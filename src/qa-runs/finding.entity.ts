@@ -1,3 +1,4 @@
+import type { Comparison } from './diagnosis';
 import { Column, Entity, Index, PrimaryColumn, UpdateDateColumn } from 'typeorm';
 
 @Entity('qa_findings')
@@ -16,6 +17,8 @@ export class QaFinding {
     threshold?: number;
     classification?: string;
     reason?: string;
+    routingReason?: string;
+    comparison?: Comparison;
   };
   @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' }) updatedAt: Date;
 }

@@ -1,0 +1,67 @@
+[
+  {
+    "projectId": "d576e04d-f683-4b88-a374-0aab28a4be10",
+    "workflowId": "2cbdc28a-5bb6-4dfc-94b1-94060ad366a4",
+    "baseRevision": 1,
+    "baseRevisionId": "22f72f0d-13c7-4669-9b89-0ce19277ee7c",
+    "expectedFailure": {
+      "stepId": "step-2",
+      "errorCode": "api-check",
+      "observedValue": "401"
+    }
+  },
+  {
+    "projectId": "d576e04d-f683-4b88-a374-0aab28a4be10",
+    "workflowId": "472a647b-858a-42e5-b176-8c282a2d51c6",
+    "baseRevision": 1,
+    "baseRevisionId": "9b7c6504-58a9-4d75-add0-d280b4372049",
+    "expectedFailure": {
+      "stepId": "step-2",
+      "errorCode": "api-check",
+      "observedValue": "404"
+    }
+  },
+  {
+    "projectId": "d576e04d-f683-4b88-a374-0aab28a4be10",
+    "workflowId": "c2d10fdc-c19d-44de-b219-236023991348",
+    "baseRevision": 1,
+    "baseRevisionId": "c5a369a6-7af5-4454-8f84-ef97279d7082",
+    "expectedFailure": {
+      "stepId": "step-2",
+      "errorCode": "api-check",
+      "observedValue": "500"
+    }
+  },
+  {
+    "projectId": "d576e04d-f683-4b88-a374-0aab28a4be10",
+    "workflowId": "0fa455ed-d078-4bd1-8594-6176442f4967",
+    "baseRevision": 1,
+    "baseRevisionId": "6d515cf5-d6b1-43b3-b777-947769fbe637",
+    "expectedFailure": {
+      "stepId": "step-2",
+      "errorCode": "text",
+      "observedValue": "Version 0.13.0"
+    }
+  },
+  {
+    "projectId": "ea8b856d-2518-4289-8c09-2067281367a2",
+    "workflowId": "12791e7e-c0e2-4a6b-8139-33b4fa1d6505",
+    "baseRevision": 1,
+    "baseRevisionId": "4d9bf51c-2f93-40e0-9e5b-d1898cd6a49a",
+    "expectedFailure": {
+      "stepId": "step-2",
+      "errorCode": "missing"
+    }
+  },
+  {
+    "projectId": "ea8b856d-2518-4289-8c09-2067281367a2",
+    "workflowId": "7d088a10-5765-4e13-8f56-2f0df93fb2ae",
+    "baseRevision": 1,
+    "baseRevisionId": "ecbfa1af-e662-4cfa-a259-e3cc3982cee4",
+    "expectedFailure": {
+      "stepId": "step-2",
+      "errorCode": "text",
+      "observedValue": "Servi\u00e7o dispon\u00edvel"
+    }
+  }
+]

@@ -1,4 +1,75 @@
+import type { WorkflowDraft } from '../workflows/workflow.entity';
+import type { Branch } from './run-state';
 import type { Evaluation } from './clef';
+type Pin = WorkflowDraft['expectedFailure'];
+export type Verdict = 'matched' | 'unexpected-pass' | 'wrong-failure' | 'inconclusive';
+export type Comparison = {
+  errorCode: NonNullable<Pin>['errorCode'];
+  expected: string;
+  observed: string;
+  httpStatus?: number;
+  locator?: 'missing' | 'found' | 'hidden' | 'ambiguous';
+  elapsedMs: number;
+  deadlineMs: number;
+  ready: boolean;
+};
+
+export function comparisonFor(
+  raw: Comparison | undefined,
+  step: WorkflowDraft['steps'][number],
+  pin: Pin,
+  geometry?: { width: number; height: number },
+): Comparison | undefined {
+  if (!raw || !step.outcome) return;
+  const { errorCode, expected, observed, elapsedMs, deadlineMs, httpStatus, locator } = raw;
+  if (
+    !['api-check', 'text', 'missing'].includes(errorCode) ||
+    typeof expected !== 'string' || typeof observed !== 'string' ||
+    !Number.isSafeInteger(elapsedMs) || elapsedMs < 0 || elapsedMs > 86400000 ||
+    deadlineMs !== step.outcome.deadlineMs ||
+    (locator !== undefined && !['missing', 'found', 'hidden', 'ambiguous'].includes(locator))
+  ) return;
+  // Never retain arbitrary response bodies or DOM text. Only echo reviewed values.
+  const mask = (value: string) =>
+    value.length <= 120 && value.trim() &&
+    !/(?:password|passwd|secret|token|api[_-]?key|authorization|bearer|[a-z0-9_-]{32}|@|:\/\/)/i.test(value) &&
+    (step.outcome.expected.includes(value) || step.preconditions?.includes(value) ||
+      value === pin?.observedValue || /^Version \d+\.\d+\.\d+$/.test(value))
+      ? value : '[masked]';
+  const http = errorCode === 'api-check';
+  if (http && (!Number.isInteger(httpStatus) || String(httpStatus) !== observed ||
+    !/^[1-5]\d\d$/.test(observed) || !/^[1-5]\d\d$/.test(expected))) return;
+  const actual = http || (observed === 'missing' && errorCode === 'missing') ? observed : mask(observed);
+  const target = http ? expected : mask(expected);
+  const ready = raw.ready === true && !!geometry &&
+    [geometry.width, geometry.height].every((n) => Number.isInteger(n) && n > 0 && n <= 4096) &&
+    step.outcome.expected.some((v) => v === expected || (http && v === 'HTTP ' + expected)) &&
+    target !== '[masked]' && actual !== '[masked]' && target !== actual &&
+    (http || (errorCode === 'text' ? locator === 'found' :
+      locator === 'missing' && observed === 'missing' && elapsedMs >= deadlineMs));
+  return {
+    errorCode, expected: target, observed: actual, elapsedMs, deadlineMs, ready,
+    ...(http ? { httpStatus } : { locator }),
+  };
+}
+
+export function recordVerdict(branch: Branch, pin: Pin) {
+  if (!pin || !['passed', 'failed', 'uncertain', 'reset-failed', 'stopped', 'budget'].includes(branch.status)) return;
+  const attempt = branch.attempts.at(-1);
+  const comparison = attempt?.comparison;
+  let verdict: Verdict = 'inconclusive';
+  if (branch.status === 'passed') verdict = 'unexpected-pass';
+  else if (branch.status === 'failed' && attempt?.result === 'failed' &&
+    attempt.action !== 'reset' && comparison?.ready &&
+    attempt.observation?.errors.length === 1 &&
+    attempt.observation.errors[0] === comparison.errorCode) {
+    verdict = pin.stepId === attempt.stepId && pin.errorCode === comparison.errorCode &&
+      (pin.observedValue ?? 'missing') === comparison.observed ? 'matched' : 'wrong-failure';
+  }
+  branch.verdict = verdict;
+  if (attempt) attempt.verdict = verdict;
+}
+
 export const classifications = [
   'product',
   'workflow',

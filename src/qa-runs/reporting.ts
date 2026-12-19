@@ -6,6 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { createHash } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { buffer } from 'node:stream/consumers';
 import { isUUID } from 'class-validator';
 import { DataSource, Not, IsNull } from 'typeorm';
@@ -25,24 +26,27 @@ export type Routing = {
 };
 type Attempt = RunState['branches'][number]['attempts'][number];
 
-export function automaticRule(run: QaRun, a: Attempt) {
-  const { evaluation: e, diagnosis: d } = a;
+function blocked(run: QaRun, a: Attempt) {
+  if (run.state.revision?.draft.expectedFailure || a.verdict) return 'expected-control';
+  const { diagnosis: d, comparison: c, observation, evaluation } = a;
   if (
-    !process.env.QA_REPORT_RULES ||
-    !d?.evidenceRef ||
-    e?.status !== 'available' ||
-    e.answers?.page.choice !== 'match'
-  )
-    return;
-  const confirmed =
-    d.classification === 'product'
-      ? a.observation?.errors.some((code) =>
-          ['hidden', 'clipped', 'disabled', 'text', 'viewport', 'occluded', 'api-check'].includes(
-            code,
-          ),
-        )
-      : d.classification === 'workflow' && a.result === 'changed';
-  if (!confirmed) return;
+    a.result !== 'failed' ||
+    a.action !== 'assert' ||
+    d?.classification !== 'product' ||
+    !isUUID(d.evidenceRef) ||
+    !c?.ready ||
+    !['text', 'api-check'].includes(c.errorCode) ||
+    d.reason !== c.errorCode ||
+    observation?.errors.length !== 1 ||
+    observation.errors[0] !== c.errorCode ||
+    evaluation?.status !== 'available' ||
+    evaluation.answers?.page.choice !== 'match'
+  ) return 'insufficient-evidence';
+}
+
+export function automaticRule(run: QaRun, a: Attempt) {
+  if (!process.env.QA_REPORT_RULES || blocked(run, a)) return;
+  const score = a.evaluation?.answers?.probabilities.result;
   try {
     const rules = JSON.parse(process.env.QA_REPORT_RULES);
     if (!Array.isArray(rules)) return;
@@ -57,7 +61,7 @@ export function automaticRule(run: QaRun, a: Attempt) {
       typeof threshold === 'number' &&
       threshold > 0 &&
       threshold <= 1 &&
-      Math.max(...Object.values(e.answers.probabilities)) >= threshold
+      typeof score === 'number' && score >= threshold && score <= 1
     )
       return threshold;
   } catch {
@@ -65,9 +69,19 @@ export function automaticRule(run: QaRun, a: Attempt) {
   }
 }
 
+export function automaticDecision(run: QaRun, branch: RunState['branches'][number], a: Attempt) {
+  if (branch.request || branch.status !== 'failed' || branch.attempts.at(-1) !== a)
+    return { routingReason: 'human-review', threshold: undefined };
+  const threshold = automaticRule(run, a);
+  return { threshold, routingReason: threshold ? 'queued' : blocked(run, a) ?? 'unapproved-rule' };
+}
+
 function response(row: QaFinding) {
   return {
     findingId: row.findingId,
+    runId: row.runId,
+    reason: row.audit.routingReason,
+    comparison: row.audit.comparison,
     status: ['queued', 'pending'].includes(row.status) ? 'deferred' : row.status,
     reportId: row.reportId ?? undefined,
   };
@@ -107,7 +121,7 @@ export class Reporting {
             await this.db.manager.update(
               QaFinding,
               { findingId, status: 'queued' },
-              { status: 'deferred' },
+              { status: 'deferred', audit: () => `audit || '{"routingReason":"delivery-failed"}'::jsonb` },
             );
           }
         }
@@ -170,19 +184,20 @@ export class Reporting {
         ]),
       )
       .digest('hex');
-    const threshold = decision === 'auto' ? automaticRule(run, a) : undefined;
-    return this.db.transaction(async (tx) => {
+    const { threshold, routingReason } = automaticDecision(run, branch, a);
+    const deliver = () => this.db.transaction(async (tx) => {
       // Avoid exhausting the pool with duplicate requests while task services use their own connections.
       const [claim] = await tx.query(
         'SELECT pg_try_advisory_xact_lock(hashtextextended($1,0)) AS acquired',
         [key],
       );
-      if (!claim.acquired) return { findingId, status: 'deferred' };
+      if (!claim.acquired) return;
       const old = await tx.findOneBy(QaFinding, { findingId });
       if (
         old &&
         (['created', 'linked', 'dismissed'].includes(old.status) ||
-          (decision === 'auto' && old.status === 'deferred'))
+          (decision === 'auto' &&
+            (old.status === 'deferred' || old.audit.decision !== 'auto')))
       )
         return response(old);
       const row = Object.assign(new QaFinding(), {
@@ -196,40 +211,44 @@ export class Reporting {
               projectId,
               userId,
               decision,
-              threshold,
+              threshold: decision === 'auto' ? threshold : undefined,
+              comparison: a.comparison,
               branchId: branch.id,
               sourceBinding: options.sourceBinding,
               classification: d.classification,
               reason: d.reason,
             },
       });
-      const save = async (status: QaFinding['status']) => {
+      const save = async (status: QaFinding['status'], reason: string) => {
+        row.audit.routingReason = reason;
         row.status = status;
         await tx.save(row);
         return response(row);
       };
       if (decision === 'dismiss' || decision === 'defer') {
         if (old?.reportId) return response(old);
-        return save(decision === 'dismiss' ? 'dismissed' : 'deferred');
+        const status = decision === 'dismiss' ? 'dismissed' : 'deferred';
+        return save(status, status);
       }
+      if (decision === 'auto' && !threshold) return save('deferred', routingReason);
+      if (branch.request) return save('deferred', 'human-review');
       if (
         !destinationProjectId ||
         !revision ||
         !step ||
         branch.status !== 'failed' ||
         !['product', 'workflow', 'improvement'].includes(d.classification) ||
-        !isUUID(d.evidenceRef) ||
-        (decision === 'auto' && !threshold)
+        !isUUID(d.evidenceRef)
       )
-        return save('deferred');
+        return save('deferred', 'insufficient-evidence');
       let bytes: Buffer;
       try {
         bytes = await buffer((await this.artifacts.get(runId, d.evidenceRef!)).getStream());
       } catch {
         Logger.warn('Original finding evidence unavailable: ' + findingId, 'Reporting');
-        return save('deferred');
+        return save('deferred', 'evidence-unavailable');
       }
-      if (!bytes.length) return save('deferred');
+      if (!bytes.length) return save('deferred', 'evidence-unavailable');
       const scope = [userId, org, projectId] as const;
       let created = false;
       if (!row.reportId) {
@@ -271,6 +290,7 @@ export class Reporting {
           async (manager, id) => {
             row.reportId = id;
             row.status = 'pending';
+            row.audit.routingReason = 'queued';
             await manager.save(row);
           },
         );
@@ -278,7 +298,7 @@ export class Reporting {
       }
       const id = row.reportId!;
       const target = await tx.findOneBy(Task, { id, projectId });
-      if (!target || target.status === TaskStatus.DONE) return save('deferred');
+      if (!target || target.status === TaskStatus.DONE) return save('deferred', 'human-review');
       if (
         d.classification !== 'improvement' &&
         !target.isBug &&
@@ -296,7 +316,14 @@ export class Reporting {
           buffer: bytes,
         });
       }
-      return save(created ? 'created' : 'linked');
+      return save(created ? 'created' : 'linked', 'reported');
     });
+    // Release the connection between attempts so the winning request can finish.
+    for (let retry = 0; retry < 7; retry++) {
+      const result = await deliver();
+      if (result) return result;
+      if (retry < 6) await delay(25 * 2 ** retry);
+    }
+    return { findingId, runId, status: 'deferred', reason: 'queued' };
   }
 }

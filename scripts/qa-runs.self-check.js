@@ -2,6 +2,38 @@ const assert = require('node:assert/strict');
 const { Runner } = require('../dist/qa-runs/runner');
 
 async function check() {
+  const { recordVerdict, comparisonFor } = require('../dist/qa-runs/diagnosis');
+  const controls = require('./expected-failures.json');
+  const geometry = { width: 900, height: 600 };
+  function observe(pin, changes = {}, stepId = pin.stepId, width = 900) {
+    const { errorCode, observedValue } = pin;
+    const expected = errorCode === 'api-check' ? '200' : errorCode === 'missing' ? 'Sair' : 'previous';
+    const comparison = {
+      errorCode, expected, observed: observedValue ?? 'missing',
+      ...(errorCode === 'api-check' ? { httpStatus: Number(observedValue) } :
+        { locator: errorCode === 'missing' ? 'missing' : 'found' }),
+      ready: true, elapsedMs: 3000, deadlineMs: 3000, ...changes,
+    };
+    const step = { id: stepId, outcome: { expected: [expected], deadlineMs: 3000 } };
+    const attempt = { stepId, result: 'failed', action: 'assert', observation: { errors: [errorCode] },
+      comparison: comparisonFor(comparison, step, pin, { ...geometry, width }) };
+    const branch = { status: 'failed', attempts: [attempt] };
+    recordVerdict(branch, pin);
+    assert.equal(branch.status, 'failed');
+    return branch.verdict;
+  }
+  for (const { expectedFailure } of controls)
+    assert.equal(observe(expectedFailure), 'matched');
+  const http = controls[2].expectedFailure;
+  assert.equal(observe(http, { observed: '401', httpStatus: 401 }), 'wrong-failure');
+  assert.equal(observe(http, {}, 'step-1'), 'wrong-failure');
+  const missing = controls[4].expectedFailure;
+  assert.equal(observe(missing, {}, 'step-2', 0), 'inconclusive');
+  assert.equal(observe(missing, { elapsedMs: 2999 }), 'inconclusive');
+  assert.equal(observe(missing, { ready: false }), 'inconclusive');
+  const passed = { status: 'passed', attempts: [{ result: 'passed' }] };
+  recordVerdict(passed, http);
+  assert.equal(passed.verdict, 'unexpected-pass');
   const rows = [];
   const manager = {
     query: async () => [],

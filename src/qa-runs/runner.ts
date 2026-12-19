@@ -2,6 +2,8 @@ import { effectivePolicy, projectPolicy } from './evidence-policy';
 import { judge } from './clef';
 import {
   classifications,
+  comparisonFor,
+  recordVerdict,
   diagnose,
   safeRead,
   equivalent,
@@ -242,6 +244,7 @@ export class Runner {
   }
 
   private async persist(tx: EntityManager, run: QaRun) {
+    for (const b of run.state.branches) recordVerdict(b, run.state.revision?.draft.expectedFailure);
     run.active =
       run.state.branches.some((b) => ['ready', 'reset', 'leased'].includes(b.status)) &&
       !run.state.branches.some((b) =>
@@ -655,6 +658,10 @@ export class Runner {
       branch.seq++;
       state.cost += cost;
       const step = current(branch, state);
+      if (page?.comparison && step.action !== 'goal' && attempt.action !== 'reset')
+        attempt.comparison = comparisonFor(
+          page.comparison, step, state.revision?.draft.expectedFailure, observation.evidence?.geometry,
+        );
       const evidence =
         !localUser && state.environment.kind === 'test' ? observation.evidence : undefined;
       if (
@@ -829,6 +836,7 @@ export class Runner {
           branch.status = 'decision';
         }
       }
+      recordVerdict(branch, state.revision?.draft.expectedFailure);
       const stored = await this.events?.append(tx, run, branch, result, localFrame ?? evidence);
       await this.persist(tx, run);
       return {
@@ -953,13 +961,14 @@ export class Runner {
         revisionId: state.revision?.id,
         cost: state.cost,
         branches: state.branches.map(
-          ({ id, persona, status, seq, stepId, attempts, approvals, challenge }) => ({
+          ({ id, persona, status, seq, stepId, attempts, approvals, challenge, verdict }) => ({
             id,
             persona,
             status,
             seq,
             stepId,
             attempts,
+            verdict,
             approvals,
             challenge: challenge && {
               id: challenge.id,

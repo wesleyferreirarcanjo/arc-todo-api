@@ -1,3 +1,4 @@
+import type { Comparison } from '../qa-runs/diagnosis';
 import { screenshot } from './live';
 import { randomUUID, createHash } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
@@ -26,7 +27,8 @@ export type Job = {
     action: string;
     target?: string;
     requiresAi?: boolean;
-    outcome?: { deadlineMs: number; forbidden?: string[] };
+    preconditions?: string[];
+    outcome?: { expected?: string[]; deadlineMs: number; forbidden?: string[] };
   };
 };
 export type Action = {
@@ -78,6 +80,14 @@ export async function dispatch(
     resultState?: string;
     geometry?: { width: number; height: number; x?: number; y?: number };
   } = {};
+  let comparison: Comparison | undefined;
+  const deadlineMs = job.step.outcome?.deadlineMs ?? 3000;
+  const ready = () => page.evaluate(() =>
+    document.visibilityState === 'visible' && document.readyState === 'complete' &&
+    innerWidth > 0 && innerHeight > 0 && !document.querySelector('[aria-busy=true]') &&
+    !document.getAnimations().some((a) => a.playState === 'running' &&
+      a.effect?.getTiming().iterations !== Infinity),
+  );
   let frameState = state;
   const capture = async () => {
     frames.push(await frame(session));
@@ -256,8 +266,15 @@ export async function dispatch(
       if (!check) return;
       const endpoint = url(check.path);
       await permit('navigate', endpoint);
+      const started = Date.now();
       const result = await page.request.get(endpoint, { timeout: 5000, maxRedirects: 0 });
       try {
+        if (check === action.check && result.status() !== check.status) {
+          comparison = {
+            errorCode: 'api-check', expected: String(check.status), observed: String(result.status()),
+            httpStatus: result.status(), elapsedMs: Date.now() - started, deadlineMs, ready: await ready(),
+          };
+        }
         if (
           !result.ok() ||
           result.status() !== check.status ||
@@ -311,12 +328,34 @@ export async function dispatch(
     await delay(action.waitMs ?? 0);
     const deadline = Math.min(10000, Math.max(1, job.step.outcome?.deadlineMs ?? 3000));
     reason = 'missing';
-    await page
-      .getByText(action.expect.text, { exact: true })
-      .first()
-      .waitFor({ state: 'visible', timeout: deadline });
-    reason = await verify(session, action.expect.selector, action.expect.text, deadline);
-    if (reason) throw Error(reason);
+    const started = Date.now();
+    try {
+      await page
+        .getByText(action.expect.text, { exact: true })
+        .first()
+        .waitFor({ state: 'visible', timeout: deadline });
+      reason = await verify(session, action.expect.selector, action.expect.text, deadline);
+      if (reason) throw Error(reason);
+    } catch (error) {
+      if (reason === 'text' || (error as Error).name === 'TimeoutError') {
+        const elapsedMs = Date.now() - started;
+        const target = page.locator(action.expect.selector);
+        const count = await target.count();
+        const locator = !count ? 'missing' : count > 1 ? 'ambiguous' :
+          await target.isVisible() ? 'found' : 'hidden';
+        const value = locator === 'found' ? (await target.innerText()).trim() : locator;
+        const reviewed = (s: string) => s.length <= 120 &&
+          (job.step.outcome?.expected?.includes(s) || job.step.preconditions?.includes(s) ||
+            /^Version \d+\.\d+\.\d+$/.test(s)) ? s : '[masked]';
+        reason = locator === 'found' ? 'text' : 'missing';
+        comparison = {
+          errorCode: locator === 'found' ? 'text' : 'missing',
+          expected: reviewed(action.expect.text), observed: locator === 'found' ? reviewed(value) : locator,
+          locator, elapsedMs, deadlineMs, ready: await ready(),
+        };
+      }
+      throw error;
+    }
     reason = 'api-check';
     await apiCheck(action.check);
     reason = 'forbidden';
@@ -350,6 +389,7 @@ export async function dispatch(
       evidence.after = await screenshot(session, job, action);
     return {
       evidence,
+      comparison: comparison && comparison.errorCode === reason ? comparison : undefined,
       result: sent && !confirmed ? 'uncertain' : 'failed',
       state,
       maskedFrameRef: reason === 'storage-full' || !frames.length ? undefined : ref,

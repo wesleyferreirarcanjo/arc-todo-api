@@ -49,7 +49,7 @@ function strings(items: string[]) {
 export function validateDraft(d: WorkflowDraft) {
   fields(
     d,
-    'module journey entry screens steps edges personaRefs environmentRef setupRef mode budgets provenance',
+    'module journey entry screens steps edges personaRefs environmentRef setupRef mode budgets provenance expectedFailure',
   );
   fields(d.budgets, 'maxSteps timeoutMs');
   requireValid(
@@ -139,6 +139,24 @@ export function validateDraft(d: WorkflowDraft) {
       terminals.add(step.id);
   }
   requireValid(nodes.has(d.entry) && terminals.size);
+  if (d.expectedFailure !== undefined) {
+    fields(d.expectedFailure, 'stepId errorCode observedValue');
+    const { stepId, errorCode, observedValue } = d.expectedFailure;
+    const step = d.steps.find((s) => s.id === stepId);
+    requireValid(step && step.action !== 'fail' && step.action !== 'manual');
+    if (errorCode === 'missing') requireValid(observedValue === undefined);
+    else {
+      requireValid(
+        typeof observedValue === 'string' &&
+          text(observedValue) &&
+          observedValue.trim() === observedValue &&
+          observedValue.length <= 120 &&
+          /^[\p{L}\p{N} .,_!()-]+$/u.test(observedValue) &&
+          !/(?:password|passwd|secret|token|api[_-]?key|authorization|bearer|[a-z0-9_-]{32})/i.test(observedValue) &&
+          (errorCode === 'text' || (errorCode === 'api-check' && /^[1-5]\d\d$/.test(observedValue))),
+      );
+    }
+  }
   const outgoing = new Map<string, string[]>(),
     incoming = new Map<string, string[]>(),
     unbounded = new Map<string, string[]>();
