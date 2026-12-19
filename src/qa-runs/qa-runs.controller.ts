@@ -17,6 +17,7 @@ import {
   UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
+import { Reporting, Routing } from './reporting';
 import { Decisions } from './decisions';
 import { Events } from './events';
 import { timer, exhaustMap, map, takeWhile } from 'rxjs';
@@ -35,6 +36,7 @@ export class QaRunsController {
     private runner: Runner,
     private events: Events,
     private decisions: Decisions,
+    private reporting: Reporting,
   ) {}
 
   @Get(':id/readiness')
@@ -77,6 +79,26 @@ export class QaRunsController {
   ) {
     return this.runner.export(project, req.user.id, id, branch);
   }
+  @Get(':id/findings')
+  @Header('Cache-Control', 'private, no-store')
+  findings(
+    @Param('projectId', ParseUUIDPipe) project: string,
+    @Req() req: User,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.reporting.list(project, req.user.id, id);
+  }
+  @Post(':id/findings/:findingId/route')
+  routeFinding(
+    @Param('projectId', ParseUUIDPipe) project: string,
+    @Req() req: User,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('findingId', ParseUUIDPipe) findingId: string,
+    @Body() input: Routing,
+  ) {
+    return this.reporting.routeFinding(project, req.user.id, id, findingId, input);
+  }
+
   @Get('exceptions')
   @Header('Cache-Control', 'private, no-store')
   exceptions(@Param('projectId', ParseUUIDPipe) project: string, @Req() req: User) {

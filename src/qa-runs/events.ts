@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { DataSource, EntityManager, MoreThan } from 'typeorm';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { QaRun } from './qa-run.entity';
+import { automaticRule } from './reporting';
+import { QaFinding } from './finding.entity';
 import { RunEvent } from './run-event.entity';
 import { Artifacts } from './artifacts';
 import type { RunState } from './runner';
@@ -96,6 +98,14 @@ export class Events {
     if (attempt?.diagnosis && after) {
       attempt.diagnosis.evidenceRef = after;
       if (b.request) b.request.evidenceRefs = [after];
+    }
+    if (b.status === 'failed' && attempt?.diagnosis && automaticRule(run, attempt)) {
+      await tx.createQueryBuilder().insert().into(QaFinding).values({
+        findingId: attempt.diagnosis.findingId,
+        runId: run.id,
+        status: 'queued',
+        audit: { decision: 'auto', projectId: run.projectId, userId: run.userId },
+      }).orIgnore().execute();
     }
     const seq = (run.state.lastSeq = (run.state.lastSeq ?? 0) + 1);
     const data = {

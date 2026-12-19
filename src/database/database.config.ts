@@ -7,6 +7,7 @@ import { Conversation } from '../conversations/conversation.entity';
 import { ConversationMessage } from '../conversations/conversation-message.entity';
 import { ConversationTaskContext } from '../conversations/conversation-task-context.entity';
 import { ChatbotSetting } from '../chatbot-settings/chatbot-setting.entity';
+import { QaFinding } from '../qa-runs/finding.entity';
 import { ProjectDiagram } from '../diagrams/project-diagram.entity';
 import { RunEvent } from '../qa-runs/run-event.entity';
 import { FixtureLedger } from '../qa-runs/fixture-ledger.entity';
@@ -122,6 +123,7 @@ export const entities = [
   Workflow,
   WorkflowRevision,
   WorkflowScreenVersion,
+  QaFinding,
 ];
 
 export function getDatabaseConfig(

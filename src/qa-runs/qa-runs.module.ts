@@ -1,3 +1,5 @@
+import { Reporting } from './reporting';
+import { TasksModule } from '../tasks/tasks.module';
 import { Decisions } from './decisions';
 import { PushModule } from '../push/push.module';
 import { Events } from './events';
@@ -11,9 +13,9 @@ import { QaPermissionsModule } from './qa-permissions.module';
 import { Runner } from './runner';
 
 @Module({
-  imports: [PushModule, ProjectAccessModule, QaPermissionsModule, WorkflowsModule],
+  imports: [TasksModule, PushModule, ProjectAccessModule, QaPermissionsModule, WorkflowsModule],
   controllers: [QaRunsController, QaWorkerController],
-  providers: [Decisions, Runner, QaSetup, Events, Artifacts],
+  providers: [Reporting, Decisions, Runner, QaSetup, Events, Artifacts],
   exports: [Runner, QaSetup, Events],
 })
 export class QaRunsModule {}
