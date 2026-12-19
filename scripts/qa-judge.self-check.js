@@ -121,6 +121,15 @@ async function check() {
     until: 0,
     async query(sql, params) {
       assert(!JSON.stringify(params).includes('test-token'));
+      if (sql.startsWith('INSERT INTO qa_clef_daily')) {
+        if (this.busy) return [];
+        this.busy = true;
+        return [{ day: new Date().toISOString().slice(0, 10) }];
+      }
+      if (sql.startsWith('UPDATE qa_clef_daily')) {
+        this.busy = false;
+        return;
+      }
       if (sql.startsWith('INSERT')) {
         if (this.until > Date.now()) return [];
         this.until = Infinity;
@@ -141,6 +150,72 @@ async function check() {
   process.env.QA_CLEF_FREE_ACCOUNTS = JSON.stringify(pool);
   assert.equal((await evaluate()).status, 'unavailable', 'unapproved account');
   const eligibility = require('../dist/qa-runs/clef-eligibility');
+  const slot2 = '493dcb0458841d9b3fadec74884c0859517dd4d9cfe2e72775dbc97dad86ca79';
+  const slot3 = '70fd073f2cc88f14680e2167c903d6fba9856ab8e5a11082e4c9fea311bf226d';
+  const slot4 = 'ac88807f510015f19be47be010bbf5b057258a5d22d7499dc719fc4a0321da3f';
+  const slot5 = 'e36e3e80dd72e00d4dc57502eab10f00e077e5e704ec2c4d3d089bc0a5646bdf';
+  const slot6 = '7c664fc61c5194822df3a7b1d0f906fe7f8becca0e4fbb097a8124b9e3672e4a';
+  const explicitFree = {
+    success: true, result_info: { page: 1, total_pages: 1, count: 1, total_count: 1, next_page: false },
+    result: [{ rate_plan: { id: 'free', public_name: 'Workers Free' }, state: 'Provisioned', price: 0 }],
+  };
+  assert(!eligibility.workersFree(slot3, explicitFree), 'slot 3 must stay excluded even on Free');
+  const subscriptions = [
+    ['prod_cloudflare', 'free', 'zone', 'Cloudflare Free Plan'],
+    ['prod_r2', 'r2_paid', 'account', 'R2 Paid'],
+    ['beta_analytics_engine_api', 'beta_analytics_engine_api', 'account', 'Beta Analytics Engine API'],
+  ].map(([name, id, scope, public_name]) => ({
+    product: { name }, rate_plan: { id, scope, public_name, is_contract: false, externally_managed: false },
+    state: 'Paid', price: 0,
+  }));
+  const snapshot = {
+    success: true, result: subscriptions,
+    result_info: { page: 1, total_pages: 1, count: 3, total_count: 3, next_page: false },
+  };
+  assert(eligibility.workersFree(slot2, snapshot));
+  const four = {
+    ...snapshot, result: ['a','b','c'].map(c => ({ ...subscriptions[0], id: c.repeat(32) })),
+  };
+  const teams = {
+    ...subscriptions[1], product: { name: 'prod_teams' },
+    rate_plan: { ...subscriptions[1].rate_plan, id: 'teams_free', public_name: 'Teams Free Base' },
+  };
+  const five = {
+    ...snapshot, result: [teams], result_info: { ...snapshot.result_info, count: 1, total_count: 1 },
+  };
+  for (const [key, proof] of [[slot4, four], [slot5, five]]) {
+    assert(eligibility.workersFree(key, proof));
+    assert(!eligibility.workersFree(slot3, proof));
+    assert(!eligibility.workersFree(key, { ...proof, result_info: { ...proof.result_info, next_page: true } }));
+    const paid = { ...teams, rate_plan: { ...teams.rate_plan, id: 'workers_paid' } };
+    assert(!eligibility.workersFree(key, { ...proof, result: [paid, ...proof.result.slice(1)] }));
+  }
+  assert(!eligibility.workersFree(slot4, { ...four, result: Array(3).fill(four.result[0]) }));
+  assert(!eligibility.workersFree(slot4, five));
+  assert(!eligibility.workersFree(slot5, four));
+  const six = {
+    success: true, result: [subscriptions[1], subscriptions[0]],
+    result_info: { ...snapshot.result_info, count: 2, total_count: 2 },
+  };
+  assert(eligibility.workersFree(slot6, six));
+  assert(!eligibility.workersFree(slot6, snapshot));
+  assert(!eligibility.workersFree(slot2, six));
+  assert(!eligibility.workersFree(slot3, six));
+  assert(!eligibility.workersFree(slot3, {
+    success: true, result: [], result_info: { page: 1, per_page: 25, next_page: false },
+  }));
+  assert(!eligibility.workersFree(slot6, {
+    ...six, result: [subscriptions[0], { ...subscriptions[1], rate_plan: { id: 'workers_paid' } }],
+  }));
+  assert(!eligibility.workersFree('another account', snapshot));
+  for (const result of [
+    subscriptions.slice(0, 1), [subscriptions[0], subscriptions[1], subscriptions[1]],
+    [...subscriptions, { product: { name: 'workers' } }],
+    [{ ...subscriptions[0], rate_plan: { id: 'workers_paid' } }, ...subscriptions.slice(1)],
+  ]) assert(!eligibility.workersFree(slot2, { ...snapshot, result }));
+  for (const partial of [{ next_page: true }, { total_count: 4 }, { page: 2 }, { total_pages: 2 }])
+    assert(!eligibility.workersFree(slot2, { ...snapshot, result_info: { ...snapshot.result_info, ...partial } }));
+  assert(!eligibility.workersFree(slot2, { ...snapshot, result_info: undefined }));
   eligibility.approved = () => true;
   const respond = global.fetch;
   let plan = 'paid', status = 200, checks = 0;
@@ -156,9 +231,10 @@ async function check() {
     if (plan === 'offline') throw new Error('provider unavailable');
     if (url.endsWith('/verify')) return Response.json({ success: true, result: { status: 'active' } });
     assert(url.endsWith('/subscriptions'));
+    if (plan === 'forbidden') return new Response(null, { status: 403 });
     return Response.json({
-      success: true, result: plan === 'missing' ? [] : [{
-        rate_plan: { id: plan, public_name: 'Workers Free' }, state: 'Provisioned', price: 0,
+      ...explicitFree, result: plan === 'missing' ? [] : [{
+        ...explicitFree.result[0], rate_plan: { id: plan, public_name: 'Workers Free' },
       }],
     });
   };
@@ -166,6 +242,11 @@ async function check() {
     assert.equal((await evaluate()).status, 'unavailable');
     assert.equal(calls, 0);
   }
+  plan = 'forbidden';
+  assert.equal((await evaluate()).status, 'unavailable');
+  assert.equal(store.until, Infinity);
+  assert.equal(calls, 0);
+  store.until = 0;
   plan = 'free';
   assert.equal((await advance('passed', [])).stepId, 'end');
   assert.equal((await advance('failed', ['text'])).status, 'failed');
@@ -173,6 +254,11 @@ async function check() {
   const before = checks;
   assert.equal((await evaluate()).band, 'low');
   assert.equal((await evaluate()).cached, true);
+  delete process.env.QA_CLEF_FREE_ACCOUNTS;
+  assert.equal((await evaluate()).status, 'unavailable', 'rollback disables cached results');
+  process.env.QA_CLEF_FREE_ACCOUNTS = '';
+  assert.equal((await judge(png, 'c'.repeat(64), screen, step, undefined, store)).status, 'unavailable');
+  process.env.QA_CLEF_FREE_ACCOUNTS = JSON.stringify(pool);
   assert.equal(checks, before);
   assert.equal(calls, 1);
   screen.version++;
