@@ -39,6 +39,27 @@ export type Evaluation = {
   cached?: boolean;
 };
 const cache = new Map<string, Evaluation>();
+type Account = { accountId: string; token: string };
+let nextAccount = 0;
+const exhausted = new Map<string, number>();
+
+function accounts(): Account[] {
+  const config = process.env.QA_CLEF_FREE_ACCOUNTS;
+  let entries: Account[];
+  try {
+    entries = config
+      ? JSON.parse(config)
+      : [{ accountId: process.env.QA_CLEF_ACCOUNT_ID ?? '', token: process.env.QA_CLEF_TOKEN ?? '' }];
+  } catch {
+    Logger.warn('Invalid QA_CLEF_FREE_ACCOUNTS JSON', 'Clef');
+    return [];
+  }
+  if (!Array.isArray(entries) || entries.some(a =>
+    typeof a?.accountId !== 'string' || !/^[a-f0-9]{32}$/i.test(a.accountId) ||
+    typeof a.token !== 'string' || !/^\S+$/.test(a.token)
+  ) || new Set(entries.map(a => a.accountId.toLowerCase())).size !== entries.length) return [];
+  return entries;
+}
 const probability = (n: unknown): n is number => typeof n === 'number' && n >= 0 && n <= 1;
 function parse(raw: Record<string, any>): Answers | undefined {
   const probabilities: Record<string, number> = {};
@@ -86,17 +107,14 @@ export async function judge(
   reference?: string,
 ): Promise<Evaluation> {
   const {
-    QA_CLEF_ACCOUNT_ID: account,
-    QA_CLEF_TOKEN: token,
     QA_CLEF_MODEL: model = 'clef-flash',
     QA_CLEF_VERSION: version = '',
   } = process.env;
   const modelId = '@cf/cloudflare/' + model;
   const unavailable: Evaluation = { modelId, status: 'unavailable' };
+  const pool = accounts();
   if (
-    !account ||
-    !/^[a-f0-9]{32}$/i.test(account) ||
-    !token ||
+    !pool.length ||
     !['clef', 'clef-flash'].includes(model) ||
     !screen ||
     !state ||
@@ -129,6 +147,18 @@ export async function judge(
   unavailable.inputHash = inputHash;
   const hit = cache.get(inputHash);
   if (hit) return { ...hit, cached: true, tokens: 0 };
+  // Only rotate between independent evaluations. Never replay a rejected request.
+  const day = Math.floor(Date.now() / 86400000);
+  let selected: Account | undefined;
+  for (let i = 0; i < pool.length; i++) {
+    const candidate = pool[nextAccount++ % pool.length];
+    if (exhausted.get(candidate.accountId) !== day) {
+      selected = candidate;
+      break;
+    }
+  }
+  if (!selected) return unavailable;
+  const { accountId: account, token } = selected;
   try {
     const response = await fetch(
       'https://api.cloudflare.com/client/v4/accounts/' + account + '/ai/run/' + modelId,
@@ -140,6 +170,7 @@ export async function judge(
         signal: AbortSignal.timeout(5000),
       },
     );
+    if (response.status === 429 || response.status === 402) exhausted.set(account, day);
     if (!response.ok) return unavailable;
     const { success, result } = await response.json();
     if (!success || ![modelId, model].includes(result?.model)) return unavailable;

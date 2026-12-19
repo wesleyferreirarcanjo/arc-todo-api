@@ -21,6 +21,7 @@ let calls = 0,
   malformed = false;
 process.env.QA_CLEF_ACCOUNT_ID = 'a'.repeat(32);
 process.env.QA_CLEF_TOKEN = 'test';
+delete process.env.QA_CLEF_FREE_ACCOUNTS;
 global.fetch = async (_, options) => {
   calls++;
   const { model, questions, state, images } = JSON.parse(options.body);
@@ -138,6 +139,30 @@ async function check() {
   assert.equal((await evaluate()).status, 'unavailable');
   assert.equal((await judge(undefined, hash, screen, step)).status, 'unavailable');
   assert.equal(calls, 3);
+  const pool = ['b', 'c', 'd'].map(c => ({ accountId: c.repeat(32), token: 'test-' + c }));
+  process.env.QA_CLEF_FREE_ACCOUNTS = JSON.stringify(pool);
+  const sent = [];
+  const respond = global.fetch;
+  malformed = false;
+  global.fetch = async (url, options) => {
+    const entry = pool.find(a => url.includes('/accounts/' + a.accountId + '/'));
+    sent.push(entry?.accountId[0]);
+    if (!entry || options.headers.Authorization !== 'Bearer ' + entry.token) return Response.error();
+    if (sent.length === 2) return new Response(null, { status: 429 });
+    return respond(url, options);
+  };
+  for (const status of ['available', 'unavailable', 'available', 'available', 'available']) {
+    screen.version++;
+    assert.equal((await evaluate()).status, status);
+    if (status === 'available') assert.equal((await evaluate()).cached, true);
+  }
+  assert.deepEqual(sent, ['b', 'c', 'd', 'b', 'd']);
+  for (const config of ['invalid', '[]', JSON.stringify([pool[0], pool[0]])]) {
+    process.env.QA_CLEF_FREE_ACCOUNTS = config;
+    screen.version++;
+    assert.equal((await evaluate()).status, 'unavailable');
+  }
+  assert.equal(sent.length, 5);
   const classify = (result, errors) =>
     diagnose('zip', { result, errors, action: 'click', strategy: 'strict' }).classification;
   assert.equal(classify('failed', ['text']), 'product');
