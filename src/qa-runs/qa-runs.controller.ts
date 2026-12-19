@@ -13,6 +13,7 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Put,
   Req,
   UnauthorizedException,
   UseGuards,
@@ -79,6 +80,22 @@ export class QaRunsController {
   ) {
     return this.runner.export(project, req.user.id, id, branch);
   }
+  @Get('evidence-policy')
+  @Header('Cache-Control', 'private, no-store')
+  evidencePolicy(@Param('projectId', ParseUUIDPipe) project: string, @Req() req: User) {
+    return this.events.evidencePolicy(project, req.user.id);
+  }
+
+  @Put('evidence-policy')
+  @Header('Cache-Control', 'private, no-store')
+  setEvidencePolicy(
+    @Param('projectId', ParseUUIDPipe) project: string,
+    @Req() req: User,
+    @Body() input: unknown,
+  ) {
+    return this.events.setEvidencePolicy(project, req.user.id, input);
+  }
+
   @Get('summaries')
   @Header('Cache-Control', 'private, no-store')
   summaries(@Param('projectId', ParseUUIDPipe) project: string, @Req() req: User) {
