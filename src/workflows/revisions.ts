@@ -87,8 +87,29 @@ export function validateDraft(d: WorkflowDraft) {
   for (const step of d.steps) {
     fields(
       step,
-      'id action target screenId preconditions outcome checkpoint requiresAi sideEffects onTargetChange includeInClef',
+      'id action target screenId dependencies preconditions outcome checkpoint requiresAi sideEffects onTargetChange includeInClef',
     );
+    if (step.dependencies !== undefined) {
+      requireValid(
+        Array.isArray(step.dependencies) && step.dependencies.length <= 500,
+      );
+      const seen = new Set<string>();
+      for (const dep of step.dependencies) {
+        fields(dep, 'repository ref fingerprint');
+        const key = JSON.stringify([dep.repository, dep.ref]);
+        requireValid(
+          text(dep.repository) &&
+            /^[a-zA-Z0-9_.:/-]{1,200}$/.test(dep.repository) &&
+            text(dep.ref) &&
+            dep.ref.length <= 512 &&
+            dep.ref.trim() === dep.ref &&
+            text(dep.fingerprint) &&
+            dep.fingerprint.length <= 256 &&
+            !seen.has(key),
+        );
+        seen.add(key);
+      }
+    }
     fields(step.outcome, 'expected forbidden deadlineMs');
     const { expected, forbidden, deadlineMs } = step.outcome;
     requireValid(

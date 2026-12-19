@@ -13,6 +13,8 @@ import {
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { WorkflowRevisions } from './revisions';
+import { WorkflowImpact } from './impact';
+import { Delivery } from './impact.entity';
 import { WorkflowDraft } from './workflow.entity';
 import { WorkflowsService } from './workflows.service';
 
@@ -22,6 +24,7 @@ type AuthRequest = { user: { id: string } };
 @UseGuards(JwtAuthGuard)
 export class WorkflowsController {
   constructor(
+    private readonly impact: WorkflowImpact,
     private readonly service: WorkflowsService,
     private readonly revisions: WorkflowRevisions,
   ) {}
@@ -46,6 +49,61 @@ export class WorkflowsController {
       req.user.id,
       order,
       result,
+    );
+  }
+
+  @Post('impact')
+  recordImpact(
+    @Param('projectId', ParseUUIDPipe) project: string,
+    @Req() req: AuthRequest,
+    @Body() delivery: Delivery,
+  ) {
+    return this.impact.recordImpact(project, req.user.id, delivery);
+  }
+
+  @Get('impact/:impactId/recommend')
+  recommend(
+    @Param('projectId', ParseUUIDPipe) project: string,
+    @Req() req: AuthRequest,
+    @Param('impactId', ParseUUIDPipe) id: string,
+  ) {
+    return this.impact.recommend(project, req.user.id, id);
+  }
+
+  @Get(':workflowId/revisions/:revision/impact')
+  @Header('Cache-Control', 'private, no-store')
+  async listImpact(
+    @Param('projectId', ParseUUIDPipe) project: string,
+    @Param('workflowId') id: string,
+    @Param('revision', ParseIntPipe) revision: number,
+    @Req() req: AuthRequest,
+    @Query('environmentRef') env: string,
+    @Query('buildRef') build?: string,
+  ) {
+    return this.impact.listImpact(
+      await this.detail(project, id, revision, req),
+      req.user.id,
+      env,
+      build,
+    );
+  }
+
+  @Post(':workflowId/revisions/:revision/impact/review')
+  async reviewImpact(
+    @Param('projectId', ParseUUIDPipe) project: string,
+    @Param('workflowId') id: string,
+    @Param('revision', ParseIntPipe) revision: number,
+    @Req() req: AuthRequest,
+    @Body('environmentRef') env: string,
+    @Body('buildRef') build: string,
+    @Body('runId') run: string,
+  ) {
+    return this.impact.review(
+      await this.detail(project, id, revision, req),
+      req.user.id,
+      env,
+      build,
+      run,
     );
   }
 

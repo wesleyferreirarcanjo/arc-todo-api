@@ -36,6 +36,7 @@ export interface WorkflowDraft {
     action: (typeof actions)[number];
     target: string;
     screenId: string;
+    dependencies?: { repository: string; ref: string; fingerprint: string }[];
     preconditions: string[];
     outcome: { expected: string[]; forbidden: string[]; deadlineMs: number };
     checkpoint: 'none' | 'manual' | 'automatic';

@@ -1,3 +1,4 @@
+import { WorkflowImpact } from './impact';
 import { WorkflowsController } from './workflows.controller';
 import { WorkflowsService } from './workflows.service';
 import { Global, Module } from '@nestjs/common';
@@ -9,6 +10,7 @@ import { WorkflowRevisions } from './revisions';
   imports: [ProjectAccessModule],
   controllers: [WorkflowsController],
   providers: [
+    WorkflowImpact,
     WorkflowsService,
     WorkflowRevisions,
     { provide: 'WorkflowRevisions', useExisting: WorkflowRevisions },
