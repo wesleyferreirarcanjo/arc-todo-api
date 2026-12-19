@@ -86,6 +86,25 @@ async function check() {
       }
     }
     assert.deepEqual([leaked, inference, orders], [0, 0, 2]);
+    const assisted = await browser();
+    try {
+      await step(assisted,open);
+      const aiJob = {...job, mode:'assisted', step:{id:'buy',action:'click',target:'button',requiresAi:true}};
+      const decide = () => dispatch(assisted,aiJob,submit,authorize,dir);
+      const initial = await decide();
+      assert.equal(initial.result,'decision');
+      assert.ok(initial.roles.includes('button'));
+      aiJob.decision = { action:'click',state:initial.state,expiresAt:Date.now()+120000 };
+      await assisted.page.evaluate(()=>document.querySelector('button').style.marginLeft='20px');
+      const changed = await decide();
+      assert.equal(changed.result,'decision');
+      assert.equal(orders,2);
+      aiJob.decision.state = changed.state;
+      assert.equal((await decide()).result,'passed');
+      assert.equal(orders,3);
+    } finally {
+      await assisted.close();
+    }
     const controller = new AbortController();
     const steps = { open, submit, done: { action: 'pass', expect: submit.expect } };
     const jobs = [['reset', { action: 'reset' }], ...Object.entries(steps)];
@@ -97,7 +116,7 @@ async function check() {
       assert.equal(req.headers.authorization, 'Bearer synthetic');
       assert.equal(body.worker, 'qa-remote-1');
       if (req.url === '/qa-runs/claim') {
-        assert.deepEqual(body.capabilities, ['remote', 'offline']);
+        assert.deepEqual(body.capabilities, ['remote', 'offline','assisted']);
         const [id, entry] = jobs.shift();
         res.end(
           JSON.stringify({
@@ -131,7 +150,7 @@ async function check() {
         ['reset', 'passed', 'passed', 'passed'],
       );
       assert.deepEqual(reports[0].fixtureHandles, ['fixture']);
-      assert.deepEqual([orders, leaked, inference], [3, 0, 0]);
+      assert.deepEqual([orders, leaked, inference], [4, 0, 0]);
     } finally {
       api.close();
     }
@@ -159,7 +178,7 @@ async function check() {
         ).errors,
         ['storage-full'],
       );
-      assert.equal(orders, 3);
+      assert.equal(orders, 4);
     } finally {
       await session.close();
     }

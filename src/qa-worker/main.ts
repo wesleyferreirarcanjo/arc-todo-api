@@ -46,7 +46,14 @@ export async function run(
           sessions.delete(key);
         }
       }
-      const claim: Claim | null = await post('claim', { capabilities: ['remote', 'offline'] });
+      const claim: Claim | null = await post('claim', {
+        capabilities: [
+          'remote',
+          'offline',
+          'assisted',
+          ...(sessions.size >= 2 ? ['resume-only'] : []),
+        ],
+      });
       if (!claim) {
         await delay(1000);
         continue;
@@ -72,11 +79,15 @@ export async function run(
         errors: string[];
         maskedFrameRef?: string;
         nextStepId?: string;
-      } = { result: 'failed', state: 'unavailable', errors: ['unapproved-or-expired'] };
+      } = {
+        result: claim.mode === 'assisted' ? 'uncertain' : 'failed',
+        state: 'unavailable',
+        errors: ['unapproved-or-expired'],
+      };
       if (
         recipe &&
         environment.kind === 'test' &&
-        claim.mode === 'offline' &&
+        ['offline', 'assisted'].includes(claim.mode) &&
         Date.now() < claim.until
       ) {
         if (step.action === 'reset' && !session && sessions.size < 2) {
@@ -127,7 +138,7 @@ export async function run(
         fixtureHandles: report.result === 'reset' ? claim.fixtureHandles : undefined,
       });
       if (session) {
-        if (['ready', 'manual'].includes(event.status))
+        if (['ready', 'manual', 'decision'].includes(event.status))
           sessions.set(key, { session, expires: Date.now() + 150000 });
         else {
           await session.close();

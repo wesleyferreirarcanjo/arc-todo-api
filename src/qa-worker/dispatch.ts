@@ -15,6 +15,7 @@ export type Job = {
   setupRef: string;
   persona: string;
   mode: string;
+  decision?: { action: string; state: string; expiresAt: number };
   environment: { id: string; origins: string[]; kind: string };
   step: {
     id: string;
@@ -135,8 +136,8 @@ export async function dispatch(
   };
   try {
     if (
-      job.mode !== 'offline' ||
-      job.step.requiresAi ||
+      !['offline', 'assisted'].includes(job.mode) ||
+      (job.step.requiresAi && job.mode !== 'assisted') ||
       job.environment.kind !== 'test' ||
       action.action !== job.step.action ||
       action.target !== job.step.target ||
@@ -148,6 +149,53 @@ export async function dispatch(
     )
       throw Error('scope');
     await capture();
+    if (job.step.requiresAi) {
+      const decision = job.decision;
+      if (
+        !decision ||
+        decision.action !== action.action ||
+        decision.state !== evidence.sourceState ||
+        decision.expiresAt <= Date.now()
+      ) {
+        const roles = await page.evaluate(
+          (selector) =>
+            Array.from(document.querySelectorAll('button,a,input,select,[role]'))
+              .filter(
+                (n) => !selector || n.matches(selector) || n.matches('[role=alert],[role=status]'),
+              )
+              .slice(0, 16)
+              .map((n) => n.getAttribute('role') || n.localName)
+              .filter((r) =>
+                [
+                  'button',
+                  'link',
+                  'textbox',
+                  'combobox',
+                  'checkbox',
+                  'radio',
+                  'heading',
+                  'alert',
+                  'status',
+                  'option',
+                  'input',
+                  'select',
+                  'a',
+                ].includes(r),
+              ),
+          action.selector || action.target,
+        );
+        return {
+          result: 'decision',
+          state: evidence.sourceState!,
+          roles,
+          maskedFrameRef: ref,
+          errors: [],
+          evidence,
+        };
+      }
+      if (!['click', 'fill', 'select', 'check', 'navigate'].includes(action.action))
+        await permit('navigate', page.url());
+    }
     const effect = action.effect;
     session.route = async (route) => {
       const req = route.request();
@@ -189,7 +237,7 @@ export async function dispatch(
     const locator = page.locator(action.selector ?? action.target ?? 'body');
     switch (action.action) {
       case 'navigate':
-        state = createHash('sha256').update(JSON.stringify(frames)).digest('hex');
+        state = evidence.sourceState!;
         await page.goto(url(action.path!));
         break;
       case 'click':

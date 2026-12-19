@@ -1,3 +1,4 @@
+import { DecisionRequest, requestDecision } from './decisions';
 import { Events, Evidence } from './events';
 import { QaSetup } from './setup';
 import {
@@ -59,7 +60,13 @@ export type Start = Options & {
 };
 export type Observation = {
   evidence?: Evidence;
-  observation?: { maskedFrameRef?: string; state: string; errors: string[]; result: string };
+  observation?: {
+    roles?: string[];
+    maskedFrameRef?: string;
+    state: string;
+    errors: string[];
+    result: string;
+  };
   worker: string;
   leaseId: string;
   result: string;
@@ -78,6 +85,8 @@ type Branch = {
     | 'reset'
     | 'ready'
     | 'manual'
+    | 'decision'
+    | 'pending-diagnosis'
     | 'ai'
     | 'leased'
     | 'passed'
@@ -86,6 +95,8 @@ type Branch = {
     | 'reset-failed'
     | 'stopped'
     | 'budget';
+  request?: DecisionRequest;
+  decision?: { action: string; state: string; expiresAt: number };
   retries: number;
   stalled: number;
   fixtureHandles: string[];
@@ -345,7 +356,9 @@ export class Runner {
         const { state } = run;
         const { options, budgets, branches, revision, environment } = state;
         if (options.browser !== browser) continue;
-        const branch = branches.find((b) => !['passed', 'failed'].includes(b.status));
+        const branch = branches.find(
+          (b) => !['passed', 'failed', 'decision', 'pending-diagnosis'].includes(b.status),
+        );
         if (!branch) continue;
         const deadline = run.createdAt.getTime() + budgets.timeoutMs;
         if (branch.lease) {
@@ -361,8 +374,11 @@ export class Runner {
         }
         if (
           now >= deadline ||
-          branches.reduce((n, b) => n + b.attempts.filter((a) => a.action !== 'reset').length, 0) >=
-            budgets.maxSteps ||
+          branches.reduce(
+            (n, b) =>
+              n + b.attempts.filter((a) => a.action !== 'reset' && a.result !== 'decision').length,
+            0,
+          ) >= budgets.maxSteps ||
           state.cost > budgets.maxCost
         ) {
           branch.status = 'budget';
@@ -372,6 +388,7 @@ export class Runner {
         }
         if (
           !['ready', 'reset'].includes(branch.status) ||
+          (branch.status === 'reset' && capabilities.includes('resume-only')) ||
           !capabilities.includes(options.mode) ||
           (options.clef && !capabilities.includes('clef'))
         )
@@ -407,6 +424,7 @@ export class Runner {
           leaseId: lease.id,
           until: lease.until,
           step,
+          decision: branch.decision,
           persona: branch.persona,
           ...options,
           workflowId: revision?.workflowId,
@@ -491,6 +509,16 @@ export class Runner {
         branch.lease.until <= Date.now()
       )
         throw new ConflictException('Stale lease');
+      const step = current(branch, run.state);
+      if (
+        branch.attempts.at(-1)?.action !== 'reset' &&
+        step.requiresAi &&
+        (!branch.decision ||
+          branch.decision.state !== page.state ||
+          branch.decision.expiresAt <= Date.now() ||
+          branch.decision.action !== step.action)
+      )
+        return { decision: 'deny' };
       const env = await this.environments.resolve(
         run.projectId,
         run.userId,
@@ -589,6 +617,7 @@ export class Runner {
       throw new BadRequestException();
     if (
       ![
+        'decision',
         'reset',
         'passed',
         'failed',
@@ -637,7 +666,36 @@ export class Runner {
       branch.seq++;
       state.cost += cost;
       const step = current(branch, state);
-      if (
+      const accepted = branch.decision;
+      delete branch.decision;
+      if (result === 'decision') {
+        if (
+          !page ||
+          attempt.action === 'reset' ||
+          !step.requiresAi ||
+          state.options.mode !== 'assisted' ||
+          attempt.authorized
+        )
+          throw new BadRequestException();
+        branch.request = requestDecision(
+          run.id,
+          branch.id,
+          branch.seq,
+          step.target || step.id,
+          evidenceRef ? [evidenceRef] : [],
+          step.action,
+          page.state,
+          page.roles,
+        );
+        branch.status = 'decision';
+      } else if (
+        attempt.action !== 'reset' &&
+        step.requiresAi &&
+        ['passed', 'equivalent'].includes(result) &&
+        (!accepted || !attempt.authorized)
+      )
+        branch.status = 'uncertain';
+      else if (
         attempt.action !== 'reset' &&
         step.sideEffects?.length &&
         !attempt.authorized &&
@@ -703,7 +761,11 @@ export class Runner {
       return {
         seq: branch.seq,
         status: branch.status,
-        terminal: !run.active && !['manual', 'ai'].includes(branch.status),
+        terminal:
+          !run.active &&
+          !state.branches.some((b) =>
+            ['manual', 'ai', 'decision', 'pending-diagnosis'].includes(b.status),
+          ),
       };
     });
     if (outcome.terminal) await this.setup?.cleanup(runId);
@@ -766,6 +828,8 @@ export class Runner {
       const run = await this.load(tx, id, { projectId, userId });
       for (const branch of run.state.branches) {
         if (['passed', 'failed', 'stopped'].includes(branch.status)) continue;
+        delete branch.request;
+        delete branch.decision;
         branch.status = 'stopped';
         branch.seq++;
         delete branch.lease;

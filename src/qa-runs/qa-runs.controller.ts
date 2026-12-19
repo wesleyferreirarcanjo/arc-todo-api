@@ -15,6 +15,7 @@ import {
   UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
+import { Decisions } from './decisions';
 import { Events } from './events';
 import { timer, exhaustMap, map, takeWhile } from 'rxjs';
 import { timingSafeEqual } from 'node:crypto';
@@ -31,7 +32,36 @@ export class QaRunsController {
   constructor(
     private runner: Runner,
     private events: Events,
+    private decisions: Decisions,
   ) {}
+
+  @Get('decisions')
+  @Header('Cache-Control', 'private, no-store')
+  pending(
+    @Param('projectId', ParseUUIDPipe) p: string,
+    @Req() req: User,
+    @Query('cursor') cursor?: string,
+  ) {
+    return this.decisions.pending(p, req.user.id, cursor);
+  }
+  @Post('decisions/:requestId/answer')
+  answer(
+    @Param('projectId', ParseUUIDPipe) p: string,
+    @Req() req: User,
+    @Param('requestId', ParseUUIDPipe) id: string,
+    @Body() body: { seq: number; response: { action: string } },
+  ) {
+    return this.decisions.answer(p, req.user.id, id, body.seq, body.response);
+  }
+  @Post('decisions/:requestId/reclaim')
+  reclaim(
+    @Param('projectId', ParseUUIDPipe) p: string,
+    @Req() req: User,
+    @Param('requestId', ParseUUIDPipe) id: string,
+    @Body() body: { seq: number },
+  ) {
+    return this.decisions.reclaim(p, req.user.id, id, body.seq);
+  }
 
   @Get(':id/snapshot')
   @Header('Cache-Control', 'private, no-store')
