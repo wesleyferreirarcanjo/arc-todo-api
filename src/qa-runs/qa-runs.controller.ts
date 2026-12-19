@@ -1,3 +1,4 @@
+import type { Reply } from './exceptions';
 import { Command, View } from './control';
 import {
   Body,
@@ -75,6 +76,32 @@ export class QaRunsController {
     @Param('branchId', ParseUUIDPipe) branch: string,
   ) {
     return this.runner.export(project, req.user.id, id, branch);
+  }
+  @Get('exceptions')
+  @Header('Cache-Control', 'private, no-store')
+  exceptions(@Param('projectId', ParseUUIDPipe) project: string, @Req() req: User) {
+    return this.runner.exceptions.list(project, req.user.id);
+  }
+
+  @Post('exceptions/:id/open')
+  @Header('Cache-Control', 'private, no-store')
+  openException(
+    @Param('projectId', ParseUUIDPipe) project: string,
+    @Req() req: User,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() context: { tabId?: string; stateRef?: string },
+  ) {
+    return this.runner.exceptions.open(project, req.user.id, id, context);
+  }
+
+  @Post('exceptions/:id/resolve')
+  resolveException(
+    @Param('projectId', ParseUUIDPipe) project: string,
+    @Req() req: User,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() reply: Reply,
+  ) {
+    return this.runner.exceptions.resolveHuman(project, req.user.id, id, reply);
   }
 
   @Get('decisions')

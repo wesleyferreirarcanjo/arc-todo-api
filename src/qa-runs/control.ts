@@ -171,6 +171,7 @@ export function change(
     case 'deny':
       if (b.status === 'manual' && branchId === b.id && !owner) {
         if (command === 'deny') break;
+        if (b.human?.at(-1)?.seq === b.seq) return denied;
         b.approvals.push({ seq: b.seq++, userId: run.userId, at: Date.now() });
         b.status = 'ready';
         break;

@@ -3,7 +3,8 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { publish } from './live';
 import { setTimeout as delay } from 'node:timers/promises';
-import { startBrowser, Session } from './browser';
+import { createHash } from 'node:crypto';
+import { startBrowser, Session, frame } from './browser';
 import { Action, dispatch, Job } from './dispatch';
 
 interface Recipe {
@@ -109,8 +110,12 @@ export async function run(
           if (
             !(await session.page.context().cookies()).length &&
             session.page.url() === 'about:blank'
-          )
-            report = { result: 'reset', state: 'fresh', errors: [] };
+          ) {
+            const resultState = createHash('sha256')
+              .update(JSON.stringify([session.page.url(), await frame(session)]))
+              .digest('hex');
+            report = { result: 'reset', state: 'fresh', errors: [], evidence: { resultState } };
+          }
         } else if (
           session &&
           registered &&
@@ -141,6 +146,7 @@ export async function run(
       const { nextStepId, evidence, ...observation } = report;
       const event = await post(runId + '/advance', {
         ...scope,
+        tabId: session?.tabId,
         result: report.result,
         observation,
         evidence,

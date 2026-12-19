@@ -10,6 +10,7 @@ import {
 import { Candidate, learn, readiness, validatedAction } from './learn';
 import { exportSpec } from './export-spec';
 import type { Action } from '../qa-worker/dispatch';
+import { Exceptions, Human, requestHuman } from './exceptions';
 import { Control, Command, View, Viewers, held, activeBranch, change } from './control';
 import { DecisionRequest, requestDecision } from './decisions';
 import { Events, Evidence } from './events';
@@ -74,6 +75,7 @@ export type Start = Options & {
 };
 export type Observation = {
   recipe?: Action;
+  tabId?: string;
   evidence?: Evidence;
   observation?: {
     roles?: string[];
@@ -112,6 +114,9 @@ type Branch = {
     | 'reset-failed'
     | 'stopped'
     | 'budget';
+  human?: Human[];
+  page?: { tabId: string; state: string };
+  resume?: { tabId: string; state: string };
   request?: DecisionRequest;
   decision?: { action: string; state: string; expiresAt: number };
   retries: number;
@@ -137,6 +142,8 @@ type Branch = {
     diagnosis?: Diagnosis;
     observation?: Observation['observation'];
     recipe?: Action;
+    evaluation?: import('./clef').Evaluation;
+    diagnosis?: import('./diagnosis').Diagnosis;
     authorized?: boolean;
     result?: string;
     evidenceRef?: string;
@@ -231,9 +238,11 @@ function ready(branch: Branch, state: RunState) {
     step.action === 'manual' ||
     step.checkpoint === 'manual' ||
     (state.options.supervision === 'supervised' && step.sideEffects?.length)
-  )
+  ) {
     branch.status = 'manual';
-  else if (step.requiresAi && state.options.mode === 'offline') branch.status = 'ai';
+    if (step.action === 'manual' || step.checkpoint === 'manual')
+      requestHuman(state, branch, step.target || step.id);
+  } else if (step.requiresAi && state.options.mode === 'offline') branch.status = 'ai';
   else branch.status = 'ready';
 }
 
@@ -251,6 +260,10 @@ export class Runner {
   ) {}
 
   private viewers = new Viewers();
+  readonly exceptions = new Exceptions(
+    this.db, this.access, this.environments, this.events, this.setup, this.viewers,
+    ready, (tx, run) => this.persist(tx, run),
+  );
 
   async live(projectId: string, userId: string, id: string, leaseId?: string) {
     await this.access.assertProjectAccess(userId, projectId);
@@ -300,16 +313,17 @@ export class Runner {
     if (!ref(view.tabId) || !ref(view.worker)) throw new BadRequestException();
     return this.db.transaction(async (tx) => {
       const run = await this.load(tx, id, {});
-      const b = activeBranch(run.state);
+      const b = run.state.branches.find((branch) => branch.id === view.branchId);
       if (
+        !b ||
         run.state.options.browser !== 'remote' ||
         run.state.environment.kind !== 'test' ||
-        b.id !== view.branchId ||
-        b.attempts.at(-1)?.worker !== view.worker ||
+        b.attempts.slice().reverse().find((a) => a.worker !== 'human')?.worker !== view.worker ||
         b.status === 'stopped'
       )
         return false;
-      return this.viewers.publish(id, view);
+      const watched = this.viewers.publish(id + ':' + b.id, view);
+      return (b === activeBranch(run.state) && this.viewers.publish(id, view)) || watched;
     });
   }
   async control(projectId: string, userId: string, id: string, input: Command) {
@@ -499,8 +513,9 @@ export class Runner {
           if (control?.paused && (!queued?.manual || !held(control))) continue;
           if (queued && !capabilities.includes('tab:' + queued.tabId)) continue;
         }
-        const branch = branches.find(
-          (b) => !['passed', 'failed', 'decision', 'pending-diagnosis'].includes(b.status),
+        const branch = branches.find((b) => b.lease) ?? branches.find(
+          (b) => ['reset', 'ready'].includes(b.status) &&
+            (!b.resume || capabilities.includes('tab:' + b.resume.tabId)),
         );
         if (!branch) continue;
         if (
@@ -562,9 +577,10 @@ export class Runner {
         branch.lease = {
           ...lease,
           manual: queued?.manual,
-          tabId: queued?.tabId,
-          observed: queued?.state,
+          tabId: branch.resume?.tabId ?? queued?.tabId,
+          observed: branch.resume?.state ?? queued?.state,
         };
+        delete branch.resume;
         if (control) delete control.queued;
         branch.status = 'leased';
         branch.attempts.push({
@@ -582,7 +598,7 @@ export class Runner {
           seq: branch.seq,
           leaseId: lease.id,
           manual: queued?.manual,
-          observed: queued?.state,
+          observed: branch.lease.observed,
           until: lease.until,
           step,
           replayAction:
@@ -875,6 +891,10 @@ export class Runner {
         if (!pinned || pinned.stepId !== step.id || pinned.recipe.nextStepId !== nextStepId)
           throw new ConflictException('Replay path changed.');
       }
+      const tabId = localUser ? /^local:.+:(\d+)$/.exec(worker)?.[1] : observation.tabId;
+      const observed = localUser ? page?.state ?? 'local' :
+        observation.evidence?.resultState ?? observation.evidence?.sourceState;
+      branch.page = ref(tabId) && ref(observed) ? { tabId, state: observed } : undefined;
       const accepted = branch.decision;
       delete branch.decision;
       if (result === 'decision') {
@@ -1167,7 +1187,7 @@ export class Runner {
     return this.db.transaction(async (tx) => {
       const run = await this.load(tx, id, { projectId, userId });
       const branch = run.state.branches.find((b) => b.id === branchId);
-      if (!branch || branch.status !== 'manual' || branch.seq !== seq)
+      if (!branch || branch.status !== 'manual' || branch.seq !== seq || branch.human?.at(-1)?.seq === seq)
         throw new ConflictException();
       branch.approvals.push({ seq, userId, at: Date.now() });
       branch.seq++;

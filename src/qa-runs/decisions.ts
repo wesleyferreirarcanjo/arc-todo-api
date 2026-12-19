@@ -1,3 +1,4 @@
+import { requestHuman } from './exceptions';
 import { classifications } from './diagnosis';
 import { QaSetup } from './setup';
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
@@ -174,13 +175,16 @@ export class Decisions {
         );
         return { status: 'accepted', cleanup: terminal ? run.id : undefined };
       }
-      if (action === 'unresolved') b.status = 'pending-diagnosis';
+      if (action === 'unresolved' && b.page && run.state.revision) {
+        b.status = 'manual';
+        requestHuman(run.state, b, req.purpose);
+      } else if (action === 'unresolved') b.status = 'pending-diagnosis';
       else {
         if (action) b.decision = { action, state: req.pageData.state, expiresAt: req.expiresAt };
         b.status = 'ready';
         run.active = true;
       }
-      if (action === 'unresolved') b.request = { ...req, seq: b.seq };
+      if (b.status === 'pending-diagnosis') b.request = { ...req, seq: b.seq };
       await this.events.append(tx, run, b, action === undefined ? 'reclaimed' : 'answered');
       await tx.save(run);
       return { status: 'accepted' };
