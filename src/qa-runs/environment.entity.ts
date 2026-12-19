@@ -26,5 +26,6 @@ export class QaEnvironment {
     workflowId: string;
     origin: string;
     operations: Operation[];
+    preview?: { userId: string; revisionId: string; stateId: string; href: string };
   }[];
 }

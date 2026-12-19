@@ -11,6 +11,8 @@ export interface State {
   actions: string[];
   assertions: string[];
   visits: Visit[];
+  resultVisit?: Visit;
+  approvedPage?: string;
 }
 type Edge = {
   from: string;
@@ -110,6 +112,7 @@ export function buildGraph(
         const digest = prev.visit.resultState;
         if (digest && event.sourceState && digest !== event.sourceState) {
           const intermediate = nodeFor(prev.visit.stepId, digest);
+          if (prev.visit.after) intermediate.resultVisit = prev.visit;
           intermediate.coverage = combine(
             intermediate.coverage,
             coverage(prev.visit, build),
@@ -127,6 +130,7 @@ export function buildGraph(
     for (const { node, visit } of previous.values()) {
       if (visit.resultState) {
         const result = nodeFor(visit.stepId, visit.resultState);
+        if (visit.after) result.resultVisit = visit;
         result.coverage = combine(result.coverage, coverage(visit, build));
         observe(node, result, visit);
       }
