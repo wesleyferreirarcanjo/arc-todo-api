@@ -11,14 +11,16 @@ const {
 async function check() {
   const sql = new DatabaseSync(':memory:');
   sql.exec(`CREATE TABLE workflows (id TEXT PRIMARY KEY, project_id TEXT, latest_revision INTEGER, published_revision INTEGER);
-    CREATE TABLE workflow_revisions (id TEXT, project_id TEXT, workflow_id TEXT, revision INTEGER, draft TEXT);`);
+    CREATE TABLE workflow_revisions (id TEXT, project_id TEXT, workflow_id TEXT, revision INTEGER, draft TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP);`);
   const project = randomUUID(),
     other = randomUUID(),
     user = randomUUID();
   function add(p, id, draft) {
     sql.prepare('INSERT INTO workflows VALUES (?,?,1,NULL)').run(id, p);
     sql
-      .prepare('INSERT INTO workflow_revisions VALUES (?,?,?,1,?)')
+      .prepare(
+        'INSERT INTO workflow_revisions (id, project_id, workflow_id, revision, draft) VALUES (?,?,?,1,?)',
+      )
       .run(randomUUID(), p, id, JSON.stringify(draft));
   }
   const ids = new Set();
@@ -83,6 +85,47 @@ async function check() {
     }
   } while (cursor);
   assert.equal(ids.size, 0);
+  const latest = await service.listWorkflows(
+    project,
+    '',
+    '',
+    undefined,
+    4,
+    user,
+    'recent',
+    'draft',
+  );
+  const next = await service.listWorkflows(
+    project,
+    '',
+    '',
+    latest.nextCursor,
+    4,
+    user,
+    'recent',
+    'draft',
+  );
+  assert.equal(
+    new Set(
+      [...latest.summaries, ...next.summaries].map((row) => row.workflowId),
+    ).size,
+    8,
+  );
+  assert.equal(
+    (
+      await service.listWorkflows(
+        project,
+        '',
+        '',
+        undefined,
+        4,
+        user,
+        'recent',
+        'published',
+      )
+    ).summaries.length,
+    0,
+  );
   const recording = {
     id: 'wf-42',
     name: 'Forma Guest checkout',
@@ -138,7 +181,14 @@ async function check() {
     service.importRecording(project, 'wf-42', 1, bad, user),
     /unsanitized/,
   );
-  const selected = await service.listWorkflows(project, 'guest', 'Cart', null, 50, user);
+  const selected = await service.listWorkflows(
+    project,
+    'guest',
+    'Cart',
+    null,
+    50,
+    user,
+  );
   assert.equal(selected.summaries.length, 50);
   assert(selected.summaries.every((row) => row.module === 'Cart'));
   sql.close();

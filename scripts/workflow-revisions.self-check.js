@@ -27,6 +27,8 @@ const step = {
   },
   checkpoint: 'automatic',
   requiresAi: false,
+  includeInClef: true,
+  onTargetChange: 'manual',
   sideEffects: ['order'],
 };
 const draft = {
@@ -45,6 +47,8 @@ const draft = {
 };
 validateDraft(draft);
 for (const change of [
+  (d) => (d.steps[0].includeInClef = 'true'),
+  (d) => (d.steps[0].onTargetChange = 'skip'),
   (d) => (d.edges[0].to = 'unknown'),
   (d) => (d.edges = []),
   (d) => d.edges.push({ ...d.edges[0], to: 'checkout' }),

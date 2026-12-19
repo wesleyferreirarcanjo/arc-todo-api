@@ -40,6 +40,8 @@ export interface WorkflowDraft {
     outcome: { expected: string[]; forbidden: string[]; deadlineMs: number };
     checkpoint: 'none' | 'manual' | 'automatic';
     requiresAi: boolean;
+    onTargetChange?: 'stop' | 'manual';
+    includeInClef?: boolean;
     sideEffects: string[];
   }[];
   edges: { from: string; to: string; condition: string; maxVisits?: number }[];

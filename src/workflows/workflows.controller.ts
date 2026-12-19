@@ -33,6 +33,8 @@ export class WorkflowsController {
     @Query('module') module?: string,
     @Query('cursor') cursor?: string,
     @Query('limit') limit?: string,
+    @Query('order') order?: string,
+    @Query('result') result?: string,
   ) {
     return this.service.listWorkflows(
       project,
@@ -41,6 +43,8 @@ export class WorkflowsController {
       cursor,
       limit === undefined ? 50 : Number(limit),
       req.user.id,
+      order,
+      result,
     );
   }
 

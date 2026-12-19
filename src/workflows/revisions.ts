@@ -87,7 +87,7 @@ export function validateDraft(d: WorkflowDraft) {
   for (const step of d.steps) {
     fields(
       step,
-      'id action target screenId preconditions outcome checkpoint requiresAi sideEffects',
+      'id action target screenId preconditions outcome checkpoint requiresAi sideEffects onTargetChange includeInClef',
     );
     fields(step.outcome, 'expected forbidden deadlineMs');
     const { expected, forbidden, deadlineMs } = step.outcome;
@@ -98,6 +98,10 @@ export function validateDraft(d: WorkflowDraft) {
         actions.includes(step.action) &&
         text(step.target) &&
         strings(step.preconditions) &&
+        (step.onTargetChange === undefined ||
+          ['stop', 'manual'].includes(step.onTargetChange)) &&
+        (step.includeInClef === undefined ||
+          typeof step.includeInClef === 'boolean') &&
         strings(step.sideEffects) &&
         strings(expected) &&
         expected.length &&
