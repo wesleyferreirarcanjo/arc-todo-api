@@ -51,6 +51,7 @@ import { MachineConnectSession } from '../control/machine-connect-session.entity
 import { ControlSession } from '../control/control-session.entity';
 import { ControlToolCall } from '../control/control-tool-call.entity';
 import { TokenUsage } from '../control/token-usage.entity';
+import { Workflow, WorkflowRevision, WorkflowScreenVersion } from '../workflows/workflow.entity';
 import { ProjectVideo } from '../videos/project-video.entity';
 
 export const entities = [
@@ -107,6 +108,9 @@ export const entities = [
   ControlToolCall,
   TokenUsage,
   ProjectVideo,
+  Workflow,
+  WorkflowRevision,
+  WorkflowScreenVersion,
 ];
 
 export function getDatabaseConfig(

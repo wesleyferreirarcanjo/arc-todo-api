@@ -33,6 +33,7 @@ import { SeoModule } from './seo/seo.module';
 import { StorageModule } from './storage/storage.module';
 import { TasksModule } from './tasks/tasks.module';
 import { UserActivityModule } from './user-activity/user-activity.module';
+import { WorkflowsModule } from './workflows/workflows.module';
 import { UsersModule } from './users/users.module';
 
 @Module({
@@ -74,6 +75,7 @@ import { UsersModule } from './users/users.module';
     CloudModule,
     ControlModule,
     DevicesModule,
+    WorkflowsModule,
   ],
   providers: [{ provide: APP_FILTER, useClass: AppExceptionFilter }],
 })
