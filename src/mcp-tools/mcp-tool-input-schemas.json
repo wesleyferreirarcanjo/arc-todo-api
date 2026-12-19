@@ -7701,5 +7701,1197 @@
     "title": "DesignReviewSessionInput",
     "type": "object",
     "additionalProperties": false
+  },
+  "workflow_list": {
+    "additionalProperties": false,
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Optional Arc Todo JWT when the HTTP connector drops Authorization (Grok/cloud). Same value as the arc_todo_token secret; Bearer prefix optional. Omit when mcp.json already sends Authorization.",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "description": "Project UUID or unique acronym.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Project Id",
+        "type": "string"
+      },
+      "cursor": {
+        "anyOf": [
+          {
+            "maxLength": 4096,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Cursor"
+      },
+      "query": {
+        "anyOf": [
+          {
+            "maxLength": 200,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Query"
+      },
+      "module": {
+        "anyOf": [
+          {
+            "maxLength": 200,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Module"
+      },
+      "limit": {
+        "default": 20,
+        "maximum": 50,
+        "minimum": 1,
+        "title": "Limit",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "project_id"
+    ],
+    "title": "Search",
+    "type": "object"
+  },
+  "workflow_get": {
+    "additionalProperties": false,
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Optional Arc Todo JWT when the HTTP connector drops Authorization (Grok/cloud). Same value as the arc_todo_token secret; Bearer prefix optional. Omit when mcp.json already sends Authorization.",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "description": "Project UUID or unique acronym.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Project Id",
+        "type": "string"
+      },
+      "id": {
+        "format": "uuid",
+        "title": "Id",
+        "type": "string"
+      },
+      "revision": {
+        "minimum": 1,
+        "title": "Revision",
+        "type": "integer"
+      },
+      "fields": {
+        "default": [
+          "journey",
+          "module",
+          "entry",
+          "mode"
+        ],
+        "items": {
+          "enum": [
+            "journey",
+            "module",
+            "entry",
+            "steps",
+            "screens",
+            "edges",
+            "personaRefs",
+            "environmentRef",
+            "setupRef",
+            "mode",
+            "budgets",
+            "provenance"
+          ],
+          "type": "string"
+        },
+        "title": "Fields",
+        "type": "array"
+      }
+    },
+    "required": [
+      "project_id",
+      "id",
+      "revision"
+    ],
+    "title": "Detail",
+    "type": "object"
+  },
+  "workflow_save": {
+    "additionalProperties": false,
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Optional Arc Todo JWT when the HTTP connector drops Authorization (Grok/cloud). Same value as the arc_todo_token secret; Bearer prefix optional. Omit when mcp.json already sends Authorization.",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "description": "Project UUID or unique acronym.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Project Id",
+        "type": "string"
+      },
+      "id": {
+        "format": "uuid",
+        "title": "Id",
+        "type": "string"
+      },
+      "baseRevision": {
+        "minimum": 0,
+        "title": "Baserevision",
+        "type": "integer"
+      },
+      "draft": {
+        "additionalProperties": true,
+        "title": "Draft",
+        "type": "object"
+      }
+    },
+    "required": [
+      "project_id",
+      "id",
+      "baseRevision",
+      "draft"
+    ],
+    "title": "Save",
+    "type": "object"
+  },
+  "workflow_import": {
+    "additionalProperties": false,
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Optional Arc Todo JWT when the HTTP connector drops Authorization (Grok/cloud). Same value as the arc_todo_token secret; Bearer prefix optional. Omit when mcp.json already sends Authorization.",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "description": "Project UUID or unique acronym.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Project Id",
+        "type": "string"
+      },
+      "sourceId": {
+        "pattern": "^[A-Za-z0-9_.-]{1,512}$",
+        "title": "Sourceid",
+        "type": "string"
+      },
+      "revision": {
+        "minimum": 1,
+        "title": "Revision",
+        "type": "integer"
+      },
+      "sanitizedWorkflowV1": {
+        "additionalProperties": true,
+        "title": "Sanitizedworkflowv1",
+        "type": "object"
+      }
+    },
+    "required": [
+      "project_id",
+      "sourceId",
+      "revision",
+      "sanitizedWorkflowV1"
+    ],
+    "title": "Recording",
+    "type": "object"
+  },
+  "workflow_start": {
+    "$defs": {
+      "Goal": {
+        "additionalProperties": false,
+        "properties": {
+          "goal": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Goal",
+            "type": "string"
+          }
+        },
+        "required": [
+          "goal"
+        ],
+        "title": "Goal",
+        "type": "object"
+      },
+      "Options": {
+        "additionalProperties": false,
+        "properties": {
+          "personas": {
+            "items": {
+              "pattern": "^[A-Za-z0-9_.:/-]{1,200}$",
+              "type": "string"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Personas",
+            "type": "array"
+          },
+          "mode": {
+            "enum": [
+              "offline",
+              "assisted"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "strategy": {
+            "enum": [
+              "strict",
+              "adaptive",
+              "exploratory"
+            ],
+            "title": "Strategy",
+            "type": "string"
+          },
+          "browser": {
+            "anyOf": [
+              {
+                "enum": [
+                  "local",
+                  "remote"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Browser"
+          },
+          "supervision": {
+            "anyOf": [
+              {
+                "enum": [
+                  "supervised",
+                  "autonomous"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Supervision"
+          },
+          "budgets": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "propertyNames": {
+                  "enum": [
+                    "maxSteps",
+                    "timeoutMs",
+                    "maxRetries",
+                    "maxNoProgress",
+                    "maxCost"
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Budgets"
+          },
+          "clef": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Clef"
+          }
+        },
+        "required": [
+          "personas",
+          "mode",
+          "strategy"
+        ],
+        "title": "Options",
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Optional Arc Todo JWT when the HTTP connector drops Authorization (Grok/cloud). Same value as the arc_todo_token secret; Bearer prefix optional. Omit when mcp.json already sends Authorization.",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "description": "Project UUID or unique acronym.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Project Id",
+        "type": "string"
+      },
+      "selection": {
+        "anyOf": [
+          {
+            "const": "all",
+            "type": "string"
+          },
+          {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          {
+            "$ref": "#/$defs/Goal"
+          }
+        ],
+        "title": "Selection"
+      },
+      "environment": {
+        "pattern": "^[A-Za-z0-9_.:/-]{1,200}$",
+        "title": "Environment",
+        "type": "string"
+      },
+      "options": {
+        "$ref": "#/$defs/Options"
+      },
+      "requestId": {
+        "pattern": "^[A-Za-z0-9_.:/-]{1,200}$",
+        "title": "Requestid",
+        "type": "string"
+      }
+    },
+    "required": [
+      "project_id",
+      "selection",
+      "environment",
+      "options",
+      "requestId"
+    ],
+    "title": "Start",
+    "type": "object"
+  },
+  "workflow_pending": {
+    "additionalProperties": false,
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Optional Arc Todo JWT when the HTTP connector drops Authorization (Grok/cloud). Same value as the arc_todo_token secret; Bearer prefix optional. Omit when mcp.json already sends Authorization.",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "description": "Project UUID or unique acronym.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Project Id",
+        "type": "string"
+      },
+      "cursor": {
+        "anyOf": [
+          {
+            "maxLength": 4096,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Cursor"
+      }
+    },
+    "required": [
+      "project_id"
+    ],
+    "title": "Page",
+    "type": "object"
+  },
+  "workflow_answer": {
+    "additionalProperties": false,
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Optional Arc Todo JWT when the HTTP connector drops Authorization (Grok/cloud). Same value as the arc_todo_token secret; Bearer prefix optional. Omit when mcp.json already sends Authorization.",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "description": "Project UUID or unique acronym.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Project Id",
+        "type": "string"
+      },
+      "id": {
+        "format": "uuid",
+        "title": "Id",
+        "type": "string"
+      },
+      "seq": {
+        "minimum": 0,
+        "title": "Seq",
+        "type": "integer"
+      },
+      "answer": {
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Answer",
+        "type": "string"
+      }
+    },
+    "required": [
+      "project_id",
+      "id",
+      "seq",
+      "answer"
+    ],
+    "title": "Answer",
+    "type": "object"
+  },
+  "workflow_inspect": {
+    "additionalProperties": false,
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Optional Arc Todo JWT when the HTTP connector drops Authorization (Grok/cloud). Same value as the arc_todo_token secret; Bearer prefix optional. Omit when mcp.json already sends Authorization.",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "description": "Project UUID or unique acronym.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Project Id",
+        "type": "string"
+      },
+      "runId": {
+        "format": "uuid",
+        "title": "Runid",
+        "type": "string"
+      },
+      "seq": {
+        "anyOf": [
+          {
+            "minimum": 1,
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Seq"
+      },
+      "fields": {
+        "default": [
+          "stepId",
+          "branchId",
+          "status",
+          "outcome"
+        ],
+        "items": {
+          "enum": [
+            "stepId",
+            "branchId",
+            "persona",
+            "action",
+            "outcome",
+            "status",
+            "errors",
+            "before",
+            "after",
+            "diagnosis",
+            "evaluation",
+            "usage",
+            "screenId",
+            "at"
+          ],
+          "type": "string"
+        },
+        "title": "Fields",
+        "type": "array"
+      }
+    },
+    "required": [
+      "project_id",
+      "runId"
+    ],
+    "title": "Inspect",
+    "type": "object"
+  },
+  "workflow_evidence": {
+    "additionalProperties": false,
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Optional Arc Todo JWT when the HTTP connector drops Authorization (Grok/cloud). Same value as the arc_todo_token secret; Bearer prefix optional. Omit when mcp.json already sends Authorization.",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "description": "Project UUID or unique acronym.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Project Id",
+        "type": "string"
+      },
+      "runId": {
+        "format": "uuid",
+        "title": "Runid",
+        "type": "string"
+      },
+      "ref": {
+        "format": "uuid",
+        "title": "Ref",
+        "type": "string"
+      }
+    },
+    "required": [
+      "project_id",
+      "runId",
+      "ref"
+    ],
+    "title": "Evidence",
+    "type": "object"
+  },
+  "workflow_learn": {
+    "additionalProperties": false,
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Optional Arc Todo JWT when the HTTP connector drops Authorization (Grok/cloud). Same value as the arc_todo_token secret; Bearer prefix optional. Omit when mcp.json already sends Authorization.",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "description": "Project UUID or unique acronym.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Project Id",
+        "type": "string"
+      },
+      "runId": {
+        "format": "uuid",
+        "title": "Runid",
+        "type": "string"
+      },
+      "branchId": {
+        "format": "uuid",
+        "title": "Branchid",
+        "type": "string"
+      }
+    },
+    "required": [
+      "project_id",
+      "runId",
+      "branchId"
+    ],
+    "title": "Branch",
+    "type": "object"
+  },
+  "workflow_replay": {
+    "additionalProperties": false,
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Optional Arc Todo JWT when the HTTP connector drops Authorization (Grok/cloud). Same value as the arc_todo_token secret; Bearer prefix optional. Omit when mcp.json already sends Authorization.",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "description": "Project UUID or unique acronym.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Project Id",
+        "type": "string"
+      },
+      "runId": {
+        "format": "uuid",
+        "title": "Runid",
+        "type": "string"
+      },
+      "branchId": {
+        "format": "uuid",
+        "title": "Branchid",
+        "type": "string"
+      },
+      "requestId": {
+        "pattern": "^[A-Za-z0-9_.:/-]{1,200}$",
+        "title": "Requestid",
+        "type": "string"
+      },
+      "clef": {
+        "default": false,
+        "title": "Clef",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "project_id",
+      "runId",
+      "branchId",
+      "requestId"
+    ],
+    "title": "Replay",
+    "type": "object"
+  },
+  "workflow_export": {
+    "additionalProperties": false,
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Optional Arc Todo JWT when the HTTP connector drops Authorization (Grok/cloud). Same value as the arc_todo_token secret; Bearer prefix optional. Omit when mcp.json already sends Authorization.",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "description": "Project UUID or unique acronym.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Project Id",
+        "type": "string"
+      },
+      "runId": {
+        "format": "uuid",
+        "title": "Runid",
+        "type": "string"
+      },
+      "branchId": {
+        "format": "uuid",
+        "title": "Branchid",
+        "type": "string"
+      }
+    },
+    "required": [
+      "project_id",
+      "runId",
+      "branchId"
+    ],
+    "title": "Branch",
+    "type": "object"
+  },
+  "workflow_impact": {
+    "additionalProperties": false,
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Optional Arc Todo JWT when the HTTP connector drops Authorization (Grok/cloud). Same value as the arc_todo_token secret; Bearer prefix optional. Omit when mcp.json already sends Authorization.",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "description": "Project UUID or unique acronym.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Project Id",
+        "type": "string"
+      },
+      "id": {
+        "format": "uuid",
+        "title": "Id",
+        "type": "string"
+      },
+      "revision": {
+        "minimum": 1,
+        "title": "Revision",
+        "type": "integer"
+      },
+      "environmentRef": {
+        "pattern": "^[A-Za-z0-9_.:/-]{1,200}$",
+        "title": "Environmentref",
+        "type": "string"
+      },
+      "buildRef": {
+        "anyOf": [
+          {
+            "pattern": "^[A-Za-z0-9_.:/-]{1,200}$",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Buildref"
+      }
+    },
+    "required": [
+      "project_id",
+      "id",
+      "revision",
+      "environmentRef"
+    ],
+    "title": "Impact",
+    "type": "object"
+  },
+  "workflow_impact_save": {
+    "$defs": {
+      "Change": {
+        "additionalProperties": false,
+        "properties": {
+          "ref": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Ref",
+            "type": "string"
+          },
+          "fingerprint": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fingerprint"
+          }
+        },
+        "required": [
+          "ref",
+          "fingerprint"
+        ],
+        "title": "Change",
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Optional Arc Todo JWT when the HTTP connector drops Authorization (Grok/cloud). Same value as the arc_todo_token secret; Bearer prefix optional. Omit when mcp.json already sends Authorization.",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "description": "Project UUID or unique acronym.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Project Id",
+        "type": "string"
+      },
+      "sourceRevision": {
+        "pattern": "^[A-Za-z0-9_.:/-]{1,200}$",
+        "title": "Sourcerevision",
+        "type": "string"
+      },
+      "repository": {
+        "pattern": "^[A-Za-z0-9_.:/-]{1,200}$",
+        "title": "Repository",
+        "type": "string"
+      },
+      "changedRefs": {
+        "items": {
+          "$ref": "#/$defs/Change"
+        },
+        "maxItems": 500,
+        "minItems": 1,
+        "title": "Changedrefs",
+        "type": "array"
+      },
+      "stage": {
+        "enum": [
+          "development",
+          "deployment",
+          "rollback"
+        ],
+        "title": "Stage",
+        "type": "string"
+      },
+      "environmentRef": {
+        "pattern": "^[A-Za-z0-9_.:/-]{1,200}$",
+        "title": "Environmentref",
+        "type": "string"
+      },
+      "buildRef": {
+        "anyOf": [
+          {
+            "pattern": "^[A-Za-z0-9_.:/-]{1,200}$",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Buildref"
+      },
+      "requestId": {
+        "pattern": "^[A-Za-z0-9_.:/-]{1,200}$",
+        "title": "Requestid",
+        "type": "string"
+      }
+    },
+    "required": [
+      "project_id",
+      "sourceRevision",
+      "repository",
+      "changedRefs",
+      "stage",
+      "environmentRef",
+      "requestId"
+    ],
+    "title": "RecordImpact",
+    "type": "object"
+  },
+  "workflow_recommend": {
+    "additionalProperties": false,
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Optional Arc Todo JWT when the HTTP connector drops Authorization (Grok/cloud). Same value as the arc_todo_token secret; Bearer prefix optional. Omit when mcp.json already sends Authorization.",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "description": "Project UUID or unique acronym.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Project Id",
+        "type": "string"
+      },
+      "impactId": {
+        "format": "uuid",
+        "title": "Impactid",
+        "type": "string"
+      }
+    },
+    "required": [
+      "project_id",
+      "impactId"
+    ],
+    "title": "Recommend",
+    "type": "object"
   }
 }
