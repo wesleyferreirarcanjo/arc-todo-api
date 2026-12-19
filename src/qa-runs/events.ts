@@ -1,3 +1,4 @@
+import { activeBranch, held } from './control';
 import { Logger, BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { DataSource, EntityManager, MoreThan } from 'typeorm';
@@ -140,6 +141,43 @@ export class Events {
     if (!run) throw new NotFoundException();
     return run;
   }
+  async summaries(projectId: string, userId: string) {
+    const { organizationId } = await this.access.assertProjectAccess(userId, projectId);
+    const runs = await this.db.getRepository(QaRun).find({
+      where: { projectId, userId },
+      order: { createdAt: 'DESC', id: 'DESC' },
+      take: 10,
+    });
+    return runs.map(({ id: runId, active, state }) => {
+      const { revision, control } = state;
+      const branch = activeBranch(state);
+      const steps = revision?.draft.steps;
+      const step = steps ? steps.findIndex((s) => s.id === branch.stepId) + 1 : 0;
+      const current = step || state.lastSeq || 0;
+      const query = new URLSearchParams({ view: 'live', run: runId });
+      if (revision) {
+        query.set('workflow', revision.workflowId);
+        query.set('revision', String(revision.revision));
+      }
+      let status: string = branch.status;
+      if (state.branches.some((b) => b.status === 'stopped')) status = 'stopped';
+      else if (active) {
+        if (held(control)) status = 'takeover';
+        else if (control?.paused) status = branch.lease ? 'pausing' : 'paused';
+        else status = 'running';
+      }
+      return {
+        runId,
+        projectId,
+        name: revision?.draft.journey || 'QA',
+        state: status,
+        progress: steps ? current + '/' + steps.length : String(current),
+        webUrl: '/organizations/' + encodeURIComponent(organizationId) + '/projects/' +
+          encodeURIComponent(projectId) + '/workflows?' + query,
+      };
+    });
+  }
+
   async read(projectId: string, userId: string, id: string, after?: number) {
     if (after !== undefined && (!Number.isSafeInteger(after) || after < 0))
       throw new BadRequestException();

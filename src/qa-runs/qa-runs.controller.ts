@@ -79,6 +79,12 @@ export class QaRunsController {
   ) {
     return this.runner.export(project, req.user.id, id, branch);
   }
+  @Get('summaries')
+  @Header('Cache-Control', 'private, no-store')
+  summaries(@Param('projectId', ParseUUIDPipe) project: string, @Req() req: User) {
+    return this.events.summaries(project, req.user.id);
+  }
+
   @Get(':id/findings')
   @Header('Cache-Control', 'private, no-store')
   findings(
