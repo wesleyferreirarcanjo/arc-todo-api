@@ -128,13 +128,13 @@ export class Events {
       lock: { mode: 'pessimistic_read' },
     });
     if (!run) throw new NotFoundException();
-    return run.state;
+    return run;
   }
   async read(projectId: string, userId: string, id: string, after?: number) {
     if (after !== undefined && (!Number.isSafeInteger(after) || after < 0))
       throw new BadRequestException();
     return this.db.transaction(async (tx) => {
-      const state = await this.owner(tx, projectId, userId, id);
+      const { state, createdAt, active } = await this.owner(tx, projectId, userId, id);
       const lastSeq = state.lastSeq ?? 0;
       const rows = await tx.find(RunEvent, {
         where: { runId: id, seq: MoreThan(after ?? 0) },
@@ -154,10 +154,20 @@ export class Events {
         reload,
         events: reload ? [] : events,
         state:
-          after === undefined
+          after === undefined || events.length > 0
             ? {
                 runId: id,
                 revisionId: state.revision?.id,
+                workflowId: state.revision?.workflowId,
+                revision: state.revision?.revision,
+                environmentRef: state.environment.id,
+                startedAt: createdAt?.getTime(),
+                active,
+                clefCalls: state.branches.reduce(
+                  (sum, b) =>
+                    sum + b.attempts.filter((a) => a.evaluation?.status === 'available' && !a.evaluation.cached).length,
+                  0,
+                ),
                 build: state.environment.deployedBuild,
                 ...state.options,
                 cost: state.cost,

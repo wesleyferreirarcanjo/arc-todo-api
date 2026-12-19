@@ -32,6 +32,8 @@ async function check() {
   assert.equal(rows[0].data.before, null);
   assert.deepEqual(rows[0].data.errors, ['clipped', 'action']);
   const read = (n) => events.read('p', 'owner', 'r', n);
+  state.revision = { workflowId: 'checkout', revision: 3 };
+  assert.equal((await read()).state.workflowId, 'checkout');
   const seen = (await read(0)).events.slice(0, 3);
   for (let i = 0; i < 2; i++) seen.push(...(await read(seen.at(-1).seq)).events);
   assert.deepEqual(
@@ -49,3 +51,4 @@ check().catch((error) => {
   console.error(error);
   process.exitCode = 1;
 });
+
