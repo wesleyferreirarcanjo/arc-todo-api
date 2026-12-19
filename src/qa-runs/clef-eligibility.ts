@@ -84,56 +84,98 @@ function pause(response: Response): [string, string] | undefined {
   return [new Date(Math.max(midnight, until || 0)).toISOString(), 'exhausted'];
 }
 
-export async function dispatch(pool: Account[], model: string, body: string, db?: DataSource) {
-  if (!db) return;
-  // Never switch accounts to extend a quota. An interrupted dispatch stays blocked
-  // until reviewed. Commit the reservation independently of the runner transaction.
-  const { accountId, token } = pool[0];
-  const key = identity(accountId);
-  const reserved = await db.query(
-    `INSERT INTO qa_clef_eligibility (account, paused_until, reason)
-     VALUES ($1, 'infinity', 'checking')
-     ON CONFLICT (account) DO UPDATE SET paused_until='infinity', reason='checking', checked_at=now()
-     WHERE qa_clef_eligibility.paused_until <= now() RETURNING account`,
-    [key],
-  );
-  if (!reserved.length) return;
-  const save = (until: string, reason: string) =>
-    db.query('UPDATE qa_clef_eligibility SET paused_until=$2, reason=$3 WHERE account=$1',
-      [key, until, reason]);
+// Cloudflare Workers AI pricing, neurons per million input tokens. Images
+// count toward the context limit and both Clef models have no output charge.
+const rates = new Map([
+  ['@cf/cloudflare/clef-flash', { rate: 3455, context: 24576 }],
+  ['@cf/cloudflare/clef', { rate: 21818, context: 65536 }],
+]);
+
+async function verify(accountId: string, token: string): Promise<[string, string] | undefined> {
   const ready = new Date(0).toISOString();
-  const account = 'accounts/' + accountId + '/';
-  async function proofRequest(path: string) {
-    try {
-      return await request(path, token);
-    } catch (error) {
-      await save(ready, 'unavailable');
-      throw error;
+  try {
+    const response = await request('user/tokens/verify', token);
+    if (!response.ok) return pause(response) ?? [ready, 'unavailable'];
+    const auth = await response.json();
+    if (auth?.success !== true || auth.result?.status !== 'active' ||
+        (auth.result.expires_on != null && !(Date.parse(auth.result.expires_on) > Date.now() + 10000)))
+      return ['infinity', 'unverified'];
+    const plans = await request('accounts/' + accountId + '/subscriptions', token);
+    if (!plans.ok) return pause(plans) ?? [ready, 'unavailable'];
+    if (!workersFree(identity(accountId), await plans.json())) return [ready, 'unverified'];
+  } catch {
+    // No inference was attempted. Record the failed check before trying another slot.
+    return [ready, 'unavailable'];
+  }
+}
+
+export async function dispatch(pool: Account[], model: string, body: string, db?: DataSource) {
+  const price = rates.get(model);
+  if (!db || !price) return;
+  const cost = (tokens: number) => Math.ceil(tokens * price.rate / 1_000_000);
+  const reserve = cost(price.context);
+  // One inference at a time across replicas. A crash leaves the day closed.
+  // Commit separately from the caller's transaction so rollback never restores quota.
+  const [lock] = await db.query(
+    `INSERT INTO qa_clef_daily AS d (day, neurons, busy)
+     SELECT (now() AT TIME ZONE 'UTC')::date, $1, true
+     WHERE NOT EXISTS (SELECT 1 FROM qa_clef_eligibility
+       WHERE reason='exhausted' AND paused_until > now())
+     ON CONFLICT (day) DO UPDATE SET neurons=d.neurons+$1, busy=true
+     WHERE NOT d.busy AND d.neurons+$1 <= 10000
+     RETURNING day::text AS day`,
+    [reserve],
+  );
+  if (!lock) return;
+  let charge = 0;
+  try {
+    for (const { accountId, token } of pool) {
+      const key = identity(accountId);
+      const reserved = await db.query(
+        `INSERT INTO qa_clef_eligibility (account, paused_until, reason)
+         VALUES ($1, 'infinity', 'checking')
+         ON CONFLICT (account) DO UPDATE SET paused_until='infinity', reason='checking', checked_at=now()
+         WHERE qa_clef_eligibility.paused_until <= now() RETURNING account`,
+        [key],
+      );
+      if (!reserved.length) continue;
+      const save = (until: string, reason: string) =>
+        db.query('UPDATE qa_clef_eligibility SET paused_until=$2, reason=$3 WHERE account=$1',
+          [key, until, reason]);
+      const blocked = await verify(accountId, token);
+      if (blocked) {
+        await save(...blocked);
+        if (blocked[1] === 'exhausted') {
+          charge = 10000;
+          return;
+        }
+        continue;
+      }
+      const ready = new Date(0).toISOString();
+      // Do not send a request against yesterday's reservation across midnight.
+      if (new Date(Date.now() + 10000).toISOString().slice(0, 10) !== lock.day) {
+        await save(ready, 'unavailable');
+        return;
+      }
+      // Never retry a submitted image, even on timeout or malformed usage.
+      charge = reserve;
+      const response = await request('accounts/' + accountId + '/ai/run/' + model, token, body);
+      const stop = pause(response);
+      if (stop?.[1] === 'exhausted') charge = 10000;
+      if (stop) await save(...stop);
+      else if (response.status >= 500) await save(new Date(Date.now() + 60000).toISOString(), 'unavailable');
+      else await save(ready, response.ok ? 'verified' : 'unavailable');
+      if (response.ok) {
+        const data = await response.clone().json();
+        const tokens = data?.result?.usage?.input_tokens;
+        if (data?.success === true && [model, model.split('/').pop()].includes(data.result?.model) &&
+            Number.isSafeInteger(tokens) && tokens > 0 && tokens <= price.context)
+          charge = cost(tokens);
+      }
+      return response;
     }
+  } finally {
+    await db.query('UPDATE qa_clef_daily SET busy=false, neurons=neurons-$2 WHERE day=$1',
+      [lock.day, reserve - charge]);
   }
-  const verify = await proofRequest('user/tokens/verify');
-  const blocked = pause(verify);
-  if (blocked) {
-    await save(...blocked);
-    return;
-  }
-  const auth = verify.ok && await verify.json();
-  if (auth?.success !== true || auth.result?.status !== 'active' ||
-      (auth.result.expires_on != null && !(Date.parse(auth.result.expires_on) > Date.now() + 10000))) {
-    await save('infinity', 'unverified');
-    return;
-  }
-  const plans = await proofRequest(account + 'subscriptions');
-  const limit = pause(plans);
-  if (limit) {
-    await save(...limit);
-    return;
-  }
-  if (!plans.ok || !workersFree(key, await plans.json())) {
-    await save(ready, 'unverified');
-    return;
-  }
-  const response = await request(account + 'ai/run/' + model, token, body);
-  await save(...(pause(response) ?? [ready, response.ok ? 'verified' : 'unavailable'] as const));
-  return response;
 }

@@ -121,6 +121,15 @@ async function check() {
     until: 0,
     async query(sql, params) {
       assert(!JSON.stringify(params).includes('test-token'));
+      if (sql.startsWith('INSERT INTO qa_clef_daily')) {
+        if (this.busy) return [];
+        this.busy = true;
+        return [{ day: new Date().toISOString().slice(0, 10) }];
+      }
+      if (sql.startsWith('UPDATE qa_clef_daily')) {
+        this.busy = false;
+        return;
+      }
       if (sql.startsWith('INSERT')) {
         if (this.until > Date.now()) return [];
         this.until = Infinity;
