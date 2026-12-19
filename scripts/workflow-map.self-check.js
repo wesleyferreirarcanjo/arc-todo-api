@@ -68,14 +68,21 @@ assert.equal(
   buildGraph('p', [rev], [{ ...visits[0], before: null }]).steps[0].coverage,
   'unknown',
 );
+const resultGraph = buildGraph('p', [rev], [{...visits[0], resultState:'warning', after:'masked-result'}]);
+assert.equal(resultGraph.visits.length, 1);
+assert.equal(resultGraph.states.find(s => s.resultVisit)?.resultVisit.after, 'masked-result');
 const { WorkflowsService } = require('../dist/workflows/workflows.service');
 async function verifyMap() {
   let reads = 0;
+  const workflowId = 'aef59d2c-e120-4d73-bcfe-8a89975e0d01';
+  const origin = 'https://forma.test';
+  const preview = {userId:'user',revisionId:rev.id,stateId:graph.groups[0].entryId,href:origin+'/delivery'};
+  const grant = {workflowId, operations:['navigate'], origin, preview};
   const service = new WorkflowsService(
     {
       query: async (query, args) => {
         reads++;
-        if (query.includes('FROM workflows')) return [rev];
+        if (query.includes('FROM workflows')) return [{...rev,workflowId,origins:[origin],grants:[grant]}];
         assert.match(query, /q.project_id=\$1 AND q.user_id=\$2/);
         assert.deepEqual(args.slice(0, 3), ['p', 'user', ['rev']]);
         return visits.map((v) => ({
@@ -100,6 +107,13 @@ async function verifyMap() {
   });
   assert.equal(detail.states.length, 1);
   assert.equal(detail.states[0].visits.length, 3);
+  assert.equal(detail.states[0].approvedPage, undefined);
+  const approved = async () => (await service.readMap('p','user',{workflowId})).states[0].approvedPage;
+  assert.equal(await approved(), preview.href);
+  for (const [key,value] of Object.entries({userId:'other',revisionId:'old',stateId:'other',href:'https://other.test/'})) {
+    grant.preview = {...preview,[key]:value};
+    assert.equal(await approved(), undefined);
+  }
 }
 verifyMap().catch((error) => {
   console.error(error);

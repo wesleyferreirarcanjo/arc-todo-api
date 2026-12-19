@@ -9,6 +9,7 @@ import { ProjectAccessService } from '../projects/project-access.service';
 import { recordingDraft } from './import';
 import { WorkflowRevisions } from './revisions';
 
+import type { QaEnvironment } from '../qa-runs/environment.entity';
 import { buildGraph } from './screen-graph';
 import { WorkflowRevision } from './workflow.entity';
 import { Visit } from './coverage';
@@ -159,10 +160,11 @@ export class WorkflowsService {
     )
       throw new BadRequestException('Invalid map filters');
     await this.access.assertProjectAccess(userId, projectId);
-    const revisions: WorkflowRevision[] = await this.db.query(
+    const revisions: (WorkflowRevision & Partial<Pick<QaEnvironment, 'origins' | 'grants'>>)[] = await this.db.query(
       `
-      SELECT r.id,r.project_id AS "projectId",r.workflow_id AS "workflowId",r.revision,r.draft
+      SELECT r.id,r.project_id AS "projectId",r.workflow_id AS "workflowId",r.revision,r.draft,env.origins,env.grants
       FROM workflows w JOIN workflow_revisions r ON w.id=r.workflow_id AND w.project_id=r.project_id
+      LEFT JOIN qa_environments env ON env.project_id=r.project_id AND env.id::text=r.draft->>'environmentRef'
       WHERE w.project_id=$1 AND ($2::uuid IS NULL OR w.id=$2) AND ($3::uuid IS NULL OR w.id>$3)
       AND r.revision=coalesce($4::integer,w.latest_revision)
       ORDER BY w.id LIMIT 51`,
@@ -201,6 +203,23 @@ export class WorkflowsService {
       })),
       buildRef,
     );
+    // Shared graph nodes may span revisions. Only expose a link in a scoped map.
+    const scope = revisions[0];
+    if (workflowId && scope && Array.isArray(scope.grants)) {
+      for (const grant of scope.grants) {
+        const page = grant?.preview;
+        if (!page || page.userId !== userId || page.revisionId !== scope.id ||
+            grant.workflowId !== scope.workflowId || !Array.isArray(grant.operations) ||
+            !grant.operations.includes('navigate') || !Array.isArray(scope.origins) ||
+            !scope.origins.includes(grant.origin) || typeof page.href !== 'string' ||
+            !URL.canParse(page.href)) continue;
+        const url = new URL(page.href);
+        if (url.protocol !== 'https:' || url.origin !== grant.origin || url.username ||
+            url.password || url.search || url.hash || url.href !== page.href) continue;
+        const state = graph.states.find(s => s.id === page.stateId);
+        if (state) state.approvedPage = url.href;
+      }
+    }
     if (zoom === 'groups')
       return { groups: graph.groups, states: [], edges: [], nextCursor };
     return {
