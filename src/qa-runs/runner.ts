@@ -10,6 +10,7 @@ import {
 import { Candidate, learn, readiness, validatedAction } from './learn';
 import { exportSpec } from './export-spec';
 import type { Action } from '../qa-worker/dispatch';
+import { Control, Command, View, Viewers, held, activeBranch, change } from './control';
 import { DecisionRequest, requestDecision } from './decisions';
 import { Events, Evidence } from './events';
 import { QaSetup } from './setup';
@@ -116,7 +117,15 @@ type Branch = {
   stalled: number;
   fixtureHandles: string[];
   challenge?: { id: string; intent: QaIntent; page: QaObservation; approval?: string };
-  lease?: { worker: string; id: string; until: number };
+  lease?: {
+    worker: string;
+    id: string;
+    until: number;
+    refused?: boolean;
+    manual?: boolean;
+    tabId?: string;
+    observed?: string;
+  };
   attempts: {
     seq: number;
     stepId: string;
@@ -139,6 +148,7 @@ type Branch = {
 export type RunState = {
   replay?: Candidate;
   lastSeq?: number;
+  control?: Control;
   revision: Revision | null;
   goal?: string;
   environment: QaEnvironment;
@@ -238,6 +248,95 @@ export class Runner {
     private setup: QaSetup,
     private events: Events,
   ) {}
+
+  private viewers = new Viewers();
+
+  async live(projectId: string, userId: string, id: string, leaseId?: string) {
+    await this.access.assertProjectAccess(userId, projectId);
+    return this.db.transaction(async (tx) => {
+      const run = await this.load(tx, id, { projectId });
+      const { state } = run;
+      const b = activeBranch(state),
+        c = state.control,
+        owner = userId === run.userId,
+        lease = held(c);
+      const stopped = state.branches.some((x) => x.status === 'stopped');
+      if (!stopped) this.viewers.watch(id);
+      const v = stopped ? undefined : this.viewers.get(id, b);
+      if (!stopped && owner && lease && lease.id === leaseId) {
+        lease.until = Date.now() + 10000;
+        await tx.save(run);
+      }
+      const step = current(b, state);
+      const ch = b.challenge;
+      return {
+        owner,
+        lastSeq: state.lastSeq ?? 0,
+        branchId: b.id,
+        frame: v?.frame,
+        mode: stopped
+          ? 'stopped'
+          : lease
+            ? 'takeover'
+            : c?.paused
+              ? b.lease
+                ? 'pausing'
+                : 'paused'
+              : 'running',
+        ...(owner && {
+          instruction: c?.instruction,
+          action: step.action,
+          target: step.target,
+          challenge:
+            ch && !ch.approval
+              ? { id: ch.id, target: ch.intent.target, consequence: ch.intent.consequence }
+              : undefined,
+        }),
+      };
+    });
+  }
+  async publish(id: string, view: View) {
+    if (!ref(view.tabId) || !ref(view.worker)) throw new BadRequestException();
+    return this.db.transaction(async (tx) => {
+      const run = await this.load(tx, id, {});
+      const b = activeBranch(run.state);
+      if (
+        run.state.options.browser !== 'remote' ||
+        run.state.environment.kind !== 'test' ||
+        b.id !== view.branchId ||
+        b.attempts.at(-1)?.worker !== view.worker ||
+        b.status === 'stopped'
+      )
+        return false;
+      return this.viewers.publish(id, view);
+    });
+  }
+  async control(projectId: string, userId: string, id: string, input: Command) {
+    await this.access.assertProjectAccess(userId, projectId);
+    const result = await this.db.transaction(async (tx) => {
+      const run = await this.load(tx, id, { projectId });
+      if (!input || run.userId !== userId) return { status: 'denied' };
+      const b = activeBranch(run.state);
+      const verdict = change(run, b, input, this.viewers.get(id, b), () => {
+        const ch = b.challenge!;
+        ch.approval = this.policy.approve(
+          userId,
+          this.context(run, b, ch.page.tabId, run.state.environment),
+          ch.intent,
+          ch.page,
+        );
+      });
+      if (verdict.status !== 'accepted') return verdict;
+      if ('cancel' in verdict && verdict.cancel) await this.cancel(tx, run);
+      else {
+        await this.events.append(tx, run, b, input.command);
+        await this.persist(tx, run);
+      }
+      return verdict;
+    });
+    if ('cancel' in result && result.cancel) await this.setup?.cleanup(id);
+    return result;
+  }
 
   async start(request: Start, requestId: string, replay?: Candidate): Promise<string[]> {
     const {
@@ -383,6 +482,12 @@ export class Runner {
         const { state } = run;
         const { options, budgets, branches, revision, environment } = state;
         if (options.browser !== browser) continue;
+        const control = state.control;
+        const queued = control?.queued;
+        if (!branches.some((b) => b.lease)) {
+          if (control?.paused && (!queued?.manual || !held(control))) continue;
+          if (queued && !capabilities.includes('tab:' + queued.tabId)) continue;
+        }
         const branch = branches.find(
           (b) => !['passed', 'failed', 'decision', 'pending-diagnosis'].includes(b.status),
         );
@@ -432,7 +537,13 @@ export class Runner {
         const step =
           branch.status === 'reset' ? { id: 'reset', action: 'reset' } : current(branch, state);
         const lease = { worker, id: randomUUID(), until: Math.min(deadline, now + 60000) };
-        branch.lease = lease;
+        branch.lease = {
+          ...lease,
+          manual: queued?.manual,
+          tabId: queued?.tabId,
+          observed: queued?.state,
+        };
+        if (control) delete control.queued;
         branch.status = 'leased';
         branch.attempts.push({
           stepId: step.id,
@@ -448,6 +559,8 @@ export class Runner {
           branchId: branch.id,
           seq: branch.seq,
           leaseId: lease.id,
+          manual: queued?.manual,
+          observed: queued?.state,
           until: lease.until,
           step,
           replayAction:
@@ -539,6 +652,15 @@ export class Runner {
         branch.lease.until <= Date.now()
       )
         throw new ConflictException('Stale lease');
+      await this.access.assertProjectAccess(run.userId, run.projectId);
+      if (
+        branch.lease.refused ||
+        (branch.lease.tabId && branch.lease.tabId !== page.tabId) ||
+        (branch.lease.manual && !held(run.state.control)) ||
+        (branch.lease.observed && branch.lease.observed !== page.state)
+      )
+        return { decision: 'deny' };
+      delete branch.lease.observed;
       const step = current(branch, run.state);
       if (
         branch.attempts.at(-1)?.action !== 'reset' &&
@@ -746,7 +868,7 @@ export class Runner {
           run.id,
           branch.id,
           branch.seq,
-          step.target || step.id,
+          state.control?.instruction || step.target || step.id,
           evidenceRef ? [evidenceRef] : [],
           step.action,
           page.state,
@@ -1030,19 +1152,22 @@ export class Runner {
     await this.access.assertProjectAccess(userId, projectId);
     await this.db.transaction(async (tx) => {
       const run = await this.load(tx, id, { projectId, userId });
-      for (const branch of run.state.branches) {
-        if (['passed', 'failed', 'stopped'].includes(branch.status)) continue;
-        delete branch.request;
-        delete branch.decision;
-        branch.status = 'stopped';
-        branch.seq++;
-        delete branch.lease;
-        delete branch.challenge;
-        await this.events?.append(tx, run, branch, 'stopped');
-      }
-      await this.persist(tx, run);
+      await this.cancel(tx, run);
     });
     await this.setup?.cleanup(id);
     return { runId: id };
+  }
+  private async cancel(tx: EntityManager, run: QaRun) {
+    for (const branch of run.state.branches) {
+      if (['passed', 'failed', 'stopped'].includes(branch.status)) continue;
+      delete branch.request;
+      delete branch.decision;
+      branch.status = 'stopped';
+      branch.seq++;
+      delete branch.lease;
+      delete branch.challenge;
+      await this.events?.append(tx, run, branch, 'stopped');
+    }
+    await this.persist(tx, run);
   }
 }

@@ -1,3 +1,4 @@
+import { Command, View } from './control';
 import {
   Body,
   Controller,
@@ -104,6 +105,25 @@ export class QaRunsController {
     return this.decisions.reclaim(p, req.user.id, id, body.seq);
   }
 
+  @Get(':id/live')
+  @Header('Cache-Control', 'private, no-store')
+  live(
+    @Param('projectId', ParseUUIDPipe) p: string,
+    @Req() req: User,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Headers('x-qa-lease') lease?: string,
+  ) {
+    return this.runner.live(p, req.user.id, id, lease);
+  }
+  @Post(':id/control')
+  control(
+    @Param('projectId', ParseUUIDPipe) p: string,
+    @Req() req: User,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: Command,
+  ) {
+    return this.runner.control(p, req.user.id, id, body);
+  }
   @Get(':id/snapshot')
   @Header('Cache-Control', 'private, no-store')
   snapshot(
@@ -216,6 +236,15 @@ function authenticate(header?: string) {
 export class QaWorkerController {
   constructor(private runner: Runner) {}
 
+  @Post(':id/live')
+  publish(
+    @Headers('authorization') header: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: View,
+  ) {
+    authenticate(header);
+    return this.runner.publish(id, body);
+  }
   @Post('claim')
   claim(@Headers('authorization') header: string, @Body() body: Claim) {
     authenticate(header);

@@ -1,3 +1,4 @@
+import { screenshot } from './live';
 import { randomUUID, createHash } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -6,6 +7,8 @@ import { frame, Session, verify } from './browser';
 
 export type Job = {
   runId: string;
+  manual?: boolean;
+  observed?: string;
   branchId: string;
   seq: number;
   leaseId: string;
@@ -75,38 +78,6 @@ export async function dispatch(
     resultState?: string;
     geometry?: { width: number; height: number; x?: number; y?: number };
   } = {};
-  async function screenshot() {
-    if (session.blocked || job.environment.kind !== 'test' || !Array.isArray(action.reviewedPages))
-      return;
-    try {
-      const href = page.url();
-      const reviewed = action.reviewedPages.find(
-        (p) => p.path.startsWith('/') && url(p.path) === href,
-      );
-      if (!reviewed || !Array.isArray(reviewed.mask)) return;
-      const mask = [
-        page.locator(
-          'input,textarea,select,[contenteditable],iframe,canvas,video,[data-sensitive],[autocomplete]',
-        ),
-      ];
-      for (const selector of reviewed.mask) {
-        const field = page.locator(selector);
-        if (!(await field.count())) return;
-        mask.push(field);
-      }
-      const bytes = await page.screenshot({
-        type: 'png',
-        scale: 'css',
-        mask,
-        maskColor: '#222222',
-        timeout: 2000,
-      });
-      if (!session.blocked && page.url() === href && bytes.length <= 675000)
-        return bytes.toString('base64');
-    } catch {
-      console.warn('QA screenshot unavailable');
-    }
-  }
   const capture = async () => {
     frames.push(await frame(session));
     // Hash semantic structure separately from the exact frame used to authorize actions.
@@ -146,7 +117,7 @@ export async function dispatch(
     if (frames.length === 1) {
       evidence.sourceState = hash;
       evidence.geometry = page.viewportSize() ?? undefined;
-      evidence.before = await screenshot();
+      evidence.before = await screenshot(session, job, action);
     } else {
       evidence.resultState = hash;
       evidence.after = undefined;
@@ -185,6 +156,15 @@ export async function dispatch(
     )
       throw Error('scope');
     await capture();
+    if (job.observed && job.observed !== evidence.sourceState) {
+      return {
+        result: 'uncertain',
+        state: evidence.sourceState!,
+        errors: ['unstable'],
+        evidence,
+        maskedFrameRef: ref,
+      };
+    }
     if (job.step.requiresAi) {
       const decision = job.decision;
       if (
@@ -350,7 +330,7 @@ export async function dispatch(
       Date.now() >= job.until
     )
       throw Error(reason);
-    evidence.after = await screenshot();
+    evidence.after = await screenshot(session, job, action);
     return {
       evidence,
       result: 'passed',
@@ -364,7 +344,8 @@ export async function dispatch(
     if ((error as NodeJS.ErrnoException).code === 'ENOSPC') reason = 'storage-full';
     else if (frames.length && !session.blocked)
       await capture().catch(() => console.warn('Cannot capture failure frame'));
-    if (evidence.resultState && !session.blocked) evidence.after = await screenshot();
+    if (evidence.resultState && !session.blocked)
+      evidence.after = await screenshot(session, job, action);
     return {
       evidence,
       result: sent && !confirmed ? 'uncertain' : 'failed',

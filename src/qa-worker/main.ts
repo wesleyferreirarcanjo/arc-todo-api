@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { publish } from './live';
 import { setTimeout as delay } from 'node:timers/promises';
 import { startBrowser, Session } from './browser';
 import { Action, dispatch, Job } from './dispatch';
@@ -33,23 +34,28 @@ export async function run(
       headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
       body: JSON.stringify({ worker, ...body }),
     });
+    if (response.status === 409 && path.endsWith('/advance')) return { status: 'stopped' };
     if (!response.ok) throw Error('Runner rejected request');
     const data = await response.text();
     return data ? JSON.parse(data) : null;
   }
   const browser = await startBrowser();
-  const sessions = new Map<string, { session: Session; expires: number }>();
+  const sessions = new Map<
+    string,
+    { session: Session; expires: number; watch?: () => Promise<void> }
+  >();
   try {
     while (!signal.aborted) {
       for (const [key, item] of sessions) {
         if (item.expires <= Date.now()) {
           await item.session.close();
           sessions.delete(key);
-        }
+        } else await item.watch?.();
       }
       const claim: Claim | null = await post('claim', {
         capabilities: [
           'remote',
+          ...Array.from(sessions.values(), (item) => 'tab:' + item.session.tabId),
           'offline',
           'assisted',
           ...(sessions.size >= 2 ? ['resume-only'] : []),
@@ -112,7 +118,7 @@ export async function run(
         ) {
           const tabId = session.tabId;
           const origin = recipe.origin;
-          const live = join(directory, runId + '.watch');
+
           report = await dispatch(
             session,
             claim,
@@ -128,14 +134,7 @@ export async function run(
             },
             directory,
             undefined,
-            async (ref) => {
-              try {
-                if (Number(await readFile(live, 'utf8')) > Date.now())
-                  await writeFile(join(directory, runId + '.live'), ref, { mode: 0o600 });
-              } catch (error) {
-                if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-              }
-            },
+            async () => publish(post, session!, claim, recipe.steps[step.id]),
           );
         }
       }
@@ -152,7 +151,17 @@ export async function run(
       });
       if (session) {
         if (['ready', 'manual', 'decision'].includes(event.status))
-          sessions.set(key, { session, expires: Date.now() + 150000 });
+          sessions.set(key, {
+            session,
+            expires: Date.now() + 150000,
+            watch: () =>
+              publish(
+                post,
+                session!,
+                claim,
+                recipe?.steps[step.id] ?? { action: 'reset', expect: { selector: '', text: '' } },
+              ),
+          });
         else {
           await session.close();
           sessions.delete(key);

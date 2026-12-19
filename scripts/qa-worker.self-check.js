@@ -106,7 +106,8 @@ async function check() {
       await assisted.close();
     }
     const controller = new AbortController();
-    const steps = { open, submit, done: { action: 'pass', expect: submit.expect } };
+    let liveTab, frames=0;
+    const steps = { open, submit:{...submit,reviewedPages:[{path:'/',mask:['button']}]}, done: { action: 'pass', expect: submit.expect } };
     const jobs = [['reset', { action: 'reset' }], ...Object.entries(steps)];
     const reports = [];
     const api = http.createServer(async (req, res) => {
@@ -116,7 +117,7 @@ async function check() {
       assert.equal(req.headers.authorization, 'Bearer synthetic');
       assert.equal(body.worker, 'qa-remote-1');
       if (req.url === '/qa-runs/claim') {
-        assert.deepEqual(body.capabilities, ['remote', 'offline','assisted']);
+        assert.deepEqual(body.capabilities.filter(c=>!c.startsWith('tab:')), ['remote', 'offline','assisted']);
         const [id, entry] = jobs.shift();
         res.end(
           JSON.stringify({
@@ -126,6 +127,11 @@ async function check() {
             fixtureHandles: ['fixture'],
           }),
         );
+      } else if(req.url==='/qa-runs/run/live'){
+        liveTab??=body.tabId;
+        assert.equal(body.tabId,liveTab);
+        if(body.frame){assert.ok(body.frame.startsWith('iVBORw0KGgo'));frames++}
+        res.end('true');
       } else if (req.url === '/qa-runs/run/authorize') {
         assert.equal(body.observation.origin, origin);
         res.end(JSON.stringify({ decision: 'allow' }));
@@ -149,6 +155,7 @@ async function check() {
         reports.map((r) => r.observation.result),
         ['reset', 'passed', 'passed', 'passed'],
       );
+      assert.ok(frames>0);
       assert.deepEqual(reports[0].fixtureHandles, ['fixture']);
       assert.deepEqual([orders, leaked, inference], [4, 0, 0]);
     } finally {
