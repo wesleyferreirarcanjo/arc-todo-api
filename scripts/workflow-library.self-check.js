@@ -1,5 +1,6 @@
+// Run against a disposable local PostgreSQL database with PGPORT set (PGPASSWORD etc. as needed).
 const assert = require('node:assert/strict');
-const { DatabaseSync } = require('node:sqlite');
+const { Client } = require('pg');
 const { randomUUID } = require('node:crypto');
 const { ConflictException } = require('@nestjs/common');
 const { WorkflowsService } = require('../dist/workflows/workflows.service');
@@ -8,51 +9,51 @@ const {
   WorkflowRevisions,
 } = require('../dist/workflows/revisions');
 
-async function check() {
-  const sql = new DatabaseSync(':memory:');
-  sql.exec(`CREATE TABLE workflows (id TEXT PRIMARY KEY, project_id TEXT, latest_revision INTEGER, published_revision INTEGER);
-    CREATE TABLE workflow_revisions (id TEXT, project_id TEXT, workflow_id TEXT, revision INTEGER, draft TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP);`);
+async function check(sql) {
+  await sql.query(`CREATE TABLE workflows (id TEXT PRIMARY KEY, project_id TEXT, latest_revision INTEGER, published_revision INTEGER);
+    CREATE TABLE workflow_revisions (id TEXT, project_id TEXT, workflow_id TEXT, revision INTEGER, draft JSONB, created_at TIMESTAMPTZ DEFAULT clock_timestamp());
+    CREATE TABLE qa_runs (id TEXT, project_id TEXT, user_id TEXT, active BOOLEAN, state JSONB, created_at TIMESTAMPTZ);`);
   const project = randomUUID(),
     other = randomUUID(),
     user = randomUUID();
-  function add(p, id, draft) {
-    sql.prepare('INSERT INTO workflows VALUES (?,?,1,NULL)').run(id, p);
-    sql
-      .prepare(
-        'INSERT INTO workflow_revisions (id, project_id, workflow_id, revision, draft) VALUES (?,?,?,1,?)',
-      )
-      .run(randomUUID(), p, id, JSON.stringify(draft));
+  async function add(p, id, draft) {
+    await sql.query('INSERT INTO workflows VALUES ($1,$2,1,NULL)', [id, p]);
+    const revision = randomUUID();
+    await sql.query(
+      'INSERT INTO workflow_revisions (id, project_id, workflow_id, revision, draft) VALUES ($1,$2,$3,1,$4)',
+      [revision, p, id, draft],
+    );
+    return revision;
+  }
+  async function addRun(revision, by, at, active, statuses) {
+    await sql.query('INSERT INTO qa_runs VALUES ($1,$2,$3,$4,$5,$6)', [
+      randomUUID(), project, by, active,
+      { revision: { id: revision }, branches: statuses.map((status) => ({ status })) },
+      new Date(Date.UTC(2026, 0, 1, 0, at)),
+    ]);
   }
   const ids = new Set();
+  const failed = new Set();
   for (let i = 0; i < 1284; i++) {
     const id = randomUUID();
     ids.add(id);
-    add(project, id, {
+    const revision = await add(project, id, {
       journey: 'Guest checkout ' + (i % 12),
       module: i % 2 ? 'Cart' : 'Orders',
     });
+    // Every 10th workflow: an older pass, then a newer partly failed run. Others' runs never count.
+    if (i % 10 === 0) {
+      failed.add(id);
+      await addRun(revision, user, 0, false, ['passed']);
+      await addRun(revision, user, 1, false, ['passed', 'failed']);
+    } else if (i % 10 === 1) await addRun(revision, randomUUID(), 0, false, ['passed']);
   }
-  add(other, randomUUID(), { journey: 'Guest checkout 0', module: 'Cart' });
+  await add(other, randomUUID(), { journey: 'Guest checkout 0', module: 'Cart' });
   let reads = 0;
   const db = {
     query: async (query, args) => {
       reads++;
-      if (query.includes('FROM qa_runs')) {
-        assert.deepEqual(args.slice(0, 2), [project, user]);
-        return args[2].length
-          ? [
-              {
-                revisionId: args[2][0],
-                id: 'run',
-                active: false,
-                statuses: ['passed', 'failed'],
-              },
-            ]
-          : [];
-      }
-      return sql
-        .prepare(query)
-        .all(Object.fromEntries(args.map((v, i) => ['$' + (i + 1), v])));
+      return (await sql.query(query, args)).rows;
     },
   };
   const access = { assertProjectAccess: async (u) => assert.equal(u, user) };
@@ -62,7 +63,7 @@ async function check() {
       validateDraft(draft);
       if (saved.has(id)) throw new ConflictException();
       saved.set(id, { draft });
-      add(p, id, draft);
+      await add(p, id, draft);
     },
     async getRevision(p, id) {
       return saved.get(id);
@@ -83,11 +84,12 @@ async function check() {
       page.moduleCounts.map((m) => m.count),
       [642, 642],
     );
-    assert.equal(page.summaries[0].lastRunId, 'run');
-    assert.equal(page.summaries[0].lastResult, 'failed');
     for (const row of page.summaries) {
       assert(ids.delete(row.workflowId));
       assert(!('draft' in row));
+      const ran = failed.has(row.workflowId);
+      assert.equal(row.lastResult, ran ? 'failed' : null);
+      assert.equal(!!row.lastRunId, ran);
     }
     cursor = page.nextCursor;
     if (cursor) {
@@ -108,7 +110,7 @@ async function check() {
     4,
     user,
     'recent',
-    'draft',
+    'failed',
   );
   const next = await service.listWorkflows(
     project,
@@ -118,28 +120,20 @@ async function check() {
     4,
     user,
     'recent',
-    'draft',
+    'failed',
   );
-  assert.equal(
-    new Set(
-      [...latest.summaries, ...next.summaries].map((row) => row.workflowId),
-    ).size,
-    8,
-  );
-  assert.equal(
-    (
-      await service.listWorkflows(
-        project,
-        '',
-        '',
-        undefined,
-        4,
-        user,
-        'recent',
-        'published',
-      )
-    ).summaries.length,
-    0,
+  const pages = [...latest.summaries, ...next.summaries];
+  assert.equal(new Set(pages.map((row) => row.workflowId)).size, 8);
+  assert(pages.every((row) => failed.has(row.workflowId)));
+  const counted = async (result) =>
+    (await service.listWorkflows(project, '', '', undefined, 4, user, 'recent', result))
+      .moduleCounts.reduce((sum, m) => sum + m.count, 0);
+  assert.equal(await counted('failed'), failed.size);
+  assert.equal(await counted('none'), 1284 - failed.size);
+  assert.equal(await counted('passed'), 0);
+  await assert.rejects(
+    service.listWorkflows(project, '', '', undefined, 4, user, 'recent', 'draft'),
+    /filters/,
   );
   const recording = {
     id: 'wf-42',
@@ -206,9 +200,20 @@ async function check() {
   );
   assert.equal(selected.summaries.length, 50);
   assert(selected.summaries.every((row) => row.module === 'Cart'));
-  sql.close();
 }
-check().catch((e) => {
+(async () => {
+  assert(process.env.PGPORT);
+  const sql = new Client({ host: process.env.PGHOST || '127.0.0.1', user: process.env.PGUSER || 'postgres', database: process.env.PGDATABASE || 'postgres' });
+  await sql.connect();
+  const schema = 'library_test_' + process.pid;
+  await sql.query('CREATE SCHEMA ' + schema + '; SET search_path TO ' + schema);
+  try {
+    await check(sql);
+  } finally {
+    await sql.query('DROP SCHEMA ' + schema + ' CASCADE');
+    await sql.end();
+  }
+})().catch((e) => {
   console.error(e);
   process.exitCode = 1;
 });
