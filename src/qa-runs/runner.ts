@@ -388,6 +388,11 @@ export class Runner {
           observed: branch.lease.observed,
           until: lease.until,
           step,
+          ...(!localUser && {
+            reviewedSteps: revision?.draft.steps.map(({ id, action, target, outcome, sideEffects }) => ({
+              id, action, target, outcome: { expected: outcome.expected }, sideEffects,
+            })),
+          }),
           replayAction:
             step.action === 'reset'
               ? undefined

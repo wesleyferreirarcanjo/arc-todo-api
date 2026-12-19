@@ -1,22 +1,13 @@
 import { isDeepStrictEqual } from 'node:util';
-import { readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { readFile } from 'node:fs/promises';
+import { preflight, Recipe, ReviewedStep } from './recipe';
 import { publish } from './live';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createHash } from 'node:crypto';
 import { startBrowser, Session, frame } from './browser';
-import { Action, dispatch, Job } from './dispatch';
+import { dispatch, Job } from './dispatch';
 
-interface Recipe {
-  projectId: string;
-  revisionId: string;
-  environmentId: string;
-  origin: string;
-  persona: string;
-  setupRef: string;
-  steps: Record<string, Action>;
-}
-type Claim = Job & { fixtureHandles: string[] };
+type Claim = Job & { fixtureHandles: string[]; reviewedSteps: ReviewedStep[] };
 
 export async function run(
   base: string,
@@ -43,7 +34,7 @@ export async function run(
   const browser = await startBrowser();
   const sessions = new Map<
     string,
-    { session: Session; expires: number; watch?: () => Promise<void> }
+    { recipe: Recipe; session: Session; expires: number; watch?: () => Promise<void> }
   >();
   try {
     while (!signal.aborted) {
@@ -70,17 +61,22 @@ export async function run(
       if (!/^[a-zA-Z0-9-]+$/.test(runId)) throw Error('Invalid run');
       const scope = { branchId, expectedSeq: seq, leaseId };
       const key = JSON.stringify([runId, branchId]);
-      const recipe = recipes.find(
+      const matches = recipes.filter(
         (r) =>
-          r.projectId === claim.projectId &&
+          r?.projectId === claim.projectId &&
           r.revisionId === claim.revisionId &&
           r.environmentId === environment.id &&
           r.origin === environment.origins[0] &&
           r.persona === claim.persona &&
           r.setupRef === claim.setupRef,
       );
+      const recipe = matches.length === 1 ? matches[0] : undefined;
+      const approved = recipe && preflight(recipe, claim.reviewedSteps);
+      const inputsReady =
+        approved &&
+        Object.values(recipe.steps).every((a) => !a.inputRef || !!process.env[a.inputRef]);
       const registered =
-        recipe && Object.prototype.hasOwnProperty.call(recipe.steps, step.id)
+        approved && Object.prototype.hasOwnProperty.call(recipe.steps, step.id)
           ? recipe.steps[step.id]
           : undefined;
       const publicAction =
@@ -97,10 +93,18 @@ export async function run(
       } = {
         result: claim.mode === 'assisted' ? 'uncertain' : 'failed',
         state: 'unavailable',
-        errors: ['unapproved-or-expired'],
+        errors: [
+          !approved
+            ? 'unapproved-recipe'
+            : !inputsReady
+              ? 'missing-input'
+              : 'unapproved-or-expired',
+        ],
       };
       if (
         recipe &&
+        inputsReady &&
+        Number.isFinite(claim.until) &&
         environment.kind === 'test' &&
         ['offline', 'assisted'].includes(claim.mode) &&
         Date.now() < claim.until
@@ -118,6 +122,7 @@ export async function run(
           }
         } else if (
           session &&
+          sessions.get(key)?.recipe === recipe &&
           registered &&
           (!claim.replayAction || isDeepStrictEqual(publicAction, claim.replayAction))
         ) {
@@ -156,8 +161,9 @@ export async function run(
         fixtureHandles: report.result === 'reset' ? claim.fixtureHandles : undefined,
       });
       if (session) {
-        if (['ready', 'manual', 'decision'].includes(event.status))
+        if (recipe && inputsReady && ['ready', 'manual', 'decision'].includes(event.status))
           sessions.set(key, {
+            recipe,
             session,
             expires: Date.now() + 150000,
             watch: () =>
