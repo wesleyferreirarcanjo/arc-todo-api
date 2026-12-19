@@ -1,3 +1,4 @@
+import { QaEnvironment } from '../qa-runs/environment.entity';
 import { ConfigService } from '@nestjs/config';
 import { DataSourceOptions } from 'typeorm';
 import { BoardCycle } from '../board-cycles/board-cycle.entity';
@@ -55,6 +56,7 @@ import { Workflow, WorkflowRevision, WorkflowScreenVersion } from '../workflows/
 import { ProjectVideo } from '../videos/project-video.entity';
 
 export const entities = [
+  QaEnvironment,
   User,
   DesktopAuthSession,
   Organization,
