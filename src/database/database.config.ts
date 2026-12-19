@@ -39,6 +39,7 @@ import { TaskEvidence } from '../tasks/task-evidence.entity';
 import { TaskHistoryEntry } from '../tasks/task-history-entry.entity';
 import { TaskLog } from '../tasks/task-log.entity';
 import { QaQueueItem } from '../qa-queue/qa-queue-item.entity';
+import { AgentRun } from '../agent-runs/agent-run.entity';
 import { TaskBugFlagDossier } from '../analytics/task-bug-flag-dossier.entity';
 import { Task } from '../tasks/task.entity';
 import { DesktopAuthSession } from '../auth/desktop-auth-session.entity';
@@ -125,6 +126,7 @@ export const entities = [
   WorkflowRevision,
   WorkflowScreenVersion,
   QaFinding,
+  AgentRun,
 ];
 
 export function getDatabaseConfig(

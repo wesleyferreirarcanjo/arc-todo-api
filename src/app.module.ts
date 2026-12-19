@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { APP_FILTER } from '@nestjs/core';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { AgentRunsModule } from './agent-runs/agent-runs.module';
 import { AnalyticsModule } from './analytics/analytics.module';
 import { AuthModule } from './auth/auth.module';
 import { getDatabaseConfig } from './database/database.config';
@@ -78,6 +79,7 @@ import { UsersModule } from './users/users.module';
     ControlModule,
     DevicesModule,
     WorkflowsModule,
+    AgentRunsModule,
   ],
   providers: [{ provide: APP_FILTER, useClass: AppExceptionFilter }],
 })

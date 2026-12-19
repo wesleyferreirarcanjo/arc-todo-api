@@ -1,0 +1,62 @@
+import {
+  Column,
+  Entity,
+  Index,
+  JoinColumn,
+  ManyToOne,
+  PrimaryGeneratedColumn,
+  Unique,
+} from 'typeorm';
+import { Project } from '../projects/project.entity';
+import { User } from '../users/user.entity';
+import type { AgentRunMessage } from './agent-runs.util';
+
+/** One MCP agent session working in one project (BR-AGENT-01). */
+@Entity('agent_runs')
+@Unique('UQ_agent_runs_user_session_project', ['userId', 'mcpSessionId', 'projectId'])
+@Index('IDX_agent_runs_project_seen', ['projectId', 'lastSeenAt'])
+export class AgentRun {
+  @PrimaryGeneratedColumn('uuid')
+  id: string;
+
+  @Column({ name: 'user_id', type: 'uuid' })
+  userId: string;
+
+  @Column({ name: 'project_id', type: 'uuid' })
+  projectId: string;
+
+  @Column({ name: 'mcp_session_id', type: 'text' })
+  mcpSessionId: string;
+
+  @Column({ name: 'agent_name', type: 'text' })
+  agentName: string;
+
+  @Column({ name: 'last_tool', type: 'text' })
+  lastTool: string;
+
+  @Column({ name: 'task_id', type: 'uuid', nullable: true })
+  taskId: string | null;
+
+  @Column({ name: 'design_page_id', type: 'uuid', nullable: true })
+  designPageId: string | null;
+
+  @Column({ type: 'jsonb', default: () => `'[]'` })
+  messages: AgentRunMessage[];
+
+  @Column({ name: 'started_at', type: 'timestamptz' })
+  startedAt: Date;
+
+  @Column({ name: 'last_seen_at', type: 'timestamptz' })
+  lastSeenAt: Date;
+
+  @Column({ name: 'ended_at', type: 'timestamptz', nullable: true })
+  endedAt: Date | null;
+
+  @ManyToOne(() => User, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'user_id' })
+  user: User;
+
+  @ManyToOne(() => Project, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'project_id' })
+  project: Project;
+}
