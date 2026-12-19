@@ -142,8 +142,6 @@ type Branch = {
     diagnosis?: Diagnosis;
     observation?: Observation['observation'];
     recipe?: Action;
-    evaluation?: import('./clef').Evaluation;
-    diagnosis?: import('./diagnosis').Diagnosis;
     authorized?: boolean;
     result?: string;
     evidenceRef?: string;
@@ -893,7 +891,7 @@ export class Runner {
       }
       const tabId = localUser ? /^local:.+:(\d+)$/.exec(worker)?.[1] : observation.tabId;
       const observed = localUser ? page?.state ?? 'local' :
-        observation.evidence?.resultState ?? observation.evidence?.sourceState;
+        (result === 'passed' ? page?.state : undefined) ?? observation.evidence?.resultState ?? observation.evidence?.sourceState;
       branch.page = ref(tabId) && ref(observed) ? { tabId, state: observed } : undefined;
       const accepted = branch.decision;
       delete branch.decision;

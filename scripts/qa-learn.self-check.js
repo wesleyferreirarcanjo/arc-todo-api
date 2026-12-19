@@ -94,6 +94,7 @@ async function replay() {
     const [, , id, action] = req.url.split('/');
     if (id === 'claim')
       return res.end(JSON.stringify(await runner.claim(body.worker, body.capabilities)));
+    if (action === 'live') return res.end('false');
     if (action === 'authorize') return res.end(JSON.stringify(await runner.authorize(id, body)));
     if (action === 'advance') {
       const event = await runner.advance(id, body.branchId, body.expectedSeq, body);

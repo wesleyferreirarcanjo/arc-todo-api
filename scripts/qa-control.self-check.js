@@ -133,7 +133,9 @@ async function check() {
     leaseId: job.leaseId,
     result: 'retry',
   });
-  assert.equal((await send('input', { branchId: b.id, leaseId })).status, 'accepted');
+  // A fill cannot be replayed after an uncertain outcome, even during takeover.
+  assert.equal(b.status, 'uncertain');
+  assert.equal((await send('input', { branchId: b.id, leaseId })).status, 'denied');
   assert.equal((await send('stop')).status, 'accepted');
   assert.equal(await runner.claim('w', ['remote', 'offline', 'tab:tab']), null);
   assert.equal(await claim(), null);

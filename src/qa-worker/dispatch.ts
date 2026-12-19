@@ -78,8 +78,10 @@ export async function dispatch(
     resultState?: string;
     geometry?: { width: number; height: number; x?: number; y?: number };
   } = {};
+  let frameState = state;
   const capture = async () => {
     frames.push(await frame(session));
+    frameState = createHash('sha256').update(JSON.stringify([page.url(), frames.at(-1)])).digest('hex');
     // Hash semantic structure separately from the exact frame used to authorize actions.
     const signals = await page.evaluate(() => {
       const route = new URL(location.href);
@@ -156,10 +158,10 @@ export async function dispatch(
     )
       throw Error('scope');
     await capture();
-    if (job.observed && job.observed !== evidence.sourceState) {
+    if (job.observed && job.observed !== frameState) {
       return {
         result: 'uncertain',
-        state: evidence.sourceState!,
+        state: frameState,
         errors: ['unstable'],
         evidence,
         maskedFrameRef: ref,
@@ -170,7 +172,7 @@ export async function dispatch(
       if (
         !decision ||
         decision.action !== action.action ||
-        decision.state !== evidence.sourceState ||
+        decision.state !== frameState ||
         decision.expiresAt <= Date.now()
       ) {
         const roles = await page.evaluate(
@@ -202,7 +204,7 @@ export async function dispatch(
         );
         return {
           result: 'decision',
-          state: evidence.sourceState!,
+          state: frameState,
           roles,
           maskedFrameRef: ref,
           errors: [],
@@ -277,7 +279,7 @@ export async function dispatch(
       : page.locator(action.selector ?? action.target ?? 'body');
     switch (action.action) {
       case 'navigate':
-        state = evidence.sourceState!;
+        state = frameState;
         await page.goto(url(action.path!));
         break;
       case 'click':
@@ -334,7 +336,7 @@ export async function dispatch(
     return {
       evidence,
       result: 'passed',
-      state,
+      state: frameState,
       maskedFrameRef: ref,
       errors: [],
       nextStepId: action.nextStepId,
