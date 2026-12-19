@@ -1,3 +1,4 @@
+import { effectivePolicy, projectPolicy } from './evidence-policy';
 import { judge } from './clef';
 import {
   classifications,
@@ -181,6 +182,7 @@ export class Runner {
         : [null];
       if (!selected.length) throw new BadRequestException('No workflows selected');
       const createdAt = new Date();
+      const evidencePolicy = await projectPolicy(tx, projectId);
       const runs = selected.map((revision, position) => {
         const draft = revision?.draft;
         if (
@@ -194,6 +196,7 @@ export class Runner {
           budgets.timeoutMs = Math.min(budgets.timeoutMs, draft.budgets.timeoutMs);
         }
         const state: RunState = {
+          evidencePolicy,
           replay: replay && {
             id: replay.id,
             revisionId: replay.revisionId,
@@ -541,7 +544,9 @@ export class Runner {
       branch.attempts[branch.attempts.length - 1].authorized = decision === 'allow';
       const capture = localUser ? approveCapture(run, branch, env, body, decision) : undefined;
       await this.persist(tx, run);
-      return { decision, ...capture };
+      if (!capture) return { decision };
+      const evidencePolicy = effectivePolicy(await projectPolicy(tx, run.projectId), run.state.evidencePolicy);
+      return { decision, ...capture, evidencePolicy };
     });
   }
 

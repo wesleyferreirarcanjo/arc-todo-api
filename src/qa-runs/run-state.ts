@@ -1,3 +1,4 @@
+import type { EvidencePolicy } from './evidence-policy';
 import { BadRequestException } from '@nestjs/common';
 import { isUUID } from 'class-validator';
 import type { Evaluation } from './clef';
@@ -130,6 +131,7 @@ export type Branch = {
   approvals: { seq: number; userId: string; at: number }[];
 };
 export type RunState = {
+  evidencePolicy?: EvidencePolicy;
   replay?: Candidate;
   lastSeq?: number;
   control?: Control;

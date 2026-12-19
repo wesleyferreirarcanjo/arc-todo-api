@@ -1,9 +1,13 @@
+const after = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
+const before = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+const policy = { mode: 'all', retentionDays: 30, maxBytes: 1000 };
 const assert = require('node:assert/strict');
 const { Events } = require('../dist/qa-runs/events');
 const { Artifacts } = require('../dist/qa-runs/artifacts');
 
 async function check() {
   await localEvidence();
+  if (process.env.QA_EVIDENCE_TEST_URL) await quotas();
   const state = { branches: [], options: {}, environment: {}, lastSeq: 0 };
   const rows = [];
   const db = {
@@ -46,7 +50,7 @@ async function check() {
   await assert.rejects(events.read('p', 'foreign', 'r'));
   await assert.rejects(events.read('p', 'foreign', 'r', 3));
   await assert.rejects(events.artifact('p', 'foreign', 'r', 'bad'));
-  assert.equal(await new Artifacts(db).stage(db, 'r', 'unsafe'), null);
+  assert.equal(rows[0].data.captureReason, 'production');
 }
 check().catch((error) => {
   console.error(error);
@@ -66,17 +70,20 @@ async function localEvidence() {
     attempts: [{ stepId: 'click', action: 'click', worker, seq: 1 }],
     lease: { id: 'lease', worker, until: Date.now() + 60000 } };
   const run = { id: crypto.randomUUID(), active: true, userId: 'owner', projectId: 'p',
-    state: { environment, options: { browser: 'local' }, budgets: { maxCost: 0 }, cost: 0,
+    state: { environment, evidencePolicy: policy, options: { browser: 'local' }, budgets: { maxCost: 0 }, cost: 0,
       branches: [branch], revision: { projectId: 'p', workflowId: 'wf', draft: {
         steps: [{ id: 'click', action: 'click' }, { id: 'done', action: 'pass' }],
         edges: [{ from: 'click', to: 'done' }] } } } };
-  const rows = [], files = new Map();
+  const rows = [], files = new Map(), blobs = new Map();
   const db = {
     transaction: (fn) => fn(db),
     findOne: (_, { where }) => Object.entries(where).every(([key, value]) => run[key] === value) ? run : null,
     save: (_, row) => { if (row) rows.push(row); },
-    query: (sql, [a, b, bytes] = []) => {
-      if (sql.startsWith('INSERT')) files.set(b + a, bytes);
+    query: (sql, [a, b, id, , bytes] = []) => {
+      if (sql.includes('FROM qa_evidence_policy')) return [{ mode: 'all', retention_days: 30, max_bytes: 1000 }];
+      if (sql.includes('AS used')) return [{ used: 0 }];
+      if (sql.startsWith('INSERT INTO qa_evidence_blobs')) blobs.set(a, bytes);
+      if (sql.startsWith('INSERT INTO qa_run_artifacts')) files.set(b + a, blobs.get(id));
       return files.has(a + b) ? [{ pending: files.get(a + b) }] : [];
     },
   };
@@ -88,8 +95,7 @@ async function localEvidence() {
   const auth = await runner.authorize(run.id, { ...scope, operation: 'submit', consequence: 'click',
     observation: { origin, target: 'click', state: 'start', tabId: '7', consent: true, manual: false } }, 'owner');
   assert.equal(auth.decision, 'allow');
-  const before = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
-  const after = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
+  assert.deepEqual(auth.evidencePolicy, policy);
   const evidence = { origin, beforePath: '/cart', afterPath: '/cart', maskProfile: 'local-v1', before, after,
     elapsedMs: 23, geometry: { width: 1, height: 1 } };
   const advance = (user = 'owner') => runner.advance(run.id, 'b', 1, { ...scope, result: 'passed', evidence,
@@ -135,5 +141,92 @@ async function localEvidence() {
     assert.ok((await advance()).evidence.captureReason);
     Object.assign(evidence, original);
     assert.equal(files.size, 2);
+  }
+}
+
+// Run against disposable PostgreSQL with QA_EVIDENCE_TEST_URL. Each check owns its schema.
+async function quotas() {
+  const { DataSource } = require('typeorm');
+  const { QaEvidence1790902113000 } = require('../dist/migrations/1790902113000-QaEvidence');
+  const schema = 'evidence_' + crypto.randomUUID().replaceAll('-', '');
+  const db = await new DataSource({ type: 'postgres', url: process.env.QA_EVIDENCE_TEST_URL,
+    extra: { options: '-c search_path=' + schema } }).initialize();
+  const migration = new QaEvidence1790902113000();
+  const objects = new Map();
+  const storage = {
+    putObject: (key, bytes) => objects.set(key, bytes),
+    deleteObject: key => objects.delete(key),
+    getObjectStream: key => ({ stream: require('node:stream').Readable.from(objects.get(key)) }),
+  };
+  try {
+    await db.query('CREATE SCHEMA ' + schema);
+    await db.query(`CREATE TABLE projects(id uuid PRIMARY KEY);
+      CREATE TABLE qa_runs(id uuid PRIMARY KEY, project_id uuid);
+      CREATE TABLE qa_run_artifacts(ref uuid PRIMARY KEY,run_id uuid,pending bytea,expires timestamptz)`);
+    await migration.up(db);
+    const access = { assertAdmin: u => assert.equal(u, 'admin'), assertProjectAccess: () => {} };
+    const artifacts = new Artifacts(db, storage);
+    const events = new Events(db, access, artifacts);
+    const project = crypto.randomUUID(), other = crypto.randomUUID();
+    await db.query('INSERT INTO projects VALUES ($1),($2)', [project, other]);
+    const configure = (p, input) => events.setEvidencePolicy(p, 'admin', input);
+    await assert.rejects(events.setEvidencePolicy(project, 'reader', policy));
+    for (const maxBytes of [0, -1, Infinity, 1.5, '500', null])
+      await assert.rejects(configure(project, { maxBytes }));
+    const maxBytes = Buffer.from(before, 'base64').length;
+    const start = async projectId => {
+      const id = crypto.randomUUID();
+      await db.query('INSERT INTO qa_runs VALUES ($1,$2)', [id, projectId]);
+      const evidencePolicy = await events.evidencePolicy(projectId, 'admin');
+      return { id, projectId, state: { evidencePolicy, environment: { kind: 'test' }, options: { browser: 'local' } } };
+    };
+    const upload = (run, image, second = image, outcome = 'passed') => db.transaction(tx =>
+      artifacts.stagePair(tx, run, { before: image, after: second }, outcome));
+    const unconfigured = await start(project);
+    for (const p of [project, other]) await configure(p, { maxBytes });
+    assert.equal((await upload(unconfigured, before)).captureReason, 'off');
+    const a = await start(project), b = await start(project);
+    assert.equal((await upload(a, before, after)).captureReason, 'storage-full');
+    assert.equal((await events.evidencePolicy(project, 'admin')).usedBytes, 0);
+    const results = await Promise.all([upload(a, before), upload(b, after)]);
+    const winner = results.findIndex(r => r.before);
+    assert.ok(winner >= 0);
+    assert.equal(results[1 - winner].captureReason, 'storage-full');
+    const pair = results[winner], owner = [a, b][winner];
+    assert.notEqual(pair.before, pair.after);
+    assert.equal((await events.evidencePolicy(project, 'admin')).usedBytes, maxBytes);
+    await configure(project, { mode: 'failures', maxBytes });
+    assert.equal((await upload(owner, before)).captureReason, 'failures-only');
+    const pinned = await start(project);
+    await configure(project, { maxBytes });
+    assert.equal((await upload(pinned, before)).captureReason, 'failures-only');
+    await configure(project, { mode: 'off' });
+    assert.equal((await upload(owner, before)).captureReason, 'off');
+    const isolated = await start(other);
+    await configure(other, { maxBytes, retentionDays: 1 });
+    const foreignPair = await upload(isolated, [before, after][winner]);
+    const [expiry] = await db.query(`SELECT expires BETWEEN now()+interval '23 hours' AND now()+interval '1 day' AS ok
+      FROM qa_run_artifacts WHERE ref=$1`, [foreignPair.before]);
+    assert.equal(expiry.ok, true);
+    await artifacts.flush();
+    assert.equal(objects.size, 2);
+    const restarted = new Artifacts(db, storage);
+    await migration.down(db);
+    await migration.up(db);
+    await assert.rejects(restarted.get(isolated.id, pair.after));
+    for (const ref of [pair.before, pair.after]) {
+      await db.query('UPDATE qa_run_artifacts SET expires=now() WHERE ref=$1', [ref]);
+      await restarted.flush();
+      await assert.rejects(restarted.get(owner.id, ref));
+      if (ref === pair.before) {
+        assert.equal(objects.size, 2);
+        await restarted.get(owner.id, pair.after);
+      }
+    }
+    assert.equal(objects.size, 1);
+    assert.equal((await events.evidencePolicy(project, 'admin')).usedBytes, 0);
+  } finally {
+    await db.query('DROP SCHEMA IF EXISTS ' + schema + ' CASCADE');
+    await db.destroy();
   }
 }

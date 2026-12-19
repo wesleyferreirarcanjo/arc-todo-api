@@ -1,3 +1,4 @@
+import { parsePolicy, projectPolicy, usage } from './evidence-policy';
 import { activeBranch, held } from './control';
 import { Logger, BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
@@ -55,6 +56,30 @@ export class Events {
     private access: ProjectAccessService,
     private artifacts: Artifacts,
   ) {}
+  async evidencePolicy(projectId: string, userId: string) {
+    await this.access.assertProjectAccess(userId, projectId);
+    return {
+      ...await projectPolicy(this.db.manager, projectId),
+      usedBytes: await usage(this.db.manager, projectId),
+    };
+  }
+
+  async setEvidencePolicy(projectId: string, userId: string, input: unknown) {
+    await this.access.assertAdmin(userId);
+    await this.access.assertProjectAccess(userId, projectId);
+    const policy = parsePolicy(input);
+    return this.db.transaction(async (tx) => {
+      await tx.query(`INSERT INTO qa_evidence_policy(project_id,mode,retention_days,max_bytes)
+        VALUES ($1,$2,$3,$4) ON CONFLICT (project_id) DO UPDATE SET
+        mode=EXCLUDED.mode, retention_days=EXCLUDED.retention_days, max_bytes=EXCLUDED.max_bytes`,
+        [projectId, policy.mode, policy.retentionDays, policy.maxBytes]);
+      const usedBytes = await usage(tx, projectId);
+      if (policy.maxBytes !== null && usedBytes > policy.maxBytes)
+        throw new BadRequestException('Evidence already exceeds this limit');
+      return { ...policy, usedBytes };
+    });
+  }
+
   async reference(tx: EntityManager, run: QaRun, path: string) {
     const parts = path.split('/');
     if (
@@ -106,7 +131,7 @@ export class Events {
           : {}),
       };
     }
-    const { before, after, captureReason } = await this.artifacts.stagePair(tx, run, frame, outcome);
+    const { before, after, captureReason } = await this.artifacts.stagePair(tx, run, frame, attempt?.diagnosis ? 'failed' : outcome);
     if (attempt?.diagnosis && after) {
       attempt.diagnosis.evidenceRef = after;
       if (b.request) b.request.evidenceRefs = [after];
