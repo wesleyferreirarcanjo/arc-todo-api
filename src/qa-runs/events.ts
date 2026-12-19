@@ -1,0 +1,226 @@
+import { Logger, BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { DataSource, EntityManager, MoreThan } from 'typeorm';
+import { ProjectAccessService } from '../projects/project-access.service';
+import { QaRun } from './qa-run.entity';
+import { RunEvent } from './run-event.entity';
+import { Artifacts } from './artifacts';
+import type { RunState } from './runner';
+
+export type Evidence = {
+  before?: string;
+  after?: string;
+  sourceState?: string;
+  resultState?: string;
+  geometry?: { width: number; height: number; x?: number; y?: number };
+};
+const digest = (v?: string) => (typeof v === 'string' && /^[a-f0-9]{64}$/.test(v) ? v : null);
+const errors = new Set([
+  'action',
+  'missing',
+  'blocked',
+  'denied',
+  'storage-full',
+  'api-check',
+  'unapproved-or-expired',
+  'hidden',
+  'clipped',
+  'disabled',
+  'text',
+  'viewport',
+  'occluded',
+  'unstable',
+  'expired',
+]);
+
+@Injectable()
+export class Events {
+  constructor(
+    private db: DataSource,
+    private access: ProjectAccessService,
+    private artifacts: Artifacts,
+  ) {}
+  async reference(tx: EntityManager, run: QaRun, path: string) {
+    const parts = path.split('/');
+    if (
+      parts.length !== 2 ||
+      !parts.every((id) => /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id))
+    )
+      return;
+    const [id, ref] = parts;
+    const owner = await tx.findOne(QaRun, {
+      where: { id, userId: run.userId, projectId: run.projectId },
+    });
+    if (!owner) return;
+    try {
+      const file = await this.artifacts.get(id, ref);
+      const chunks: Buffer[] = [];
+      for await (const chunk of file.getStream()) chunks.push(chunk);
+      return Buffer.concat(chunks).toString('base64');
+    } catch {
+      Logger.warn('Checkpoint reference unavailable', 'Events');
+      return;
+    }
+  }
+  async append(
+    tx: EntityManager,
+    run: QaRun,
+    b: RunState['branches'][number],
+    outcome: string,
+    frame?: Evidence,
+  ) {
+    const attempt = b.attempts[b.attempts.length - 1];
+    const action = attempt?.action ?? outcome;
+    const stepId = attempt?.stepId ?? b.stepId;
+    const screen = run.state.revision?.draft.steps.find((s) => s.id === stepId)?.screenId;
+    const g = frame?.geometry;
+    let geometry = null;
+    if (g && [g.width, g.height].every((n) => Number.isInteger(n) && n > 0 && n <= 4096)) {
+      const { width, height, x, y } = g;
+      geometry = {
+        width,
+        height,
+        ...(['click', 'check'].includes(action) &&
+        typeof x === 'number' &&
+        typeof y === 'number' &&
+        x >= 0 &&
+        x <= width &&
+        y >= 0 &&
+        y <= height
+          ? { x: x / width, y: y / height }
+          : {}),
+      };
+    }
+    const before = await this.artifacts.stage(tx, run.id, frame?.before);
+    const after = await this.artifacts.stage(tx, run.id, frame?.after);
+    if (attempt?.diagnosis && after) {
+      attempt.diagnosis.evidenceRef = after;
+      if (b.request) b.request.evidenceRefs = [after];
+    }
+    const seq = (run.state.lastSeq = (run.state.lastSeq ?? 0) + 1);
+    const data = {
+      version: 1,
+      branchId: b.id,
+      persona: b.persona,
+      stepId,
+      screenId: screen,
+      action,
+      intent: stepId,
+      sourceState: digest(frame?.sourceState),
+      resultState: digest(frame?.resultState),
+      before,
+      after: after ?? attempt?.diagnosis?.evidenceRef ?? null,
+      geometry,
+      errors: attempt?.observation?.errors.map((e) => (errors.has(e) ? e : 'action')) ?? [],
+      outcome,
+      status: b.status,
+      evaluation: attempt?.evaluation,
+      diagnosis: attempt?.diagnosis,
+      usage: { cost: attempt?.cost ?? 0 },
+      at: Date.now(),
+    };
+    await tx.save(RunEvent, { runId: run.id, seq, attemptId: randomUUID(), data });
+  }
+  private async owner(tx: EntityManager, projectId: string, userId: string, id: string) {
+    await this.access.assertProjectAccess(userId, projectId);
+    const run = await tx.findOne(QaRun, {
+      where: { id, projectId, userId },
+      lock: { mode: 'pessimistic_read' },
+    });
+    if (!run) throw new NotFoundException();
+    return run;
+  }
+  async read(projectId: string, userId: string, id: string, after?: number) {
+    if (after !== undefined && (!Number.isSafeInteger(after) || after < 0))
+      throw new BadRequestException();
+    return this.db.transaction(async (tx) => {
+      const { state, createdAt, active } = await this.owner(tx, projectId, userId, id);
+      const lastSeq = state.lastSeq ?? 0;
+      const rows = await tx.find(RunEvent, {
+        where: { runId: id, seq: MoreThan(after ?? 0) },
+        order: { seq: 'ASC' },
+      });
+      const events = rows.map(({ seq, attemptId, data }) => ({
+        ...data,
+        seq,
+        attemptId,
+        runId: id,
+      }));
+      const reload =
+        lastSeq !== (after ?? 0) + events.length ||
+        events.some((e, i) => e.seq !== (after ?? 0) + i + 1);
+      return {
+        lastSeq,
+        reload,
+        events: reload ? [] : events,
+        state:
+          after === undefined || events.length > 0
+            ? {
+                runId: id,
+                revisionId: state.revision?.id,
+                workflowId: state.revision?.workflowId,
+                revision: state.revision?.revision,
+                environmentRef: state.environment.id,
+                startedAt: createdAt?.getTime(),
+                active,
+                clefCalls: state.branches.reduce(
+                  (sum, b) =>
+                    sum + b.attempts.filter((a) => a.evaluation?.status === 'available' && !a.evaluation.cached).length,
+                  0,
+                ),
+                build: state.environment.deployedBuild,
+                ...state.options,
+                cost: state.cost,
+                branches: state.branches.map(({ id, persona, status, stepId, seq }) => ({
+                  id,
+                  persona,
+                  status,
+                  stepId,
+                  seq,
+                })),
+              }
+            : undefined,
+      };
+    });
+  }
+  async artifact(projectId: string, userId: string, id: string, ref: string) {
+    if (['run.json', 'trace.json', 'screens.json', 'findings.json'].includes(ref)) {
+      const { events, state } = await this.read(projectId, userId, id);
+      if (ref === 'run.json')
+        return {
+          version: 1,
+          ...state,
+          personas: state!.branches.map((b) => b.persona),
+          usage: { cost: state!.cost },
+          modelIds: [
+            ...new Set(
+              (events as { evaluation?: { modelId: string } }[]).flatMap((e) =>
+                e.evaluation ? [e.evaluation.modelId] : [],
+              ),
+            ),
+          ],
+        };
+      if (ref === 'trace.json') return events;
+      const trace: Record<string, unknown>[] = events;
+      if (ref === 'screens.json')
+        return trace.map((e) => ({
+          pageId: e.screenId ?? e.stepId,
+          stateId: e.resultState,
+          ref: e.after,
+        }));
+      return trace
+        .filter((e) => e.status === 'failed' || e.status === 'uncertain')
+        .map((e) => ({
+          assertion: e.stepId,
+          evaluation: e.evaluation,
+          diagnosis: e.diagnosis,
+          observation: e.errors,
+          evidence: e.after,
+          reviewStatus: 'pending',
+        }));
+    }
+    await this.db.transaction((tx) => this.owner(tx, projectId, userId, id));
+    if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(ref)) throw new NotFoundException();
+    return this.artifacts.get(id, ref);
+  }
+}
