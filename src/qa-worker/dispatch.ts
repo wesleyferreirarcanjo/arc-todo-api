@@ -1,0 +1,347 @@
+import { randomUUID, createHash } from 'node:crypto';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { frame, Session, verify } from './browser';
+
+export type Job = {
+  runId: string;
+  branchId: string;
+  seq: number;
+  leaseId: string;
+  until: number;
+  projectId: string;
+  revisionId: string;
+  setupRef: string;
+  persona: string;
+  mode: string;
+  replayAction?: Action;
+  decision?: { action: string; state: string; expiresAt: number };
+  environment: { id: string; origins: string[]; kind: string };
+  step: {
+    id: string;
+    action: string;
+    target?: string;
+    requiresAi?: boolean;
+    outcome?: { deadlineMs: number; forbidden?: string[] };
+  };
+};
+export type Action = {
+  action: string;
+  target?: string;
+  reviewedPages?: { path: string; mask: string[] }[];
+  selector?: string;
+  value?: string;
+  role?: 'button' | 'textbox' | 'link' | 'checkbox' | 'combobox';
+  name?: string;
+  inputRef?: string;
+  beforeCheck?: Action['check'];
+  path?: string;
+  expect: { selector: string; text: string };
+  waitMs?: number;
+  nextStepId?: string;
+  effect?: { path: string; method: string; operation: 'submit' | 'create' };
+  check?: { path: string; status: number; body: string };
+};
+type Permit = (operation: string, target: string, state: string) => Promise<boolean>;
+
+export async function dispatch(
+  session: Session,
+  job: Job,
+  action: Action,
+  authorize: Permit,
+  directory: string,
+  save = async (path: string, data: string) => writeFile(path, data, { mode: 0o600 }),
+  stream?: (ref: string) => Promise<void>,
+) {
+  const page = session.page;
+  const origin = job.environment.origins[0];
+  const url = (path: string) => {
+    const parsed = new URL(path, origin);
+    if (parsed.origin !== origin || parsed.username || parsed.password) throw Error('destination');
+    return parsed.href;
+  };
+  const ref = randomUUID() + '.json';
+  const frames: number[][][] = [];
+  let state = 'initial',
+    reason = 'action',
+    sent = false,
+    confirmed = false,
+    navigation = false;
+  const evidence: {
+    before?: string;
+    after?: string;
+    sourceState?: string;
+    resultState?: string;
+    geometry?: { width: number; height: number; x?: number; y?: number };
+  } = {};
+  async function screenshot() {
+    if (session.blocked || job.environment.kind !== 'test' || !Array.isArray(action.reviewedPages))
+      return;
+    try {
+      const href = page.url();
+      const reviewed = action.reviewedPages.find(
+        (p) => p.path.startsWith('/') && url(p.path) === href,
+      );
+      if (!reviewed || !Array.isArray(reviewed.mask)) return;
+      const mask = [
+        page.locator(
+          'input,textarea,select,[contenteditable],iframe,canvas,video,[data-sensitive],[autocomplete]',
+        ),
+      ];
+      for (const selector of reviewed.mask) {
+        const field = page.locator(selector);
+        if (!(await field.count())) return;
+        mask.push(field);
+      }
+      const bytes = await page.screenshot({
+        type: 'png',
+        scale: 'css',
+        mask,
+        maskColor: '#222222',
+        timeout: 2000,
+      });
+      if (!session.blocked && page.url() === href && bytes.length <= 675000)
+        return bytes.toString('base64');
+    } catch {
+      console.warn('QA screenshot unavailable');
+    }
+  }
+  const capture = async () => {
+    frames.push(await frame(session));
+    const hash = createHash('sha256')
+      .update(JSON.stringify([page.url(), frames[frames.length - 1]]))
+      .digest('hex');
+    if (frames.length === 1) {
+      evidence.sourceState = hash;
+      evidence.geometry = page.viewportSize() ?? undefined;
+      evidence.before = await screenshot();
+    } else {
+      evidence.resultState = hash;
+      evidence.after = undefined;
+    }
+    await save(join(directory, ref), JSON.stringify(frames));
+    if (stream) await stream(ref);
+  };
+  const permit = async (operation: string, target: string) => {
+    state = createHash('sha256')
+      .update(JSON.stringify([page.url(), await frame(session)]))
+      .digest('hex');
+    if (
+      !(await authorize(operation, target, state)) ||
+      Date.now() >= job.until ||
+      state !==
+        createHash('sha256')
+          .update(JSON.stringify([page.url(), await frame(session)]))
+          .digest('hex')
+    ) {
+      reason = 'denied';
+      throw Error(reason);
+    }
+  };
+  try {
+    if (
+      !['offline', 'assisted'].includes(job.mode) ||
+      (job.step.requiresAi && job.mode !== 'assisted') ||
+      job.environment.kind !== 'test' ||
+      action.action !== job.step.action ||
+      action.target !== job.step.target ||
+      !action.expect?.text ||
+      session.blocked ||
+      !Number.isFinite(job.until) ||
+      (action.waitMs ?? 0) < 0 ||
+      (action.waitMs ?? 0) > 10000
+    )
+      throw Error('scope');
+    await capture();
+    if (job.step.requiresAi) {
+      const decision = job.decision;
+      if (
+        !decision ||
+        decision.action !== action.action ||
+        decision.state !== evidence.sourceState ||
+        decision.expiresAt <= Date.now()
+      ) {
+        const roles = await page.evaluate(
+          (selector) =>
+            Array.from(document.querySelectorAll('button,a,input,select,[role]'))
+              .filter(
+                (n) => !selector || n.matches(selector) || n.matches('[role=alert],[role=status]'),
+              )
+              .slice(0, 16)
+              .map((n) => n.getAttribute('role') || n.localName)
+              .filter((r) =>
+                [
+                  'button',
+                  'link',
+                  'textbox',
+                  'combobox',
+                  'checkbox',
+                  'radio',
+                  'heading',
+                  'alert',
+                  'status',
+                  'option',
+                  'input',
+                  'select',
+                  'a',
+                ].includes(r),
+              ),
+          action.selector || action.target,
+        );
+        return {
+          result: 'decision',
+          state: evidence.sourceState!,
+          roles,
+          maskedFrameRef: ref,
+          errors: [],
+          evidence,
+        };
+      }
+      if (!['click', 'fill', 'select', 'check', 'navigate'].includes(action.action))
+        await permit('navigate', page.url());
+    }
+    const effect = action.effect;
+    session.route = async (route) => {
+      const req = route.request();
+      const destination = req.url();
+      const method = req.method();
+      if (new URL(destination).origin !== origin || Date.now() >= job.until) throw Error('blocked');
+      const mutation = effect && method === effect.method && destination === url(effect.path);
+      if (mutation) {
+        if (
+          sent ||
+          !['POST', 'PUT', 'PATCH'].includes(method) ||
+          !['submit', 'create'].includes(effect.operation)
+        )
+          throw Error('blocked');
+        sent = true;
+        await permit(effect.operation, action.target!);
+      } else if (
+        method === 'GET' &&
+        req.isNavigationRequest() &&
+        req.frame() === page.mainFrame() &&
+        !navigation &&
+        action.action === 'navigate' &&
+        destination === url(action.path!)
+      ) {
+        navigation = true;
+        if (!(await authorize('navigate', destination, state)) || Date.now() >= job.until)
+          throw Error('denied');
+      } else if (
+        method !== 'GET' ||
+        !['script', 'stylesheet', 'font', 'image'].includes(req.resourceType())
+      )
+        throw Error('blocked');
+      const response = await route.fetch({ maxRedirects: 0, timeout: 5000 });
+      if (!response.ok()) throw Error('redirect or HTTP error');
+      if (mutation) confirmed = true;
+      await route.fulfill({ response });
+      await response.dispose();
+    };
+    const apiCheck = async (check: Action['check']) => {
+      if (!check) return;
+      const endpoint = url(check.path);
+      await permit('navigate', endpoint);
+      const result = await page.request.get(endpoint, { timeout: 5000, maxRedirects: 0 });
+      try {
+        if (
+          !result.ok() ||
+          result.status() !== check.status ||
+          (await result.text()) !== check.body
+        )
+          throw Error('api-check');
+      } finally {
+        await result.dispose();
+      }
+    };
+    await apiCheck(action.beforeCheck);
+    const input =
+      action.inputRef && /^QA_(INPUT|SECRET)_[A-Z0-9_]{1,64}$/.test(action.inputRef)
+        ? process.env[action.inputRef]
+        : action.value;
+    if (action.inputRef && !input) throw Error('Missing input reference');
+    const locator = action.role
+      ? page.getByRole(action.role, { name: action.name, exact: true })
+      : page.locator(action.selector ?? action.target ?? 'body');
+    switch (action.action) {
+      case 'navigate':
+        state = evidence.sourceState!;
+        await page.goto(url(action.path!));
+        break;
+      case 'click':
+      case 'fill':
+      case 'select':
+      case 'check':
+        if (action.action === 'click' || action.action === 'check') {
+          await locator.scrollIntoViewIfNeeded();
+          const box = await locator.boundingBox();
+          if (box && evidence.geometry) {
+            evidence.geometry.x = box.x + box.width / 2;
+            evidence.geometry.y = box.y + box.height / 2;
+          }
+        }
+        await permit('submit', action.target!);
+        if (action.action === 'click') await locator.click();
+        if (action.action === 'fill') await locator.fill(input!);
+        if (action.action === 'select') await locator.selectOption(input!);
+        if (action.action === 'check') await locator.check();
+        break;
+      case 'assert':
+      case 'pass':
+      case 'wait':
+        break;
+      default:
+        throw Error('unsupported');
+    }
+    await capture();
+    await delay(action.waitMs ?? 0);
+    const deadline = Math.min(10000, Math.max(1, job.step.outcome?.deadlineMs ?? 3000));
+    reason = 'missing';
+    await page
+      .getByText(action.expect.text, { exact: true })
+      .first()
+      .waitFor({ state: 'visible', timeout: deadline });
+    reason = await verify(session, action.expect.selector, action.expect.text, deadline);
+    if (reason) throw Error(reason);
+    reason = 'api-check';
+    await apiCheck(action.check);
+    reason = 'forbidden';
+    for (const text of job.step.outcome?.forbidden ?? []) {
+      if (await page.getByText(text, { exact: true }).filter({ visible: true }).count())
+        throw Error(reason);
+    }
+    await capture();
+    if (
+      session.blocked ||
+      (action.action === 'navigate' && !navigation) ||
+      (effect && !confirmed) ||
+      Date.now() >= job.until
+    )
+      throw Error(reason);
+    evidence.after = await screenshot();
+    return {
+      evidence,
+      result: 'passed',
+      state,
+      maskedFrameRef: ref,
+      errors: [],
+      nextStepId: action.nextStepId,
+    };
+  } catch (error) {
+    if (session.blocked) reason = 'blocked';
+    if ((error as NodeJS.ErrnoException).code === 'ENOSPC') reason = 'storage-full';
+    else if (frames.length && !session.blocked)
+      await capture().catch(() => console.warn('Cannot capture failure frame'));
+    if (evidence.resultState && !session.blocked) evidence.after = await screenshot();
+    return {
+      evidence,
+      result: sent && !confirmed ? 'uncertain' : 'failed',
+      state,
+      maskedFrameRef: reason === 'storage-full' || !frames.length ? undefined : ref,
+      errors: [reason],
+    };
+  } finally {
+    session.route = undefined;
+  }
+}
