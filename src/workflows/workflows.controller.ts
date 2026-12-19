@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   Param,
   ParseIntPipe,
   ParseUUIDPipe,
@@ -46,6 +47,16 @@ export class WorkflowsController {
       order,
       result,
     );
+  }
+
+  @Get('map')
+  @Header('Cache-Control', 'private, no-store')
+  map(
+    @Param('projectId', ParseUUIDPipe) project: string,
+    @Req() req: AuthRequest,
+    @Query() query: Record<string, string>,
+  ) {
+    return this.service.readMap(project, req.user.id, query);
   }
 
   @Post('import')

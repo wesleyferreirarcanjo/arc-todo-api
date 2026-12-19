@@ -1,0 +1,107 @@
+const assert = require('node:assert/strict');
+const { buildGraph } = require('../dist/workflows/screen-graph');
+const draft = {
+  module: 'Checkout',
+  journey: 'Forma Guest',
+  entry: 'A',
+  screens: ['A', 'B', 'C'].map((id) => ({ id, description: id, version: 1 })),
+  steps: ['A', 'B', 'C'].map((id) => ({
+    id,
+    screenId: id,
+    action: 'click',
+    target: id,
+    outcome: { expected: ['$53'] },
+  })),
+  edges: [
+    { from: 'A', to: 'B', condition: 'valid ZIP' },
+    { from: 'A', to: 'C', condition: 'declined' },
+  ],
+};
+const rev = { projectId: 'p', workflowId: 'w', revision: 1, id: 'rev', draft };
+const visits = ['A', 'B', 'A', 'invalid', 'invalid', 'dialog', 'A'].map(
+  (sourceState, i) => ({
+    projectId: 'p',
+    revisionId: 'rev',
+    runId: 'r',
+    order: i + 1,
+    environment: 'test',
+    buildRef: 'b',
+    persona: i === 6 ? 'admin' : 'guest',
+    branchId: i === 6 ? '2' : '1',
+    stepId: sourceState === 'B' ? 'B' : 'A',
+    sourceState,
+    action: 'click',
+    before: 'mask' + i,
+    geometry: { x: 0.5 },
+    outcome: i === 3 ? 'retry' : i === 4 ? 'failed' : 'passed',
+  }),
+);
+const graph = buildGraph(
+  'p',
+  [rev],
+  [...visits, { ...visits[0], projectId: 'other', before: 'private' }],
+  'b',
+);
+assert.equal(graph.states.length, 5);
+assert.deepEqual(
+  graph.states
+    .find((s) => s.id === graph.groups[0].entryId)
+    .visits.map((v) => v.order),
+  [1, 3, 7],
+);
+assert.equal(graph.visits.length, 7);
+assert.equal(graph.visits[4].geometry.x, 0.5);
+assert.equal(graph.visits[4].before, 'mask4');
+assert(!JSON.stringify(graph).includes('private'));
+assert(
+  graph.edges.some((e) => !e.authored && e.from === e.to && e.count === 1),
+);
+assert(
+  graph.edges.some((e) => e.authored && e.label === 'declined' && !e.count),
+);
+assert.equal(graph.steps.find((s) => s.stepId === 'C').coverage, 'untested');
+assert.equal(
+  buildGraph('p', [rev], visits, 'new').steps[0].coverage,
+  'changed',
+);
+assert.equal(
+  buildGraph('p', [rev], [{ ...visits[0], before: null }]).steps[0].coverage,
+  'unknown',
+);
+const { WorkflowsService } = require('../dist/workflows/workflows.service');
+async function verifyMap() {
+  let reads = 0;
+  const service = new WorkflowsService(
+    {
+      query: async (query, args) => {
+        reads++;
+        if (query.includes('FROM workflows')) return [rev];
+        assert.match(query, /q.project_id=\$1 AND q.user_id=\$2/);
+        assert.deepEqual(args.slice(0, 3), ['p', 'user', ['rev']]);
+        return visits.map((v) => ({
+          data: v,
+          seq: v.order,
+          revisionId: 'rev',
+          runId: 'r',
+          buildRef: 'b',
+          environment: 'test',
+        }));
+      },
+    },
+    { assertProjectAccess: async (user) => assert.equal(user, 'user') },
+  );
+  await assert.rejects(service.readMap('p', 'other', {}));
+  assert.equal(reads, 0);
+  const summary = await service.readMap('p', 'user', { zoom: 'groups' });
+  assert.equal(reads, 1);
+  assert.equal(summary.groups.length, 1);
+  const detail = await service.readMap('p', 'user', {
+    stateId: graph.groups[0].entryId,
+  });
+  assert.equal(detail.states.length, 1);
+  assert.equal(detail.states[0].visits.length, 3);
+}
+verifyMap().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

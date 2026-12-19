@@ -37,6 +37,19 @@ async function check() {
   const db = {
     query: async (query, args) => {
       reads++;
+      if (query.includes('FROM qa_runs')) {
+        assert.deepEqual(args.slice(0, 2), [project, user]);
+        return args[2].length
+          ? [
+              {
+                revisionId: args[2][0],
+                id: 'run',
+                active: false,
+                statuses: ['passed', 'failed'],
+              },
+            ]
+          : [];
+      }
       return sql
         .prepare(query)
         .all(Object.fromEntries(args.map((v, i) => ['$' + (i + 1), v])));
@@ -70,6 +83,8 @@ async function check() {
       page.moduleCounts.map((m) => m.count),
       [642, 642],
     );
+    assert.equal(page.summaries[0].lastRunId, 'run');
+    assert.equal(page.summaries[0].lastResult, 'failed');
     for (const row of page.summaries) {
       assert(ids.delete(row.workflowId));
       assert(!('draft' in row));

@@ -104,9 +104,40 @@ export async function dispatch(
   }
   const capture = async () => {
     frames.push(await frame(session));
-    const hash = createHash('sha256')
-      .update(JSON.stringify([page.url(), frames[frames.length - 1]]))
-      .digest('hex');
+    // Hash semantic structure separately from the exact frame used to authorize actions.
+    const signals = await page.evaluate(() => {
+      const route = new URL(location.href);
+      const elements = Array.from(
+        document.querySelectorAll(
+          'main,section,form,button,input,select,textarea,dialog,a,h1,h2,[role],[aria-invalid],[aria-busy],[data-state],[data-empty],[data-error],[data-permission]',
+        ),
+      ).filter((el) => el.getClientRects().length && getComputedStyle(el).visibility === 'visible');
+      return [
+        route.origin,
+        route.pathname,
+        route.hash.startsWith('#/') ? route.hash.split('?')[0] : '',
+        elements.map((el) => [
+          el.tagName,
+          el.matches(':invalid'),
+          el.matches(':disabled'),
+          ...[
+            'role',
+            'type',
+            'aria-invalid',
+            'aria-busy',
+            'aria-selected',
+            'aria-expanded',
+            'aria-checked',
+            'open',
+            'data-state',
+            'data-empty',
+            'data-error',
+            'data-permission',
+          ].map((attr) => el.getAttribute(attr)),
+        ]),
+      ];
+    });
+    const hash = createHash('sha256').update(JSON.stringify(signals)).digest('hex');
     if (frames.length === 1) {
       evidence.sourceState = hash;
       evidence.geometry = page.viewportSize() ?? undefined;

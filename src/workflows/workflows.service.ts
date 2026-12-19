@@ -9,7 +9,13 @@ import { ProjectAccessService } from '../projects/project-access.service';
 import { recordingDraft } from './import';
 import { WorkflowRevisions } from './revisions';
 
+import { buildGraph } from './screen-graph';
+import { WorkflowRevision } from './workflow.entity';
+import { Visit } from './coverage';
+
 export interface Summary {
+  lastResult?: string;
+  lastRunId?: string;
   workflowId: string;
   revisionId: string;
   revision: number;
@@ -105,7 +111,106 @@ export class WorkflowsService {
         ]),
       ).toString('base64url');
     }
+    if (summaries.length) {
+      const runs: {
+        revisionId: string;
+        id: string;
+        active: boolean;
+        statuses: string[];
+      }[] = await this.db.query(
+        `
+       SELECT DISTINCT ON (state->'revision'->>'id') state->'revision'->>'id' AS "revisionId",id,active,
+       jsonb_path_query_array(state,'$.branches[*].status') AS statuses
+       FROM qa_runs WHERE project_id=$1 AND user_id=$2 AND state->'revision'->>'id'=ANY($3::text[])
+       ORDER BY state->'revision'->>'id',created_at DESC,id DESC`,
+        [projectId, userId, summaries.map((row) => row.revisionId)],
+      );
+      for (const run of runs) {
+        const row = summaries.find((s) => s.revisionId === run.revisionId)!;
+        row.lastRunId = run.id;
+        row.lastResult = run.active
+          ? 'running'
+          : run.statuses.includes('failed')
+            ? 'failed'
+            : run.statuses.length &&
+                run.statuses.every((status) => status === 'passed')
+              ? 'passed'
+              : 'blocked';
+      }
+    }
     return { summaries, moduleCounts, nextCursor };
+  }
+
+  async readMap(
+    projectId: string,
+    userId: string,
+    filters: Record<string, string>,
+  ) {
+    const { workflowId, revision, cursor, buildRef, stateId, runId, zoom } =
+      filters;
+    if (
+      Object.values(filters).some((value) => typeof value !== 'string') ||
+      [workflowId, cursor, runId].some(
+        (value) => value !== undefined && !isUUID(value),
+      ) ||
+      (revision !== undefined &&
+        (!workflowId || !/^[1-9]\d{0,8}$/.test(revision))) ||
+      (stateId !== undefined && !/^[a-f0-9]{64}$/.test(stateId))
+    )
+      throw new BadRequestException('Invalid map filters');
+    await this.access.assertProjectAccess(userId, projectId);
+    const revisions: WorkflowRevision[] = await this.db.query(
+      `
+      SELECT r.id,r.project_id AS "projectId",r.workflow_id AS "workflowId",r.revision,r.draft
+      FROM workflows w JOIN workflow_revisions r ON w.id=r.workflow_id AND w.project_id=r.project_id
+      WHERE w.project_id=$1 AND ($2::uuid IS NULL OR w.id=$2) AND ($3::uuid IS NULL OR w.id>$3)
+      AND r.revision=coalesce($4::integer,w.latest_revision)
+      ORDER BY w.id LIMIT 51`,
+      [projectId, workflowId ?? null, cursor ?? null, revision ?? null],
+    );
+    const nextCursor = revisions.length > 50 ? revisions[49].workflowId : null;
+    revisions.splice(50);
+    const rows: {
+      runId: string;
+      revisionId: string;
+      environment: string;
+      buildRef: string;
+      seq: number;
+      data: Visit;
+    }[] =
+      revisions.length && zoom !== 'groups'
+        ? await this.db.query(
+            `
+       SELECT q.id AS "runId", q.state->'revision'->>'id' AS "revisionId",
+       q.state->'environment'->>'id' AS environment,q.state->'environment'->>'deployedBuild' AS "buildRef",
+       env.deployed_build AS "currentBuild",e.seq,e.data FROM qa_runs q JOIN qa_run_events e ON e.run_id=q.id
+       LEFT JOIN qa_environments env ON env.project_id=q.project_id AND env.id::text=q.state->'environment'->>'id'
+       WHERE q.project_id=$1 AND q.user_id=$2 AND q.state->'revision'->>'id'=ANY($3::text[])
+       AND ($4::uuid IS NULL OR q.id=$4) ORDER BY q.created_at,q.id,e.seq`,
+            [projectId, userId, revisions.map((r) => r.id), runId ?? null],
+          )
+        : [];
+    const graph = buildGraph(
+      projectId,
+      revisions,
+      rows.map(({ data, seq, ...run }) => ({
+        ...data,
+        ...run,
+        projectId,
+        order: seq,
+      })),
+      buildRef,
+    );
+    if (zoom === 'groups')
+      return { groups: graph.groups, states: [], edges: [], nextCursor };
+    return {
+      ...graph,
+      states: stateId
+        ? graph.states.filter((state) => state.id === stateId)
+        : graph.states,
+      visits: runId ? graph.visits : undefined,
+      nextCursor,
+    };
   }
 
   async importRecording(
