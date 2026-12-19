@@ -4,14 +4,64 @@ import type { DataSource } from 'typeorm';
 type Account = { accountId: string; token: string };
 const api = 'https://api.cloudflare.com/client/v4/';
 const identity = (id: string) => createHash('sha256').update(id.toLowerCase()).digest('hex');
+const slot2 = '493dcb0458841d9b3fadec74884c0859517dd4d9cfe2e72775dbc97dad86ca79';
+const slot3 = '70fd073f2cc88f14680e2167c903d6fba9856ab8e5a11082e4c9fea311bf226d';
+const slot4 = 'ac88807f510015f19be47be010bbf5b057258a5d22d7499dc719fc4a0321da3f';
+const slot5 = 'e36e3e80dd72e00d4dc57502eab10f00e077e5e704ec2c4d3d089bc0a5646bdf';
+const slot6 = '7c664fc61c5194822df3a7b1d0f906fe7f8becca0e4fbb097a8124b9e3672e4a';
 
-// Account identity pins for the approved slots 2, 3 and 6. Tokens can rotate.
+// Account identity pins survive token rotation.
 export function approved(id: string) {
-  return [
-    '493dcb0458841d9b3fadec74884c0859517dd4d9cfe2e72775dbc97dad86ca79',
-    '70fd073f2cc88f14680e2167c903d6fba9856ab8e5a11082e4c9fea311bf226d',
-    '7c664fc61c5194822df3a7b1d0f906fe7f8becca0e4fbb097a8124b9e3672e4a',
-  ].includes(identity(id));
+  return reviewed.has(identity(id));
+}
+
+type Subscription = {
+  id?: string;
+  product?: { name: string };
+  rate_plan?: { id: string; public_name: string; scope: string; is_contract: boolean; externally_managed: boolean };
+  state: string;
+  price: number;
+};
+
+const zone = 'prod_cloudflare:free:zone:Cloudflare Free Plan';
+const storage = 'prod_r2:r2_paid:account:R2 Paid';
+const reviewed = new Map([
+  [slot2, [zone, storage, 'beta_analytics_engine_api:beta_analytics_engine_api:account:Beta Analytics Engine API']],
+  [slot4, [zone, zone, zone]],
+  [slot5, ['prod_teams:teams_free:account:Teams Free Base']],
+  [slot6, [zone, storage]],
+]);
+
+export function workersFree(key: string, proof: {
+  success: boolean;
+  result: Subscription[];
+  result_info?: { page: number; total_pages: number; count: number; total_count: number; next_page: boolean };
+}) {
+  if (key === slot3) return false;
+  const info = proof?.result_info;
+  if (proof?.success !== true || !Array.isArray(proof.result) || info?.page !== 1 ||
+      info.total_pages !== 1 || info.next_page !== false || info.count !== proof.result.length ||
+      info.total_count !== proof.result.length) return false;
+  const [only] = proof.result;
+  if (proof.result.length === 1 && only?.state === 'Provisioned' && only.price === 0 &&
+      only.rate_plan?.id === 'free' && only.rate_plan.public_name === 'Workers Free') return true;
+
+  // Workers Free is the default and can be absent from /subscriptions. Only accept
+  // a complete inventory reviewed against that account's Workers dashboard.
+  const inventory = reviewed.get(key);
+  if (!inventory || proof.result.length !== inventory.length) return false;
+  if (key === slot4 && (proof.result.some(row => !/^[a-f0-9]{32}$/i.test(row?.id ?? '')) ||
+      new Set(proof.result.map(row => row.id?.toLowerCase())).size !== inventory.length)) return false;
+  const expected = [...inventory];
+  return proof.result.every((row) => {
+    const plan = row?.rate_plan;
+    if (row?.state !== 'Paid' || row.price !== 0 || plan?.is_contract !== false ||
+        plan.externally_managed !== false) return false;
+    const index = expected.indexOf([row.product?.name, plan.id, plan.scope, plan.public_name].join(':'));
+    if (index < 0) return false;
+    expected.splice(index, 1);
+    return true;
+  });
 }
 
 function request(path: string, token: string, body?: string) {
@@ -73,20 +123,13 @@ export async function dispatch(pool: Account[], model: string, body: string, db?
     await save('infinity', 'unverified');
     return;
   }
-  // Workers Free has a provider-enforced daily cutoff. Empty subscriptions,
-  // a zone Free plan and zero usage are not evidence of Workers Free.
   const plans = await proofRequest(account + 'subscriptions');
   const limit = pause(plans);
   if (limit) {
     await save(...limit);
     return;
   }
-  const proof = plans.ok && await plans.json();
-  const subscription = proof?.result?.[0];
-  if (proof?.success !== true || !Array.isArray(proof.result) || proof.result.length !== 1 ||
-      proof.result_info?.total_count > 1 || subscription?.state !== 'Provisioned' ||
-      subscription.price !== 0 || subscription.rate_plan?.id !== 'free' ||
-      subscription.rate_plan.public_name !== 'Workers Free') {
+  if (!plans.ok || !workersFree(key, await plans.json())) {
     await save(ready, 'unverified');
     return;
   }
