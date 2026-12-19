@@ -7,6 +7,7 @@ const actions = [
   {
     action: 'fill',
     target: '#zip',
+    selector: '#zip',
     inputRef: 'QA_INPUT_ZIP',
     expect: { selector: 'p', text: 'Total $53' },
   },
@@ -159,7 +160,7 @@ async function replay() {
       revisionId: revision.id,
       persona: 'guest',
       setupRef: 'guest',
-      steps: { open: { ...actions[0], nextStepId: 'valid' }, valid: actions[1], done: actions[2] },
+      steps: { open: { ...actions[0], nextStepId: 'valid' }, valid: actions[1], short: actions[1], done: actions[2] },
     },
   ];
   let stop;

@@ -65,7 +65,7 @@ export class QaSetup {
     const runs: { id: string }[] = await this.db.query(`SELECT DISTINCT r.id FROM qa_runs r
      JOIN qa_fixture_ledger l ON r.id=l.run_id
      WHERE NOT r.active AND l.status IN ('reserved','owned')
-       AND NOT EXISTS (SELECT FROM jsonb_array_elements(r.state->'branches') b WHERE b->>'status' IN ('manual','ai'))
+       AND NOT EXISTS (SELECT FROM jsonb_array_elements(r.state->'branches') b WHERE b->>'status' IN ('manual','ai','decision','pending-diagnosis'))
      LIMIT 50`);
     for (const { id } of runs) await this.cleanup(id);
   }
@@ -308,7 +308,7 @@ export class QaSetup {
     return this.db.transaction(async (tx) => {
       const run = await this.lock(tx, runId);
       requireSafe(
-        !run.active && !run.state.branches.some((b) => ['manual', 'ai'].includes(b.status)),
+        !run.active && !run.state.branches.some((b) => ['manual', 'ai', 'decision', 'pending-diagnosis'].includes(b.status)),
       );
       const rows = await tx.find(FixtureLedger, { where: { runId }, order: { position: 'ASC' } });
       const result = {

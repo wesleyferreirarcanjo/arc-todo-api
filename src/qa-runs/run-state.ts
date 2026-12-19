@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { QaRun } from './qa-run.entity';
 import { BadRequestException } from '@nestjs/common';
 import { isUUID } from 'class-validator';
 import type { Evaluation } from './clef';
@@ -219,4 +221,68 @@ export function ready(branch: Branch, state: RunState) {
       requestHuman(state, branch, step.target || step.id);
   } else if (step.requiresAi && state.options.mode === 'offline') branch.status = 'ai';
   else branch.status = 'ready';
+}
+
+export function buildRuns(
+  where: Pick<QaRun, 'userId' | 'projectId' | 'requestId'>,
+  selected: (Revision | null)[],
+  environment: QaEnvironment,
+  options: RunState['options'],
+  limits: RunState['budgets'],
+  fingerprint: string,
+  personas: string[],
+  goal?: string,
+  replay?: Candidate,
+) {
+  const { projectId } = where;
+  const environmentRef = environment.id;
+  const createdAt = new Date();
+  return selected.map((revision, position) => {
+    const draft = revision?.draft;
+    if (
+      revision &&
+      (revision.projectId !== projectId || revision.draft.environmentRef !== environmentRef)
+    )
+      throw new BadRequestException('Workflow environment mismatch');
+    const budgets = { ...limits };
+    if (draft) {
+      budgets.maxSteps = Math.min(budgets.maxSteps, draft.budgets.maxSteps);
+      budgets.timeoutMs = Math.min(budgets.timeoutMs, draft.budgets.timeoutMs);
+    }
+    const state: RunState = {
+      replay: replay && {
+        id: replay.id,
+        revisionId: replay.revisionId,
+        setupRef: replay.setupRef,
+        path: replay.path,
+      },
+      revision,
+      goal,
+      environment,
+      options,
+      budgets,
+      cost: 0,
+      requiresAi: !draft || draft.steps.some((step) => step.requiresAi),
+      branches: personas.map((persona) => ({
+        id: randomUUID(),
+        persona,
+        stepId: draft?.entry ?? 'goal',
+        seq: 0,
+        status: 'reset',
+        retries: 0,
+        stalled: 0,
+        fixtureHandles: [],
+        attempts: [],
+        approvals: [],
+      })),
+    };
+    return Object.assign(new QaRun(), where, {
+      id: randomUUID(),
+      position,
+      createdAt,
+      fingerprint,
+      active: true,
+      state,
+    });
+  });
 }
