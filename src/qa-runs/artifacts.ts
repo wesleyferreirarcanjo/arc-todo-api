@@ -8,6 +8,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { DataSource, EntityManager } from 'typeorm';
 import { MinioStorageService } from '../storage/minio-storage.service';
 import { mediaFits } from '../storage/media-quota.util';
+import { verifiedProductionFrame } from './local-evidence';
 
 const decompress = promisify(inflate);
 const compress = promisify(deflate);
@@ -74,7 +75,7 @@ export class Artifacts {
   async stagePair(tx: EntityManager, run: QaRun, frame: Evidence | undefined, outcome: string) {
     const skip = (captureReason?: string) => ({ before: null, after: null, captureReason });
     if (!frame || (!frame.before && !frame.after)) return skip(frame?.captureReason);
-    if (run.state.environment.kind !== 'test') return skip('production');
+    if (run.state.environment.kind !== 'test' && !verifiedProductionFrame(frame)) return skip('production');
     if (!run.state.evidencePolicy?.maxBytes) return skip('off');
     const before = frame.before && await normalizePng(frame.before);
     const after = frame.after && await normalizePng(frame.after);

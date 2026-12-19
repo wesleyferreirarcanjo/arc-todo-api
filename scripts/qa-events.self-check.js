@@ -6,6 +6,7 @@ const { Events } = require('../dist/qa-runs/events');
 const { Artifacts } = require('../dist/qa-runs/artifacts');
 
 async function check() {
+  await productionCapture();
   await localEvidence();
   if (process.env.QA_EVIDENCE_TEST_URL) await quotas();
   const state = { branches: [], options: {}, environment: {}, lastSeq: 0 };
@@ -96,6 +97,53 @@ check().catch((error) => {
   console.error(error);
   process.exitCode = 1;
 });
+
+async function productionCapture() {
+  const { approveCapture, localEvidence } = require('../dist/qa-runs/local-evidence');
+  const origin = 'https://example.org';
+  const pages = [{ path: '/list?view=library', mask: ['input'] }];
+  const env = { kind: 'production', id: 'env', projectId: 'p', deployedBuild: 'v1', origins: [origin],
+    grants: [{ workflowId: 'wf', accountId: 'member', origin, operations: ['navigate'] }] };
+  const revision = { id: 'approved', workflowId: 'wf', projectId: 'p' };
+  const run = { userId: 'owner', projectId: 'p', state: { environment: env, revision,
+    options: { browser: 'local' }, evidencePolicy: policy } };
+  const branch = { persona: 'member', lease: { worker: 'local:browser:7' },
+    attempts: [{ stepId: 'open', action: 'navigate', authorized: true }] };
+  const body = { operation: 'navigate', observation: { origin, tabId: '7', target: 'open' } };
+  const grant = () => approveCapture(run, branch, env, body, 'allow');
+  const evidence = { origin, beforePath: pages[0].path, afterPath: pages[0].path, maskProfile: 'local-v1', before, after };
+  const previous = process.env.QA_PRODUCTION_CAPTURE;
+  try {
+    process.env.QA_PRODUCTION_CAPTURE = JSON.stringify({ userId: 'owner', environmentId: 'env', origin,
+      revisions: { approved: pages } });
+    assert.deepEqual(grant()?.reviewedPages, pages);
+    const frame = localEvidence(run, branch, env, { evidence });
+    assert.equal(frame.after, after);
+    const artifacts = new Artifacts(null, { isR2Configured: () => false });
+    const tx = { query: () => [{ mode: 'all', retention_days: 30, max_bytes: 1000 }] };
+    assert.equal((await artifacts.stagePair(tx, run, frame, 'passed')).captureReason, 'unavailable');
+    assert.equal((await artifacts.stagePair(tx, run, evidence, 'passed')).captureReason, 'production');
+    assert.equal(approveCapture(run, branch, env, body, 'challenge'), undefined);
+    assert.ok(grant());
+    run.state.options.browser = 'remote';
+    assert.equal(grant(), undefined);
+    run.state.options.browser = 'local';
+    assert.ok(grant());
+    assert.ok(localEvidence(run, branch, env, { evidence: { ...evidence, afterPath: '/private' } }).captureReason);
+    run.userId = 'other';
+    assert.equal(grant(), undefined);
+    run.userId = 'owner';
+    revision.id = 'unlisted';
+    assert.equal(grant(), undefined);
+    revision.id = 'approved';
+    assert.ok(grant());
+    delete process.env.QA_PRODUCTION_CAPTURE;
+    assert.ok(localEvidence(run, branch, env, { evidence }).captureReason);
+  } finally {
+    if (previous === undefined) delete process.env.QA_PRODUCTION_CAPTURE;
+    else process.env.QA_PRODUCTION_CAPTURE = previous;
+  }
+}
 
 async function localEvidence() {
   const { Runner } = require('../dist/qa-runs/runner');
