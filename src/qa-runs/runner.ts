@@ -44,6 +44,7 @@ type Step =
       checkpoint?: never;
       sideEffects?: never;
     };
+export type LocalTarget = { runId?: string; workflowId: string; revision: number; stepIndex: number };
 export type Authorization = {
   branchId: string;
   expectedSeq: number;
@@ -458,8 +459,18 @@ export class Runner {
     return row;
   }
 
-  async claim(worker: string, capabilities: string[], localUser?: string) {
+  async claim(worker: string, capabilities: string[], localUser?: string, target?: LocalTarget) {
     const browser = localUser ? 'local' : 'remote';
+    if (
+      localUser &&
+      (!target ||
+        !ref(target.workflowId) ||
+        !Number.isSafeInteger(target.revision) ||
+        target.revision < 1 ||
+        !Number.isSafeInteger(target.stepIndex) ||
+        target.stepIndex < 0)
+    )
+      throw new BadRequestException('Invalid local workflow target');
     if (!ref(worker) || !Array.isArray(capabilities) || !capabilities.includes(browser))
       throw new BadRequestException('Invalid worker');
     const lease = await this.db.transaction(async (tx) => {
@@ -492,6 +503,17 @@ export class Runner {
           (b) => !['passed', 'failed', 'decision', 'pending-diagnosis'].includes(b.status),
         );
         if (!branch) continue;
+        if (
+          localUser &&
+          target &&
+          (!revision ||
+            (target.runId !== undefined && target.runId !== run.id) ||
+            revision.workflowId !== target.workflowId ||
+            revision.revision !== target.revision ||
+            revision.draft.steps[target.stepIndex]?.id !== branch.stepId ||
+            (branch.attempts.length && branch.attempts[0].worker !== worker))
+        )
+          continue;
         const deadline = run.createdAt.getTime() + budgets.timeoutMs;
         if (branch.lease) {
           if (branch.lease.until > now) continue;
@@ -988,7 +1010,17 @@ export class Runner {
           branch.status = 'decision';
         }
       }
-      await this.events?.append(tx, run, branch, result, evidence);
+      await this.events?.append(
+        tx,
+        run,
+        branch,
+        result,
+        state.environment.kind !== 'test'
+          ? undefined
+          : localUser
+            ? { geometry: observation.evidence?.geometry }
+            : observation.evidence,
+      );
       await this.persist(tx, run);
       return {
         seq: branch.seq,

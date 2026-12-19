@@ -18,6 +18,7 @@ async function check() {
         id,
         projectId: 'forma',
         workflowId: 'checkout',
+        revision: 1,
         draft: {
           entry: 'buy',
           setupRef: 'guest',
@@ -119,6 +120,19 @@ async function check() {
   await runner.stop('forma', 'me', other);
   await assert.rejects(finish(next, 'reset'));
   assert.equal(await claim(), null);
+  await runner.start({ ...request, browser: 'local' }, 'local');
+  const target = { workflowId: 'checkout', revision: 1, stepIndex: 0 };
+  const local = (worker, changes) =>
+    runner.claim(worker, ['local', 'offline'], 'me', { ...target, ...changes });
+  assert.equal(await local('tab7', { revision: 2 }), null);
+  assert.equal(await local('tab7', { stepIndex: 1 }), null);
+  const first = await local('tab7');
+  assert.equal(first.step.action, 'reset');
+  await runner.advance(first.runId, first.branchId, first.seq,
+    { worker: 'tab7', leaseId: first.leaseId, result: 'reset' }, 'me');
+  await runner.checkpoint('forma', 'me', first.runId, first.branchId, first.seq + 1);
+  assert.equal(await local('tab8'), null);
+  assert.equal((await local('tab7')).step.id, 'buy');
 }
 check().catch((error) => {
   console.error(error);

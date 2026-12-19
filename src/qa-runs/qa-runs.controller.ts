@@ -21,7 +21,7 @@ import { Events } from './events';
 import { timer, exhaustMap, map, takeWhile } from 'rxjs';
 import { timingSafeEqual } from 'node:crypto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import { Runner, Start, Observation, Authorization } from './runner';
+import { Runner, Start, Observation, Authorization, LocalTarget } from './runner';
 
 type User = { user: { id: string } };
 type Report = Observation & { branchId: string; expectedSeq: number };
@@ -275,8 +275,8 @@ export class QaWorkerController {
 
   @UseGuards(JwtAuthGuard)
   @Post('local/claim')
-  localClaim(@Req() req: User, @Body() body: Claim) {
-    return this.runner.claim(body.worker, body.capabilities, req.user.id);
+  localClaim(@Req() req: User, @Body() body: Claim & { target: LocalTarget }) {
+    return this.runner.claim(body.worker, body.capabilities, req.user.id, body.target);
   }
 
   @UseGuards(JwtAuthGuard)
