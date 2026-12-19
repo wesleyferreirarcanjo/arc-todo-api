@@ -3,6 +3,8 @@ const http = require('node:http');
 const { mkdtemp, rm, readFile } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
+const { discover } = require('../dist/qa-worker/viewports');
+const { matrix, cases, expand } = require('../dist/qa-runs/viewport-plan');
 const { startBrowser } = require('../dist/qa-worker/browser');
 const { run } = require('../dist/qa-worker/main');
 const { preflight } = require('../dist/qa-worker/recipe');
@@ -61,6 +63,43 @@ async function check() {
     return dispatch(session, job, action, authorize, dir);
   };
   try {
+    const draft = { setupRef: 'guest', entry: 'home', steps: [{ action: 'navigate', sideEffects: [] }] };
+    const plan = (input, steps = 100) => matrix(input, draft, ['guest'], steps);
+    assert.deepEqual(plan({}).widths, [320, 375, 430, 768, 1024, 1440, 1920]);
+    for (const widths of [[], [0], [-1], [1.5], ['320'], [4097]]) assert.throws(() => plan({ widths }));
+    assert.deepEqual(plan({ widths: [420, 360, 420] }, 1).skipped, [{ width: 360, reason: 'budget' }]);
+    assert.throws(() => matrix({}, { ...draft, steps: [{ action: 'click', sideEffects: ['submit'] }] }, ['guest'], 100));
+    const viewportPlan = plan({ widths: [1024], discover: true, height: 780, locale: 'pt-BR', deviceScaleFactor: 2 });
+    const branches = cases(['guest'], draft.entry, viewportPlan);
+    const pin = await browser(branches[0].viewport);
+    try {
+      assert.deepEqual(await pin.page.evaluate(() => [innerWidth, innerHeight, navigator.language, devicePixelRatio]), [1024, 780, 'pt-BR', 2]);
+      await pin.page.setContent(`<style>html{font-size:32px}
+        @supports(display: grid){@media(min-width:40em){} @media(width >= 48rem){}}
+        @media(max-width:1023px){} @media(max-width:1023px){}
+        @media(width < 899.5px){} @media(min-width:20vw){}
+        @container(width > 200px){}</style>`);
+      await pin.page.evaluate(() => Object.defineProperty(document.styleSheets[0].constructor.prototype, 'cssRules', {
+        get: (() => {
+          const original = Object.getOwnPropertyDescriptor(CSSStyleSheet.prototype, 'cssRules').get;
+          document.head.appendChild(document.createElement('style'));
+          return function () {
+            if (this === document.styleSheets[1]) throw new DOMException('Denied', 'SecurityError');
+            return original.call(this);
+          };
+        })(),
+      }));
+      const discovered = await discover(pin.page);
+      assert.deepEqual(discovered.issues.sort(), ['container-only', 'unreadable-stylesheet', 'unsupported-query']);
+      const state = { viewportPlan, branches, revision: { draft } };
+      expand(state, discovered);
+      expand(state, discovered);
+      assert.deepEqual(viewportPlan.widths, [639,640,641,767,768,769,898,899,900,901,1022,1023,1024]);
+      assert.deepEqual(branches.map(b => b.viewport.width).sort((a,b) => a-b), viewportPlan.widths);
+      assert.equal(new Set(branches.map(b => b.id)).size, branches.length);
+    } finally {
+      await pin.close();
+    }
     for (const path of ['/', '/covered', '/redirect']) {
       const session = await browser();
       try {
@@ -142,12 +181,14 @@ async function check() {
       assert.equal(req.headers.authorization, 'Bearer synthetic');
       assert.equal(body.worker, 'qa-remote-1');
       if (req.url === '/qa-runs/claim') {
-        assert.deepEqual(body.capabilities.filter(c=>!c.startsWith('tab:')), ['remote', 'offline','assisted']);
+        assert.deepEqual(body.capabilities.filter(c=>!c.startsWith('tab:')), ['remote', 'viewports', 'offline', 'assisted']);
         const [id, entry, override] = jobs.shift();
         res.end(
           JSON.stringify({
             ...job,
             reviewedSteps,
+            viewport: branches[0].viewport,
+            discover: true,
             ...override,
             seq: reports.length * 2 + 1,
             step: { id, action: entry.action, target: entry.target },
@@ -185,6 +226,7 @@ async function check() {
       assert.ok(frames>0);
       assert.ok(reports.slice(0,4).every(r => !r.tabId));
       assert.deepEqual(reports[3].observation.errors, ['missing-input']);
+      assert.deepEqual(reports[5].discovery, { widths: [], issues: [] });
       assert.deepEqual(reports[4].fixtureHandles, ['fixture']);
       assert.deepEqual([orders, leaked, inference], [4, 0, 0]);
     } finally {

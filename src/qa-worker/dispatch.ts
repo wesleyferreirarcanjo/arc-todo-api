@@ -1,3 +1,4 @@
+import type { Viewport } from './viewports';
 import { screenshot } from './live';
 import { randomUUID, createHash } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
@@ -6,6 +7,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { frame, Session, verify } from './browser';
 
 export type Job = {
+  viewport?: Viewport;
+  discover?: boolean;
   runId: string;
   manual?: boolean;
   observed?: string;

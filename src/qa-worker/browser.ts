@@ -1,3 +1,4 @@
+import type { Viewport } from './viewports';
 import { chromium, Route } from 'playwright';
 import { randomUUID } from 'node:crypto';
 
@@ -10,8 +11,16 @@ export async function startBrowser() {
       ...(process.platform === 'win32' ? { SystemRoot: process.env.SystemRoot! } : {}),
     },
   });
-  const open = async () => {
-    const context = await engine.newContext({ serviceWorkers: 'block', acceptDownloads: false });
+  const open = async (pin?: Viewport) => {
+    const context = await engine.newContext({
+      serviceWorkers: 'block',
+      acceptDownloads: false,
+      ...(pin && {
+        viewport: { width: pin.width, height: pin.height },
+        deviceScaleFactor: pin.deviceScaleFactor,
+        locale: pin.locale,
+      }),
+    });
     context.setDefaultTimeout(5000);
     const page = await context.newPage();
     const session = {

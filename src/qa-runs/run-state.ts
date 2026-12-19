@@ -1,3 +1,5 @@
+import type { Matrix } from './viewport-plan';
+import type { Discovery, Viewport, ViewportPlan } from '../qa-worker/viewports';
 import { BadRequestException } from '@nestjs/common';
 import { isUUID } from 'class-validator';
 import type { Evaluation } from './clef';
@@ -42,6 +44,7 @@ type Options = {
   sourceBinding?: string;
 };
 export type Start = Options & {
+  viewportPlan?: ViewportPlan;
   projectId: string;
   userId: string;
   revisionRefs?: string[] | 'all';
@@ -51,6 +54,7 @@ export type Start = Options & {
   budgets?: Partial<typeof defaults>;
 };
 export type Observation = {
+  discovery?: Discovery;
   recipe?: Action;
   tabId?: string;
   evidence?: Evidence;
@@ -72,6 +76,7 @@ export type Observation = {
   equivalentProofRef?: string;
 };
 export type Branch = {
+  viewport?: Viewport;
   candidate?: Candidate;
   id: string;
   persona: string;
@@ -129,6 +134,7 @@ export type Branch = {
   approvals: { seq: number; userId: string; at: number }[];
 };
 export type RunState = {
+  viewportPlan?: Matrix;
   replay?: Candidate;
   lastSeq?: number;
   control?: Control;

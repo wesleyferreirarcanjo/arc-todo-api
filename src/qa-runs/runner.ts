@@ -1,3 +1,4 @@
+import { cases, expand, matrix, viewportProgress } from './viewport-plan';
 import { judge } from './clef';
 import {
   classifications,
@@ -160,7 +161,7 @@ export class Runner {
     const options = { strategy, mode, supervision, browser, clef, sourceBinding };
     const fingerprint = createHash('sha256')
       .update(
-        JSON.stringify([revisionRefs, goal, environmentRef, personas, options, limits, replay?.id]),
+        JSON.stringify([revisionRefs, goal, environmentRef, personas, options, limits, replay?.id, ...(request.viewportPlan === undefined ? [] : [request.viewportPlan])]),
       )
       .digest('hex');
     return this.db.transaction(async (tx) => {
@@ -192,7 +193,12 @@ export class Runner {
           budgets.maxSteps = Math.min(budgets.maxSteps, draft.budgets.maxSteps);
           budgets.timeoutMs = Math.min(budgets.timeoutMs, draft.budgets.timeoutMs);
         }
+        if (request.viewportPlan !== undefined && (browser !== 'remote' || environment.kind !== 'test'))
+          throw new BadRequestException('Viewport runs require a remote test environment');
+        const viewportPlan = request.viewportPlan === undefined ? undefined :
+          matrix(request.viewportPlan, draft, personas, budgets.maxSteps);
         const state: RunState = {
+          viewportPlan,
           replay: replay && {
             id: replay.id,
             revisionId: replay.revisionId,
@@ -206,18 +212,7 @@ export class Runner {
           budgets,
           cost: 0,
           requiresAi: !draft || draft.steps.some((step) => step.requiresAi),
-          branches: personas.map((persona) => ({
-            id: randomUUID(),
-            persona,
-            stepId: draft?.entry ?? 'goal',
-            seq: 0,
-            status: 'reset',
-            retries: 0,
-            stalled: 0,
-            fixtureHandles: [],
-            attempts: [],
-            approvals: [],
-          })),
+          branches: cases(personas, draft?.entry ?? 'goal', viewportPlan),
         };
         return Object.assign(new QaRun(), where, {
           id: randomUUID(),
@@ -293,7 +288,7 @@ export class Runner {
       for (const run of runs) {
         const { state } = run;
         const { options, budgets, branches, revision, environment } = state;
-        if (options.browser !== browser) continue;
+        if (options.browser !== browser || (state.viewportPlan && !capabilities.includes('viewports'))) continue;
         const control = state.control;
         const queued = control?.queued;
         if (!branches.some((b) => b.lease)) {
@@ -305,6 +300,9 @@ export class Runner {
             (!b.resume || capabilities.includes('tab:' + b.resume.tabId)),
         );
         if (!branch) continue;
+        if (state.viewportPlan?.requiresReset && branch.status === 'reset' &&
+          branches.some(b => ['manual', 'decision', 'ai', 'pending-diagnosis'].includes(b.status)))
+          continue;
         if (
           localUser &&
           target &&
@@ -383,6 +381,8 @@ export class Runner {
           projectId: run.projectId,
           branchId: branch.id,
           seq: branch.seq,
+          viewport: branch.viewport,
+          discover: state.viewportPlan?.discover,
           leaseId: lease.id,
           manual: queued?.manual,
           observed: branch.lease.observed,
@@ -635,6 +635,7 @@ export class Runner {
       )
         throw new ConflictException('Stale lease');
       const attempt = branch.attempts[branch.attempts.length - 1];
+      if (observation.discovery !== undefined) expand(state, observation.discovery);
       if (page)
         attempt.observation = {
           maskedFrameRef: page.maskedFrameRef,
@@ -954,8 +955,10 @@ export class Runner {
         requiresAi: state.requiresAi,
         revisionId: state.revision?.id,
         cost: state.cost,
+        viewportPlan: viewportProgress(state),
         branches: state.branches.map(
-          ({ id, persona, status, seq, stepId, attempts, approvals, challenge }) => ({
+          ({ id, persona, status, seq, stepId, attempts, approvals, challenge, viewport }) => ({
+            viewport,
             id,
             persona,
             status,
