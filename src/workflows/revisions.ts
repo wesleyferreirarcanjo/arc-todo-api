@@ -1,16 +1,18 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { isUUID } from 'class-validator';
-import { DataSource, In } from 'typeorm';
+import { DataSource, EntityManager } from 'typeorm';
 import { ProjectAccessService } from '../projects/project-access.service';
 import {
   actions,
   Workflow,
   WorkflowDraft,
+  WorkflowProject,
   WorkflowRevision,
   WorkflowScreenVersion,
 } from './workflow.entity';
@@ -201,6 +203,9 @@ export function validateDraft(d: WorkflowDraft) {
   requireValid(ready.length === nodes.size);
 }
 
+// BR-WORKFLOW-LINKS: only this verified Google SSO account, while admin, owns standalone workflows and links.
+export const LIBRARY_OWNER_SSO = 'wesleyferreirarcanjo@gmail.com';
+
 @Injectable()
 export class WorkflowRevisions {
   constructor(
@@ -208,117 +213,182 @@ export class WorkflowRevisions {
     private readonly access: ProjectAccessService,
   ) {}
 
-  async saveRevision(
+  /** Fails closed: exactly one admin carries the owner SSO association and it is this user. */
+  async isOwner(userId: string) {
+    const rows: { id: string }[] = await this.db.query(
+      'SELECT id FROM users WHERE lower(sso_assign)=$1 AND is_admin LIMIT 2',
+      [LIBRARY_OWNER_SSO],
+    );
+    return rows.length === 1 && rows[0].id === userId;
+  }
+
+  async assertOwner(userId: string) {
+    if (!(await this.isOwner(userId)))
+      throw new ForbiddenException('Only the workflow library owner can do this');
+  }
+
+  /** Project scope: project access plus a link. Null scope: the library owner only. */
+  private async authorize(projectId: string | null, userId: string) {
+    if (projectId === null) {
+      if (!(await this.isOwner(userId)))
+        throw new NotFoundException('Workflow not found');
+      return;
+    }
+    await this.access.assertProjectAccess(userId, projectId);
+  }
+
+  private async linked(
+    manager: EntityManager,
     projectId: string,
+    workflowId: string,
+  ) {
+    return manager.existsBy(WorkflowProject, { projectId, workflowId });
+  }
+
+  async saveRevision(
+    projectId: string | null,
     workflowId: string,
     baseRevision: number,
     draft: WorkflowDraft,
     userId: string,
   ) {
-    await this.access.assertProjectAccess(userId, projectId);
+    await this.authorize(projectId, userId);
+    return this.db.transaction((manager) =>
+      this.write(manager, projectId, workflowId, baseRevision, draft, userId),
+    );
+  }
+
+  /** Caller authorizes. A new workflow saved in a project is linked to it. */
+  async write(
+    manager: EntityManager,
+    projectId: string | null,
+    workflowId: string,
+    baseRevision: number,
+    draft: WorkflowDraft,
+    userId: string,
+  ) {
     requireValid(
       isUUID(workflowId) &&
         Number.isSafeInteger(baseRevision) &&
         baseRevision >= 0,
     );
     validateDraft(draft);
-    return this.db.transaction(async (manager) => {
-      if (!baseRevision)
-        await manager
-          .createQueryBuilder()
-          .insert()
-          .into(Workflow)
-          .values({ id: workflowId, projectId })
-          .orIgnore()
-          .execute();
-      const revision = baseRevision + 1;
-      const changed = await manager.update(
-        Workflow,
-        { projectId, id: workflowId, latestRevision: baseRevision },
-        { latestRevision: revision },
-      );
-      if (changed.affected !== 1)
-        throw new ConflictException('Workflow revision changed');
-      for (const screen of draft.screens) {
-        await manager
-          .createQueryBuilder()
-          .insert()
-          .into(WorkflowScreenVersion)
-          .values({ ...screen, projectId, authorId: userId })
-          .orIgnore()
-          .execute();
-        const saved = await manager.findOneByOrFail(WorkflowScreenVersion, {
-          projectId,
-          id: screen.id,
-          version: screen.version,
-        });
-        if (
-          saved.description !== screen.description ||
-          saved.maskedImageRef !== (screen.maskedImageRef ?? null)
-        )
-          throw new ConflictException('Screen version changed');
-      }
-      await manager.insert(WorkflowRevision, {
-        projectId,
-        workflowId,
-        revision,
-        authorId: userId,
-        draft,
+    const created: unknown[] = baseRevision
+      ? []
+      : await manager.query(
+          'INSERT INTO workflows (id) VALUES ($1) ON CONFLICT DO NOTHING RETURNING id',
+          [workflowId],
+        );
+    if (projectId !== null) {
+      if (created.length)
+        await manager.insert(WorkflowProject, { workflowId, projectId });
+      else if (!(await this.linked(manager, projectId, workflowId)))
+        throw new NotFoundException('Workflow not found');
+    }
+    const revision = baseRevision + 1;
+    const changed = await manager.update(
+      Workflow,
+      { id: workflowId, latestRevision: baseRevision },
+      { latestRevision: revision },
+    );
+    if (changed.affected !== 1)
+      throw new ConflictException('Workflow revision changed');
+    const scopeId = projectId ?? workflowId;
+    for (const screen of draft.screens) {
+      await manager
+        .createQueryBuilder()
+        .insert()
+        .into(WorkflowScreenVersion)
+        .values({ ...screen, scopeId, authorId: userId })
+        .orIgnore()
+        .execute();
+      const saved = await manager.findOneByOrFail(WorkflowScreenVersion, {
+        scopeId,
+        id: screen.id,
+        version: screen.version,
       });
-      return manager.findOneByOrFail(WorkflowRevision, {
-        projectId,
-        workflowId,
-        revision,
-      });
+      if (
+        saved.description !== screen.description ||
+        saved.maskedImageRef !== (screen.maskedImageRef ?? null)
+      )
+        throw new ConflictException('Screen version changed');
+    }
+    await manager.insert(WorkflowRevision, {
+      workflowId,
+      revision,
+      authorId: userId,
+      draft,
     });
+    const row = await manager.findOneByOrFail(WorkflowRevision, {
+      workflowId,
+      revision,
+    });
+    if (projectId !== null) row.projectId = projectId;
+    return row;
   }
 
   async getRevision(
-    projectId: string,
+    projectId: string | null,
     workflowId: string,
     revision: number,
     userId: string,
   ) {
-    await this.access.assertProjectAccess(userId, projectId);
+    await this.authorize(projectId, userId);
     requireValid(isUUID(workflowId) && bounded(revision));
+    if (
+      projectId !== null &&
+      !(await this.linked(this.db.manager, projectId, workflowId))
+    )
+      throw new NotFoundException('Workflow revision not found');
     const row = await this.db.manager.findOneBy(WorkflowRevision, {
-      projectId,
       workflowId,
       revision,
     });
     if (!row) throw new NotFoundException('Workflow revision not found');
+    if (projectId !== null) row.projectId = projectId;
     return row;
   }
 
+  /** Revisions runnable in a project: only workflows linked to it. */
   async resolve(projectId: string, userId: string, refs: string[] | 'all') {
     await this.access.assertProjectAccess(userId, projectId);
-    const repo = this.db.getRepository(WorkflowRevision);
+    const scoped = this.db
+      .getRepository(WorkflowRevision)
+      .createQueryBuilder('r')
+      .innerJoin(
+        WorkflowProject,
+        'p',
+        'p.workflowId=r.workflowId AND p.projectId=:projectId',
+        { projectId },
+      );
+    const inProject = (rows: WorkflowRevision[]) =>
+      rows.map((row) => Object.assign(row, { projectId }));
     if (refs === 'all')
-      return repo
-        .createQueryBuilder('r')
-        .innerJoin(
-          Workflow,
-          'w',
-          'w.projectId=r.projectId AND w.id=r.workflowId AND w.publishedRevision=r.revision',
-        )
-        .where('r.projectId=:projectId', { projectId })
-        .andWhere("r.draft->>'provenance' NOT LIKE 'extension-review:%'")
-        .orderBy('r.workflowId')
-        .getMany();
+      return inProject(
+        await scoped
+          .innerJoin(
+            Workflow,
+            'w',
+            'w.id=r.workflowId AND w.publishedRevision=r.revision',
+          )
+          .andWhere("r.draft->>'provenance' NOT LIKE 'extension-review:%'")
+          .orderBy('r.workflowId')
+          .getMany(),
+      );
     requireValid(
       Array.isArray(refs) &&
         refs.length &&
         refs.every((id) => isUUID(id)) &&
         new Set(refs).size === refs.length,
     );
-    const rows = await repo.findBy({ projectId, id: In(refs) });
+    const rows = await scoped.where('r.id IN (:...refs)', { refs }).getMany();
     if (rows.length !== refs.length)
       throw new NotFoundException('Workflow revision not found');
     if (
       rows.some((row) => row.draft.provenance.startsWith('extension-review:'))
     )
       throw new BadRequestException('Review imported workflows before running');
-    const byId = new Map(rows.map((row) => [row.id, row]));
+    const byId = new Map(inProject(rows).map((row) => [row.id, row]));
     return refs.map((id) => byId.get(id)!);
   }
 }

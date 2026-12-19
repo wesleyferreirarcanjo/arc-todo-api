@@ -2,16 +2,18 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  NotFoundException,
 } from '@nestjs/common';
 import { isUUID } from 'class-validator';
-import { DataSource } from 'typeorm';
+import { randomUUID } from 'node:crypto';
+import { DataSource, EntityManager } from 'typeorm';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { recordingDraft } from './import';
 import { WorkflowRevisions } from './revisions';
 
 import type { QaEnvironment } from '../qa-runs/environment.entity';
 import { buildGraph } from './screen-graph';
-import { WorkflowRevision } from './workflow.entity';
+import { WorkflowDraft, WorkflowRevision } from './workflow.entity';
 import { Visit } from './coverage';
 
 export interface Summary {
@@ -26,6 +28,28 @@ export interface Summary {
   changed: string;
 }
 
+export interface LibraryEntry {
+  workflowId: string;
+  revisionId: string | null;
+  revision: number;
+  publishedRevision: number | null;
+  name: string | null;
+  module: string | null;
+  changed: string | null;
+  projects: { id: string; name: string; organizationId: string }[];
+}
+
+function projectIdList(value: unknown): string[] {
+  if (
+    !Array.isArray(value) ||
+    value.length > 100 ||
+    !value.every((id) => typeof id === 'string' && isUUID(id)) ||
+    new Set(value).size !== value.length
+  )
+    throw new BadRequestException('Invalid project list');
+  return value;
+}
+
 // Last result is the caller's newest run of the revision, so the library can filter and page by it.
 const results = ['running', 'failed', 'passed', 'blocked', 'none'];
 const library = (result: string) => `WITH library AS (
@@ -33,19 +57,19 @@ const library = (result: string) => `WITH library AS (
  w.published_revision AS "publishedRevision",
  CAST(r.created_at AS TEXT) AS changed, r.draft->>'journey' AS name, r.draft->>'module' AS module,
  run.id AS "lastRunId", run.result AS "lastResult"
- FROM workflows w JOIN workflow_revisions r
- ON w.project_id=r.project_id AND w.id=r.workflow_id AND w.latest_revision=r.revision
+ FROM workflows w JOIN workflow_projects p ON p.workflow_id=w.id AND p.project_id=$1
+ JOIN workflow_revisions r ON w.id=r.workflow_id AND w.latest_revision=r.revision
  LEFT JOIN LATERAL (
   SELECT id, CASE WHEN active THEN 'running'
    WHEN s @> '["failed"]' THEN 'failed'
    WHEN jsonb_array_length(s) > 0 AND NOT s @? '$[*] ? (@ != "passed")' THEN 'passed'
    ELSE 'blocked' END AS result
   FROM (SELECT q.id, q.active, jsonb_path_query_array(q.state,'$.branches[*].status') AS s
-   FROM qa_runs q WHERE q.project_id=w.project_id AND q.user_id=$3
+   FROM qa_runs q WHERE q.project_id=$1 AND q.user_id=$3
    AND q.state->'revision'->>'id'=CAST(r.id AS TEXT)
    ORDER BY q.created_at DESC, q.id DESC LIMIT 1) latest
  ) run ON true
- WHERE w.project_id=$1
+ WHERE TRUE
  ${result === 'none' ? 'AND run.id IS NULL' : result ? `AND run.result='${result}'` : ''}
  AND (lower(r.draft->>'journey') LIKE lower($2) ESCAPE '!'
  OR lower(CAST(r.draft->'steps' AS TEXT)) LIKE lower($2) ESCAPE '!'
@@ -152,10 +176,11 @@ export class WorkflowsService {
     await this.access.assertProjectAccess(userId, projectId);
     const revisions: (WorkflowRevision & Partial<Pick<QaEnvironment, 'origins' | 'grants'>>)[] = await this.db.query(
       `
-      SELECT r.id,r.project_id AS "projectId",r.workflow_id AS "workflowId",r.revision,r.draft,env.origins,env.grants
-      FROM workflows w JOIN workflow_revisions r ON w.id=r.workflow_id AND w.project_id=r.project_id
-      LEFT JOIN qa_environments env ON env.project_id=r.project_id AND env.id::text=r.draft->>'environmentRef'
-      WHERE w.project_id=$1 AND ($2::uuid IS NULL OR w.id=$2) AND ($3::uuid IS NULL OR w.id>$3)
+      SELECT r.id,p.project_id AS "projectId",r.workflow_id AS "workflowId",r.revision,r.draft,env.origins,env.grants
+      FROM workflows w JOIN workflow_projects p ON p.workflow_id=w.id AND p.project_id=$1
+      JOIN workflow_revisions r ON w.id=r.workflow_id
+      LEFT JOIN qa_environments env ON env.project_id=p.project_id AND env.id::text=r.draft->>'environmentRef'
+      WHERE ($2::uuid IS NULL OR w.id=$2) AND ($3::uuid IS NULL OR w.id>$3)
       AND r.revision=coalesce($4::integer,w.latest_revision)
       ORDER BY w.id LIMIT 51`,
       [projectId, workflowId ?? null, cursor ?? null, revision ?? null],
@@ -249,5 +274,103 @@ export class WorkflowsService {
       if (first.draft.provenance !== draft.provenance) throw error;
     }
     return { draftId };
+  }
+
+  /**
+   * One entry per workflow. Links are filtered to projects the caller can open;
+   * standalone workflows and link management belong to the library owner only.
+   */
+  // ponytail: unpaged; add a (name, id) cursor like listWorkflows once libraries outgrow one response.
+  async library(userId: string, workflowId?: string) {
+    const canManage = await this.revisions.isOwner(userId);
+    const visible = new Map(
+      (await this.access.listAccessibleProjects(userId)).map((p) => [
+        p.id,
+        { id: p.id, name: p.name, organizationId: p.organizationId },
+      ]),
+    );
+    const rows: (Omit<LibraryEntry, 'projects'> & { projectIds: string[] })[] =
+      await this.db.query(
+        `SELECT w.id AS "workflowId", r.id AS "revisionId", w.latest_revision AS revision,
+         w.published_revision AS "publishedRevision", r.draft->>'journey' AS name,
+         r.draft->>'module' AS module, CAST(r.created_at AS TEXT) AS changed,
+         coalesce(array_agg(p.project_id::text) FILTER (WHERE p.project_id=ANY($1::uuid[])), '{}') AS "projectIds"
+         FROM workflows w
+         LEFT JOIN workflow_revisions r ON r.workflow_id=w.id AND r.revision=w.latest_revision
+         LEFT JOIN workflow_projects p ON p.workflow_id=w.id
+         WHERE ($3::uuid IS NULL OR w.id=$3)
+         GROUP BY w.id, r.id
+         HAVING $2 OR bool_or(p.project_id=ANY($1::uuid[]))
+         ORDER BY lower(r.draft->>'journey'), w.id`,
+        [[...visible.keys()], canManage, workflowId ?? null],
+      );
+    const workflows: LibraryEntry[] = rows.map(({ projectIds, ...row }) => ({
+      ...row,
+      projects: projectIds
+        .map((id) => visible.get(id)!)
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    }));
+    return { workflows, canManage };
+  }
+
+  async getWorkflow(userId: string, workflowId: string) {
+    const { workflows, canManage } = await this.library(userId, workflowId);
+    if (!canManage || !workflows.length)
+      throw new NotFoundException('Workflow not found');
+    return workflows[0];
+  }
+
+  private async assertProjects(manager: EntityManager, ids: string[]) {
+    const found: unknown[] = ids.length
+      ? await manager.query(
+          'SELECT id FROM projects WHERE id=ANY($1::uuid[]) FOR KEY SHARE',
+          [ids],
+        )
+      : [];
+    if (found.length !== ids.length)
+      throw new BadRequestException('Unknown project');
+  }
+
+  private async link(manager: EntityManager, workflowId: string, ids: string[]) {
+    await manager.query('DELETE FROM workflow_projects WHERE workflow_id=$1', [
+      workflowId,
+    ]);
+    if (ids.length)
+      await manager.query(
+        'INSERT INTO workflow_projects (workflow_id, project_id) SELECT $1, unnest($2::uuid[])',
+        [workflowId, ids],
+      );
+  }
+
+  async createWorkflow(
+    userId: string,
+    draft: WorkflowDraft,
+    projectIds: unknown = [],
+  ) {
+    await this.revisions.assertOwner(userId);
+    const ids = projectIdList(projectIds);
+    const workflowId = randomUUID();
+    await this.db.transaction(async (manager) => {
+      await this.assertProjects(manager, ids);
+      await this.revisions.write(manager, null, workflowId, 0, draft, userId);
+      await this.link(manager, workflowId, ids);
+    });
+    return this.getWorkflow(userId, workflowId);
+  }
+
+  /** Atomically replaces every link. Unlinking never deletes the workflow. */
+  async replaceLinks(userId: string, workflowId: string, projectIds: unknown) {
+    await this.revisions.assertOwner(userId);
+    const ids = projectIdList(projectIds);
+    await this.db.transaction(async (manager) => {
+      const found: unknown[] = await manager.query(
+        'SELECT id FROM workflows WHERE id=$1 FOR UPDATE',
+        [workflowId],
+      );
+      if (!found.length) throw new NotFoundException('Workflow not found');
+      await this.assertProjects(manager, ids);
+      await this.link(manager, workflowId, ids);
+    });
+    return this.getWorkflow(userId, workflowId);
   }
 }

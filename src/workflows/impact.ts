@@ -177,8 +177,9 @@ export class WorkflowImpact {
         ? await tx.query(
             `
         SELECT r.workflow_id AS "workflowId",r.revision,r.draft
-        FROM workflow_revisions r JOIN workflows w ON w.project_id=r.project_id AND w.id=r.workflow_id
-        WHERE r.project_id=$1 AND r.draft->>'environmentRef'=$2
+        FROM workflow_revisions r JOIN workflows w ON w.id=r.workflow_id
+        JOIN workflow_projects p ON p.workflow_id=w.id AND p.project_id=$1
+        WHERE r.draft->>'environmentRef'=$2
         AND r.revision IN (w.latest_revision,w.published_revision)
         AND (r.draft->'steps') @> ANY($3::jsonb[])
         ORDER BY r.workflow_id,r.revision`,
