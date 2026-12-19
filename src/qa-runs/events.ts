@@ -131,6 +131,8 @@ export class Events {
       outcome,
       status: b.status,
       evaluation: attempt?.evaluation,
+      comparison: attempt?.comparison,
+      verdict: attempt?.verdict,
       diagnosis: attempt?.diagnosis,
       usage: { cost: attempt?.cost ?? 0 },
       at: Date.now(),
