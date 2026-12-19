@@ -128,9 +128,12 @@ async function localEvidence() {
     },
   };
   const access = { assertProjectAccess: async () => {} };
-  const events = new Events(db, access, new Artifacts(db));
+  const events = new Events(db, access, new Artifacts(db, {
+    getR2Bucket: () => 'media', isR2Configured: () => true,
+    lockMediaQuota: async () => {}, sumCloudflareBytes: async () => 0,
+  }));
   const current = structuredClone(environment);
-  const runner = new Runner(db, access, null, { resolve: async () => current }, new QaPolicy(), null, null, events);
+  const runner = new Runner(db, access, null, { resolve: async () => current }, new QaPolicy(), { revoke() {} }, null, events);
   const scope = { branchId: 'b', expectedSeq: 1, worker, leaseId: 'lease' };
   const auth = await runner.authorize(run.id, { ...scope, operation: 'submit', consequence: 'click',
     observation: { origin, target: 'click', state: 'start', tabId: '7', consent: true, manual: false } }, 'owner');
@@ -149,6 +152,17 @@ async function localEvidence() {
   assert.deepEqual(auth.reviewedPages, reviewedPages);
   assert.equal(auth.maskProfile, evidence.maskProfile);
   assert.equal(result.evidence.after, data.after);
+  const terminal = structuredClone(snapshot);
+  const last = terminal.state.branches[0];
+  last.stepId = last.attempts[0].stepId = 'done';
+  last.attempts[0].action = 'pass';
+  Object.assign(run, terminal);
+  const complete = await advance();
+  assert.equal(complete.status, 'passed');
+  assert.equal(last.attempts[0].evidenceRef, complete.evidence.after);
+  rows.pop();
+  files.delete(run.id + complete.evidence.before);
+  files.delete(run.id + complete.evidence.after);
   assert.equal(data.elapsedMs, 23);
   for (const side of ['before', 'after']) {
     const file = await events.artifact('p', 'owner', run.id, data[side]);
@@ -193,17 +207,24 @@ async function quotas() {
     extra: { options: '-c search_path=' + schema } }).initialize();
   const migration = new QaEvidence1790902113000();
   const objects = new Map();
-  const storage = {
-    putObject: (key, bytes) => objects.set(key, bytes),
-    deleteObject: key => objects.delete(key),
-    getObjectStream: key => ({ stream: require('node:stream').Readable.from(objects.get(key)) }),
-  };
+  const { MinioStorageService } = require('../dist/storage/minio-storage.service');
+  const storage = new MinioStorageService(null, db);
+  storage.isR2Configured = () => true;
+  storage.putObject = (key, bytes, type, bucket) => objects.set(bucket + '/' + key, bytes);
+  storage.deleteObject = (key, bucket) => objects.delete(bucket + '/' + key);
+  storage.getObjectStream = (key, bucket) => ({
+    stream: require('node:stream').Readable.from(objects.get(bucket + '/' + key)),
+  });
   try {
     await db.query('CREATE SCHEMA ' + schema);
     await db.query(`CREATE TABLE projects(id uuid PRIMARY KEY);
+      CREATE TABLE task_evidence(bucket text, size_bytes bigint);
+      CREATE TABLE project_videos(files jsonb);
       CREATE TABLE qa_runs(id uuid PRIMARY KEY, project_id uuid);
       CREATE TABLE qa_run_artifacts(ref uuid PRIMARY KEY,run_id uuid,pending bytea,expires timestamptz)`);
     await migration.up(db);
+    const { WorkflowR21790902117000 } = require('../dist/migrations/1790902117000-WorkflowR2');
+    await new WorkflowR21790902117000().up(db);
     const access = { assertAdmin: u => assert.equal(u, 'admin'), assertProjectAccess: () => {} };
     const artifacts = new Artifacts(db, storage);
     const events = new Events(db, access, artifacts);
@@ -226,6 +247,9 @@ async function quotas() {
     for (const p of [project, other]) await configure(p, { maxBytes });
     assert.equal((await upload(unconfigured, before)).captureReason, 'off');
     const a = await start(project), b = await start(project);
+    await db.query('INSERT INTO task_evidence VALUES ($1,$2)', [storage.getR2Bucket(), 9900000000 - maxBytes]);
+    assert.equal((await upload(a, before)).captureReason, 'storage-full');
+    await db.query('DELETE FROM task_evidence');
     assert.equal((await upload(a, before, after)).captureReason, 'storage-full');
     assert.equal((await events.evidencePolicy(project, 'admin')).usedBytes, 0);
     const results = await Promise.all([upload(a, before), upload(b, after)]);
@@ -250,6 +274,8 @@ async function quotas() {
     assert.equal(expiry.ok, true);
     await artifacts.flush();
     assert.equal(objects.size, 2);
+    assert.ok([...objects.keys()].every(key => key.startsWith(storage.getR2Bucket() + '/qa-runs/')));
+    assert.equal(await storage.sumCloudflareBytes(), 2 * maxBytes);
     const restarted = new Artifacts(db, storage);
     await migration.down(db);
     await migration.up(db);
@@ -264,6 +290,7 @@ async function quotas() {
       }
     }
     assert.equal(objects.size, 1);
+    assert.equal(await storage.sumCloudflareBytes(), maxBytes);
     assert.equal((await events.evidencePolicy(project, 'admin')).usedBytes, 0);
   } finally {
     await db.query('DROP SCHEMA IF EXISTS ' + schema + ' CASCADE');

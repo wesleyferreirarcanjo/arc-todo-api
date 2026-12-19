@@ -2,7 +2,7 @@ import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as Minio from 'minio';
 import { Readable } from 'stream';
-import { DataSource } from 'typeorm';
+import { DataSource, EntityManager } from 'typeorm';
 import { R2_BUCKET_DEFAULT } from './media-quota.util';
 
 export interface StoredObjectStat {
@@ -146,36 +146,40 @@ export class MinioStorageService implements OnModuleInit {
     await this.putObject(objectKey, buffer, stat.contentType, this.r2Bucket);
   }
 
-  async withMediaQuotaLock<T>(fn: () => Promise<T>): Promise<T> {
-    await this.dataSource.query('SELECT pg_advisory_lock($1, $2)', [
+  async lockMediaQuota(tx: EntityManager): Promise<void> {
+    await tx.query('SELECT pg_advisory_xact_lock($1, $2)', [
       MEDIA_QUOTA_LOCK_KEY_A,
       MEDIA_QUOTA_LOCK_KEY_B,
     ]);
-    try {
-      return await fn();
-    } finally {
-      await this.dataSource.query('SELECT pg_advisory_unlock($1, $2)', [
-        MEDIA_QUOTA_LOCK_KEY_A,
-        MEDIA_QUOTA_LOCK_KEY_B,
-      ]);
-    }
   }
 
-  async sumCloudflareBytes(): Promise<number> {
-    const evidence = await this.dataSource.query(
+  async withMediaQuotaLock<T>(fn: () => Promise<T>): Promise<T> {
+    return this.dataSource.transaction(async tx => {
+      await this.lockMediaQuota(tx);
+      return fn();
+    });
+  }
+
+  async sumCloudflareBytes(tx = this.dataSource.manager): Promise<number> {
+    const evidence = await tx.query(
       `SELECT COALESCE(SUM(size_bytes), 0)::text AS total
        FROM task_evidence
        WHERE bucket = $1`,
       [this.r2Bucket],
     );
-    const videos = await this.dataSource.query(
+    const videos = await tx.query(
       `SELECT COALESCE(SUM((e.value->>'sizeBytes')::bigint), 0)::text AS total
        FROM project_videos v,
             LATERAL jsonb_each(COALESCE(v.files, '{}'::jsonb)) AS e(key, value)
        WHERE e.value->>'bucket' = $1`,
       [this.r2Bucket],
     );
-    return Number(evidence[0]?.total ?? 0) + Number(videos[0]?.total ?? 0);
+    // Pending PNGs reserve space once per blob, even before the outbox flushes.
+    const [frames] = await tx.query(
+      'SELECT COALESCE(SUM(size), 0) AS total FROM qa_evidence_blobs WHERE bucket = $1',
+      [this.r2Bucket],
+    );
+    return Number(evidence[0]?.total ?? 0) + Number(videos[0]?.total ?? 0) + Number(frames.total);
   }
 
   async sumServerMediaBytes(): Promise<number> {
