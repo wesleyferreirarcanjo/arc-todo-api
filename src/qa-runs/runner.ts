@@ -1,19 +1,16 @@
-import { Evaluation, judge } from './clef';
+import { judge } from './clef';
 import {
   classifications,
   diagnose,
-  Diagnosis,
   safeRead,
   equivalent,
-  TechnicalProof,
 } from './diagnosis';
 import { Candidate, learn, readiness, validatedAction } from './learn';
 import { exportSpec } from './export-spec';
-import type { Action } from '../qa-worker/dispatch';
-import { Exceptions, Human, requestHuman } from './exceptions';
-import { Control, Command, View, Viewers, held, activeBranch, change } from './control';
-import { DecisionRequest, requestDecision } from './decisions';
-import { Events, Evidence } from './events';
+import { Exceptions } from './exceptions';
+import { Command, View, Viewers, held, activeBranch, change } from './control';
+import { requestDecision } from './decisions';
+import { Events } from './events';
 import { QaSetup } from './setup';
 import {
   HttpException,
@@ -26,223 +23,15 @@ import { createHash, randomUUID } from 'node:crypto';
 import { isUUID } from 'class-validator';
 import { DataSource, EntityManager } from 'typeorm';
 import { ProjectAccessService } from '../projects/project-access.service';
-import { Operation, QaEnvironment } from './environment.entity';
-import { QaPolicy, QaObservation, QaIntent } from './policy';
+import { QaEnvironment } from './environment.entity';
+import { QaPolicy, QaIntent } from './policy';
 import { QaCredentials } from './credentials';
 import { QaEnvironments } from './qa-permissions.module';
 import { QaRun } from './qa-run.entity';
 
 import { WorkflowRevisions } from '../workflows/revisions';
-import { WorkflowRevision as Revision } from '../workflows/workflow.entity';
-
-type Step =
-  | Revision['draft']['steps'][number]
-  | {
-      id: 'goal';
-      action: 'goal';
-      target?: string;
-      requiresAi: true;
-      checkpoint?: never;
-      sideEffects?: never;
-    };
-export type LocalTarget = { runId?: string; workflowId: string; revision: number; stepIndex: number };
-export type Authorization = {
-  branchId: string;
-  expectedSeq: number;
-  worker: string;
-  leaseId: string;
-  operation: Operation;
-  consequence: string;
-  observation: QaObservation;
-};
-const defaults = { maxSteps: 100, timeoutMs: 900000, maxRetries: 2, maxNoProgress: 3, maxCost: 0 };
-type Options = {
-  strategy: 'strict' | 'adaptive' | 'exploratory';
-  mode: 'offline' | 'assisted';
-  supervision?: 'supervised' | 'autonomous';
-  browser?: 'local' | 'remote';
-  clef?: boolean;
-  sourceBinding?: string;
-};
-export type Start = Options & {
-  projectId: string;
-  userId: string;
-  revisionRefs?: string[] | 'all';
-  environmentRef: string;
-  personas: string[];
-  goal?: string;
-  budgets?: Partial<typeof defaults>;
-};
-export type Observation = {
-  recipe?: Action;
-  tabId?: string;
-  evidence?: Evidence;
-  observation?: {
-    roles?: string[];
-    maskedFrameRef?: string;
-    state: string;
-    errors: string[];
-    result: string;
-  };
-  worker: string;
-  leaseId: string;
-  result: string;
-  nextStepId?: string;
-  evidenceRef?: string;
-  fixtureHandles?: string[];
-  cost?: number;
-  technicalProof?: TechnicalProof;
-  equivalentProofRef?: string;
-};
-type Branch = {
-  candidate?: Candidate;
-  id: string;
-  persona: string;
-  stepId: string;
-  seq: number;
-  status:
-    | 'reset'
-    | 'ready'
-    | 'manual'
-    | 'decision'
-    | 'pending-diagnosis'
-    | 'ai'
-    | 'leased'
-    | 'passed'
-    | 'failed'
-    | 'uncertain'
-    | 'reset-failed'
-    | 'stopped'
-    | 'budget';
-  human?: Human[];
-  page?: { tabId: string; state: string };
-  resume?: { tabId: string; state: string };
-  request?: DecisionRequest;
-  decision?: { action: string; state: string; expiresAt: number };
-  retries: number;
-  stalled: number;
-  fixtureHandles: string[];
-  challenge?: { id: string; intent: QaIntent; page: QaObservation; approval?: string };
-  lease?: {
-    worker: string;
-    id: string;
-    until: number;
-    refused?: boolean;
-    manual?: boolean;
-    tabId?: string;
-    observed?: string;
-  };
-  attempts: {
-    seq: number;
-    stepId: string;
-    action: string;
-    at: number;
-    worker: string;
-    evaluation?: Evaluation;
-    diagnosis?: Diagnosis;
-    observation?: Observation['observation'];
-    recipe?: Action;
-    authorized?: boolean;
-    result?: string;
-    evidenceRef?: string;
-    cost?: number;
-    equivalentProofRef?: string;
-    nextStepId?: string;
-  }[];
-  approvals: { seq: number; userId: string; at: number }[];
-};
-export type RunState = {
-  replay?: Candidate;
-  lastSeq?: number;
-  control?: Control;
-  revision: Revision | null;
-  goal?: string;
-  environment: QaEnvironment;
-  options: Required<Omit<Options, 'sourceBinding'>> & Pick<Options, 'sourceBinding'>;
-  budgets: typeof defaults;
-  cost: number;
-  branches: Branch[];
-  requiresAi: boolean;
-};
-
-function ref(value: unknown): value is string {
-  return typeof value === 'string' && /^[\w.:/-]{1,200}$/.test(value);
-}
-
-function validate(request: Start, requestId: string) {
-  const { revisionRefs, goal, personas, strategy, mode, budgets } = request;
-  if (
-    !ref(requestId) ||
-    !ref(request.environmentRef) ||
-    !['strict', 'adaptive', 'exploratory'].includes(strategy) ||
-    !['offline', 'assisted'].includes(mode) ||
-    !['supervised', 'autonomous', undefined].includes(request.supervision) ||
-    !['remote', 'local', undefined].includes(request.browser) ||
-    (request.clef !== undefined && typeof request.clef !== 'boolean') ||
-    (request.sourceBinding !== undefined && !ref(request.sourceBinding)) ||
-    !Array.isArray(personas) ||
-    !personas.length ||
-    personas.length > 50 ||
-    !personas.every(ref) ||
-    (goal !== undefined
-      ? typeof goal !== 'string' ||
-        !goal.trim() ||
-        goal.length > 4000 ||
-        !!revisionRefs ||
-        strategy === 'strict' ||
-        mode === 'offline'
-      : revisionRefs !== 'all' &&
-        (!Array.isArray(revisionRefs) ||
-          !revisionRefs.length ||
-          !revisionRefs.every((id) => isUUID(id)) ||
-          new Set(revisionRefs).size !== revisionRefs.length))
-  ) {
-    throw new BadRequestException('Invalid run selection');
-  }
-  const limits = { ...defaults, ...budgets };
-  for (const [name, limit] of Object.entries(limits)) {
-    const max = {
-      maxSteps: 1000,
-      timeoutMs: 86400000,
-      maxRetries: 10,
-      maxNoProgress: 20,
-      maxCost: 1000000,
-    }[name];
-    if (
-      !max ||
-      !Number.isSafeInteger(limit) ||
-      limit > max ||
-      limit < (['maxRetries', 'maxCost'].includes(name) ? 0 : 1)
-    )
-      throw new BadRequestException('Invalid run budget');
-  }
-  return limits;
-}
-
-function current(branch: Branch, state: RunState): Step {
-  return (
-    state.revision?.draft.steps.find((step) => step.id === branch.stepId) ?? {
-      id: 'goal',
-      action: 'goal',
-      target: state.goal,
-      requiresAi: true,
-    }
-  );
-}
-
-function ready(branch: Branch, state: RunState) {
-  const step = current(branch, state);
-  if (
-    step.action === 'manual' ||
-    step.checkpoint === 'manual' ||
-    (state.options.supervision === 'supervised' && step.sideEffects?.length)
-  ) {
-    branch.status = 'manual';
-    if (step.action === 'manual' || step.checkpoint === 'manual')
-      requestHuman(state, branch, step.target || step.id);
-  } else if (step.requiresAi && state.options.mode === 'offline') branch.status = 'ai';
-  else branch.status = 'ready';
-}
+import { Authorization, Branch, LocalTarget, Observation, RunState, Start, current, ready, ref, validate } from './run-state';
+export type { Authorization, LocalTarget, Observation, RunState, Start } from './run-state';
 
 @Injectable()
 export class Runner {
