@@ -1,0 +1,90 @@
+import {
+  Column,
+  CreateDateColumn,
+  Entity,
+  PrimaryColumn,
+  PrimaryGeneratedColumn,
+  Unique,
+} from 'typeorm';
+
+export interface WorkflowScreen {
+  id: string;
+  version: number;
+  description: string;
+  maskedImageRef?: string;
+}
+
+export const actions = [
+  'navigate',
+  'click',
+  'fill',
+  'select',
+  'check',
+  'assert',
+  'wait',
+  'manual',
+  'pass',
+  'fail',
+] as const;
+export interface WorkflowDraft {
+  module: string;
+  journey: string;
+  entry: string;
+  screens: WorkflowScreen[];
+  steps: {
+    id: string;
+    action: (typeof actions)[number];
+    target: string;
+    screenId: string;
+    dependencies?: { repository: string; ref: string; fingerprint: string }[];
+    preconditions: string[];
+    outcome: { expected: string[]; forbidden: string[]; deadlineMs: number };
+    checkpoint: 'none' | 'manual' | 'automatic';
+    requiresAi: boolean;
+    sideEffects: string[];
+  }[];
+  edges: { from: string; to: string; condition: string; maxVisits?: number }[];
+  personaRefs: string[];
+  environmentRef: string;
+  setupRef: string;
+  mode: 'offline' | 'assisted' | 'autonomous';
+  budgets: { maxSteps: number; timeoutMs: number };
+  provenance: string;
+}
+
+@Entity('workflows')
+@Unique(['projectId', 'id'])
+export class Workflow {
+  @PrimaryColumn('uuid') id!: string;
+  @Column('uuid', { name: 'project_id' }) projectId!: string;
+  @Column('int', { name: 'latest_revision', default: 0 })
+  latestRevision!: number;
+  @Column('int', { name: 'published_revision', nullable: true })
+  publishedRevision!: number | null;
+}
+
+@Entity('workflow_revisions')
+@Unique(['projectId', 'workflowId', 'revision'])
+export class WorkflowRevision {
+  @PrimaryGeneratedColumn('uuid') id!: string;
+  @Column('uuid', { name: 'project_id' }) projectId!: string;
+  @Column('uuid', { name: 'workflow_id' }) workflowId!: string;
+  @Column('int') revision!: number;
+  @Column('uuid', { name: 'author_id', nullable: true }) authorId!:
+    string | null;
+  @Column('jsonb') draft!: WorkflowDraft;
+  @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
+  createdAt!: Date;
+}
+
+@Entity('workflow_screens')
+export class WorkflowScreenVersion {
+  @PrimaryColumn('uuid', { name: 'project_id' }) projectId!: string;
+  @PrimaryColumn('text') id!: string;
+  @PrimaryColumn('int') version!: number;
+  @Column('uuid', { name: 'author_id', nullable: true }) authorId!:
+    string | null;
+  @Column('text') description!: string;
+  @Column('text', { name: 'masked_image_ref', nullable: true })
+  maskedImageRef!: string | null;
+}
