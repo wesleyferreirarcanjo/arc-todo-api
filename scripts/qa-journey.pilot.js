@@ -1,6 +1,8 @@
 // npm run build && node scripts/qa-journey.pilot.js ../arc-todo-mcp/.venv ../arc-todo-mcp
 // Requires Docker, Playwright Chromium and local llama-server on port 44115.
 // Optional --clef sends one masked synthetic checkout checkpoint to Clef Flash.
+// Or --extended <web checkout> <extension checkout> to test the local browser adapters.
+// The extended run uses OpenSSL (PATH or OPENSSL_BIN) for a temporary loopback certificate.
 const clefAccounts = process.env.QA_CLEF_FREE_ACCOUNTS;
 for (const key of Object.keys(process.env)) if (key.startsWith('QA_CLEF_')) delete process.env[key];
 const assert = require('node:assert/strict');
@@ -26,7 +28,8 @@ let app,
   container,
   storage,
   orders = 0,
-  clipped = false;
+  clipped = false,
+  renamed = false;
 const fixture = createServer((req, res) => {
   if (req.url === '/orders' && req.method === 'POST') {
     orders++;
@@ -35,7 +38,7 @@ const fixture = createServer((req, res) => {
   res.setHeader('Content-Type', 'text/html');
   res.end(`<title>Forma</title><h1>Guest checkout</h1><p>1 print with shipping $53</p>
   ${clipped ? '<style>output{display:block;width:12px;overflow:hidden}</style>' : ''}
-  <label>ZIP <input id="zip"></label><button id="decline" onclick="document.querySelector('output').innerText='Declined'">Decline</button><button id="pay">Place order</button>
+  <label>ZIP <input id="zip"></label><button id="${renamed ? 'decline-v2' : 'decline'}" onclick="document.querySelector('output').innerText='Declined'">Decline</button><button id="pay">Place order</button>
   <output>Ready</output><script>
   const out = document.querySelector('output');
   zip.oninput = () => out.innerText = zip.value.length===5?'Valid ZIP':'Short ZIP';
@@ -466,6 +469,16 @@ async function pilot() {
   );
   const local = await start(revision, 'local');
   assert.equal((await get('qa-runs/' + local)).browser, 'local');
+  const command = async (command) => {
+    const expectedSeq = (await get('qa-runs/' + local + '/snapshot')).lastSeq;
+    const body = { command, expectedSeq, commandId: id() };
+    assert.equal((await post(local + '/control', body)).status, 'accepted');
+    assert.equal((await post(local + '/control', body)).status, 'stale');
+  };
+  await command('pause');
+  assert.equal((await get('qa-runs/' + local + '/live')).mode, 'paused');
+  await command('resume');
+  assert.equal((await get('qa-runs/' + local + '/live')).mode, 'running');
   await fetch(api + '/projects/' + project + '/qa-runs/' + local + '/stop', {
     method: 'POST',
     headers: auth,
@@ -482,6 +495,61 @@ async function pilot() {
   assert.equal(before, calls.length);
   assert.equal((await get('qa-runs/' + guided + '/readiness')).branches[0].coverage, 'verified');
   assert.match(await get('qa-runs/' + guided + '/export/' + branch.branchId), /Recorded path/);
+  if (process.argv[4] === '--extended') {
+    renamed = true;
+    const changed = await start(revision, 'remote', 'offline');
+    await wait(changed, 'failed');
+    renamed = false;
+    const attempt = (await get('qa-runs/' + changed)).branches[0].attempts.at(-1);
+    assert.equal(attempt.stepId, 'decline');
+    const goal = (
+      await tool('workflow_start', {
+        selection: { goal: 'Inspect guest ZIP' },
+        environment,
+        options: {
+          personas: ['guest'],
+          mode: 'assisted',
+          strategy: 'exploratory',
+          browser: 'local',
+        },
+        requestId: id(),
+      })
+    ).runIds[0];
+    assert((await get('qa-runs/' + goal)).requiresAi);
+    await post(goal + '/stop', {});
+    process.stdout.write(
+      JSON.stringify({
+        local,
+        changed,
+        step: attempt.stepId,
+        diagnosis: attempt.diagnosis,
+        goal,
+        project,
+        org,
+        draftId,
+        guided,
+        offline,
+      }) + '\n',
+    );
+    await require('./qa-journey.extended')({
+      api,
+      auth,
+      org,
+      user,
+      project,
+      draftId,
+      origin,
+      environment,
+      db,
+      get,
+      post,
+      tool,
+      guided,
+      dir,
+    });
+    assert.equal(orders, 0);
+    return;
+  }
   if (withClef) {
     process.env.QA_CLEF_FREE_ACCOUNTS = clefAccounts;
     process.env.QA_CLEF_MODEL = 'clef-flash';
@@ -637,7 +705,7 @@ async function pilot() {
   );
 }
 const cwd = process.cwd();
-for (const i of [2, 3]) if (process.argv[i]) process.argv[i] = resolve(process.argv[i]);
+for (const i of [2, 3, 5, 6]) if (process.argv[i]) process.argv[i] = resolve(process.argv[i]);
 pilot()
   .catch((error) => {
     console.error(error);
@@ -652,6 +720,6 @@ pilot()
     await app?.close();
     if (storage) docker('stop', '-t', '1', storage);
     if (container) docker('stop', '-t', '1', container);
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
     process.exit(process.exitCode ?? 0);
   });
