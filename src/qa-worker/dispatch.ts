@@ -1,0 +1,213 @@
+import { randomUUID, createHash } from 'node:crypto';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { frame, Session, verify } from './browser';
+
+export type Job = {
+  runId: string;
+  branchId: string;
+  seq: number;
+  leaseId: string;
+  until: number;
+  projectId: string;
+  revisionId: string;
+  setupRef: string;
+  persona: string;
+  mode: string;
+  environment: { id: string; origins: string[]; kind: string };
+  step: {
+    id: string;
+    action: string;
+    target?: string;
+    requiresAi?: boolean;
+    outcome?: { deadlineMs: number };
+  };
+};
+export type Action = {
+  action: string;
+  target?: string;
+  selector?: string;
+  value?: string;
+  path?: string;
+  expect: { selector: string; text: string };
+  waitMs?: number;
+  nextStepId?: string;
+  effect?: { path: string; method: string; operation: 'submit' | 'create' };
+  check?: { path: string; status: number; body: string };
+};
+type Permit = (operation: string, target: string, state: string) => Promise<boolean>;
+
+export async function dispatch(
+  session: Session,
+  job: Job,
+  action: Action,
+  authorize: Permit,
+  directory: string,
+  save = async (path: string, data: string) => writeFile(path, data, { mode: 0o600 }),
+  stream?: (ref: string) => Promise<void>,
+) {
+  const page = session.page;
+  const origin = job.environment.origins[0];
+  const url = (path: string) => {
+    const parsed = new URL(path, origin);
+    if (parsed.origin !== origin || parsed.username || parsed.password) throw Error('destination');
+    return parsed.href;
+  };
+  const ref = randomUUID() + '.json';
+  const frames: number[][][] = [];
+  let state = 'initial',
+    reason = 'action',
+    sent = false,
+    confirmed = false,
+    navigation = false;
+  const capture = async () => {
+    frames.push(await frame(session));
+    await save(join(directory, ref), JSON.stringify(frames));
+    if (stream) await stream(ref);
+  };
+  const permit = async (operation: string, target: string) => {
+    state = createHash('sha256')
+      .update(JSON.stringify([page.url(), await frame(session)]))
+      .digest('hex');
+    if (
+      !(await authorize(operation, target, state)) ||
+      Date.now() >= job.until ||
+      state !==
+        createHash('sha256')
+          .update(JSON.stringify([page.url(), await frame(session)]))
+          .digest('hex')
+    ) {
+      reason = 'denied';
+      throw Error(reason);
+    }
+  };
+  try {
+    if (
+      job.mode !== 'offline' ||
+      job.step.requiresAi ||
+      job.environment.kind !== 'test' ||
+      action.action !== job.step.action ||
+      action.target !== job.step.target ||
+      !action.expect?.text ||
+      session.blocked ||
+      !Number.isFinite(job.until) ||
+      (action.waitMs ?? 0) < 0 ||
+      (action.waitMs ?? 0) > 10000
+    )
+      throw Error('scope');
+    await capture();
+    const effect = action.effect;
+    session.route = async (route) => {
+      const req = route.request();
+      const destination = req.url();
+      const method = req.method();
+      if (new URL(destination).origin !== origin || Date.now() >= job.until) throw Error('blocked');
+      const mutation = effect && method === effect.method && destination === url(effect.path);
+      if (mutation) {
+        if (
+          sent ||
+          !['POST', 'PUT', 'PATCH'].includes(method) ||
+          !['submit', 'create'].includes(effect.operation)
+        )
+          throw Error('blocked');
+        sent = true;
+        await permit(effect.operation, action.target!);
+      } else if (
+        method === 'GET' &&
+        req.isNavigationRequest() &&
+        req.frame() === page.mainFrame() &&
+        !navigation &&
+        action.action === 'navigate' &&
+        destination === url(action.path!)
+      ) {
+        navigation = true;
+        if (!(await authorize('navigate', destination, state)) || Date.now() >= job.until)
+          throw Error('denied');
+      } else if (
+        method !== 'GET' ||
+        !['script', 'stylesheet', 'font', 'image'].includes(req.resourceType())
+      )
+        throw Error('blocked');
+      const response = await route.fetch({ maxRedirects: 0, timeout: 5000 });
+      if (!response.ok()) throw Error('redirect or HTTP error');
+      if (mutation) confirmed = true;
+      await route.fulfill({ response });
+      await response.dispose();
+    };
+    const locator = page.locator(action.selector ?? action.target ?? 'body');
+    switch (action.action) {
+      case 'navigate':
+        state = createHash('sha256').update(JSON.stringify(frames)).digest('hex');
+        await page.goto(url(action.path!));
+        break;
+      case 'click':
+      case 'fill':
+      case 'select':
+      case 'check':
+        await permit('submit', action.target!);
+        if (action.action === 'click') await locator.click();
+        if (action.action === 'fill') await locator.fill(action.value!);
+        if (action.action === 'select') await locator.selectOption(action.value!);
+        if (action.action === 'check') await locator.check();
+        break;
+      case 'assert':
+      case 'pass':
+      case 'wait':
+        break;
+      default:
+        throw Error('unsupported');
+    }
+    await capture();
+    await delay(action.waitMs ?? 0);
+    const deadline = Math.min(10000, Math.max(1, job.step.outcome?.deadlineMs ?? 3000));
+    reason = 'missing';
+    await page
+      .getByText(action.expect.text, { exact: true })
+      .first()
+      .waitFor({ state: 'visible', timeout: deadline });
+    reason = await verify(session, action.expect.selector, action.expect.text, deadline);
+    if (reason) throw Error(reason);
+    reason = 'api-check';
+    if (action.check) {
+      const endpoint = url(action.check.path);
+      await permit('navigate', endpoint);
+      const result = await page.request.get(endpoint, { timeout: 5000, maxRedirects: 0 });
+      if (
+        !result.ok() ||
+        result.status() !== action.check.status ||
+        (await result.text()) !== action.check.body
+      )
+        throw Error(reason);
+      await result.dispose();
+    }
+    await capture();
+    if (
+      session.blocked ||
+      (action.action === 'navigate' && !navigation) ||
+      (effect && !confirmed) ||
+      Date.now() >= job.until
+    )
+      throw Error(reason);
+    return {
+      result: 'passed',
+      state,
+      maskedFrameRef: ref,
+      errors: [],
+      nextStepId: action.nextStepId,
+    };
+  } catch (error) {
+    if (session.blocked) reason = 'blocked';
+    if ((error as NodeJS.ErrnoException).code === 'ENOSPC') reason = 'storage-full';
+    else if (frames.length && !session.blocked)
+      await capture().catch(() => console.warn('Cannot capture failure frame'));
+    return {
+      result: sent && !confirmed ? 'uncertain' : 'failed',
+      state,
+      maskedFrameRef: reason === 'storage-full' || !frames.length ? undefined : ref,
+      errors: [reason],
+    };
+  } finally {
+    session.route = undefined;
+  }
+}

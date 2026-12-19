@@ -74,6 +74,7 @@
     "passport": "^0.7.0",
     "passport-jwt": "^4.0.1",
     "pg": "^8.13.0",
+    "playwright": "1.66.1",
     "puppeteer-core": "^25.9.0",
     "reflect-metadata": "^0.2.2",
     "robots-parser": "^3.0.1",
