@@ -1,3 +1,4 @@
+import { QaSetup } from './setup';
 import {
   HttpException,
   BadRequestException,
@@ -201,6 +202,7 @@ export class Runner {
     private environments: QaEnvironments,
     private policy: QaPolicy,
     private credentials: QaCredentials,
+    private setup: QaSetup,
   ) {}
 
   async start(request: Start, requestId: string): Promise<string[]> {
@@ -315,7 +317,7 @@ export class Runner {
     const browser = localUser ? 'local' : 'remote';
     if (!ref(worker) || !Array.isArray(capabilities) || !capabilities.includes(browser))
       throw new BadRequestException('Invalid worker');
-    return this.db.transaction(async (tx) => {
+    const lease = await this.db.transaction(async (tx) => {
       // ponytail: serialize a small active queue. Use indexed capacity slots for large worker pools.
       const runs = await tx.find(QaRun, {
         where: { active: true, ...(localUser && { userId: localUser }) },
@@ -412,6 +414,30 @@ export class Runner {
       }
       return null;
     });
+    if (
+      lease?.step.action === 'reset' &&
+      lease.setupRef &&
+      !['none', 'fresh', 'guest'].includes(lease.setupRef)
+    ) {
+      try {
+        lease.fixtureHandles = await this.setup.prepare(
+          lease.runId,
+          lease.setupRef,
+          lease.environment.id,
+          lease.branchId,
+        );
+      } catch {
+        await this.advance(
+          lease.runId,
+          lease.branchId,
+          lease.seq,
+          { worker, leaseId: lease.leaseId, result: 'failed' },
+          localUser,
+        );
+        return null;
+      }
+    }
+    return lease;
   }
 
   private context(run: QaRun, branch: Branch, tabId: string, environment: QaEnvironment) {
@@ -565,7 +591,7 @@ export class Runner {
       [evidenceRef, nextStepId, equivalentProofRef].some((value) => value !== undefined && !ref(value))
     )
       throw new BadRequestException('Invalid observation');
-    return this.db.transaction(async (tx) => {
+    const outcome = await this.db.transaction(async (tx) => {
       const run = await this.load(tx, runId, localUser ? { userId: localUser } : {});
       const state = run.state;
       const branch = state.branches.find((b) => b.id === branchId);
@@ -603,9 +629,12 @@ export class Runner {
       else if (result === 'uncertain') branch.status = 'uncertain';
       else if (state.cost > state.budgets.maxCost) branch.status = 'budget';
       else if (attempt.action === 'reset') {
-        if (result !== 'reset') branch.status = 'reset-failed';
+        if (
+          result !== 'reset' ||
+          JSON.stringify(fixtureHandles) !== JSON.stringify(branch.fixtureHandles)
+        )
+          branch.status = 'reset-failed';
         else {
-          branch.fixtureHandles = fixtureHandles;
           ready(branch, state);
         }
       } else if (result === 'retry' || result === 'no-progress') {
@@ -646,8 +675,14 @@ export class Runner {
         }
       }
       await this.persist(tx, run);
-      return { seq: branch.seq, status: branch.status };
+      return {
+        seq: branch.seq,
+        status: branch.status,
+        terminal: !run.active && !['manual', 'ai'].includes(branch.status),
+      };
     });
+    if (outcome.terminal) await this.setup?.cleanup(runId);
+    return { seq: outcome.seq, status: outcome.status };
   }
 
   async progress(projectId: string, userId: string, id: string) {
@@ -710,6 +745,7 @@ export class Runner {
       }
       await this.persist(tx, run);
     });
+    await this.setup?.cleanup(id);
     return { runId: id };
   }
 }

@@ -8,6 +8,7 @@ import { ConversationMessage } from '../conversations/conversation-message.entit
 import { ConversationTaskContext } from '../conversations/conversation-task-context.entity';
 import { ChatbotSetting } from '../chatbot-settings/chatbot-setting.entity';
 import { ProjectDiagram } from '../diagrams/project-diagram.entity';
+import { FixtureLedger } from '../qa-runs/fixture-ledger.entity';
 import { ProjectQaProfile } from '../qa-info/project-qa-profile.entity';
 import { ProjectWireframe } from '../wireframes/project-wireframe.entity';
 import { ProjectDesign } from '../design/project-design.entity';
@@ -74,6 +75,7 @@ export const entities = [
   BoardCycle,
   BoardCycleHistoryEntry,
   ProjectDiagram,
+  FixtureLedger,
   ProjectQaProfile,
   ProjectWireframe,
   ProjectDesign,
