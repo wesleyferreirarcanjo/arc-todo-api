@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import type { DataSource } from 'typeorm';
+import { approved, dispatch } from './clef-eligibility';
 import { Logger } from '@nestjs/common';
 import type { WorkflowScreen, WorkflowDraft } from '../workflows/workflow.entity';
 
@@ -40,23 +42,18 @@ export type Evaluation = {
 };
 const cache = new Map<string, Evaluation>();
 type Account = { accountId: string; token: string };
-let nextAccount = 0;
-const exhausted = new Map<string, number>();
-
 function accounts(): Account[] {
   const config = process.env.QA_CLEF_FREE_ACCOUNTS;
   let entries: Account[];
   try {
-    entries = config
-      ? JSON.parse(config)
-      : [{ accountId: process.env.QA_CLEF_ACCOUNT_ID ?? '', token: process.env.QA_CLEF_TOKEN ?? '' }];
+    entries = config ? JSON.parse(config) : [];
   } catch {
     Logger.warn('Invalid QA_CLEF_FREE_ACCOUNTS JSON', 'Clef');
     return [];
   }
   if (!Array.isArray(entries) || entries.some(a =>
     typeof a?.accountId !== 'string' || !/^[a-f0-9]{32}$/i.test(a.accountId) ||
-    typeof a.token !== 'string' || !/^\S+$/.test(a.token)
+    !approved(a.accountId) || typeof a.token !== 'string' || !/^\S+$/.test(a.token)
   ) || new Set(entries.map(a => a.accountId.toLowerCase())).size !== entries.length) return [];
   return entries;
 }
@@ -105,6 +102,7 @@ export async function judge(
   screen: WorkflowScreen | undefined,
   step: WorkflowDraft['steps'][number],
   reference?: string,
+  db?: DataSource,
 ): Promise<Evaluation> {
   const {
     QA_CLEF_MODEL: model = 'clef-flash',
@@ -147,31 +145,9 @@ export async function judge(
   unavailable.inputHash = inputHash;
   const hit = cache.get(inputHash);
   if (hit) return { ...hit, cached: true, tokens: 0 };
-  // Only rotate between independent evaluations. Never replay a rejected request.
-  const day = Math.floor(Date.now() / 86400000);
-  let selected: Account | undefined;
-  for (let i = 0; i < pool.length; i++) {
-    const candidate = pool[nextAccount++ % pool.length];
-    if (exhausted.get(candidate.accountId) !== day) {
-      selected = candidate;
-      break;
-    }
-  }
-  if (!selected) return unavailable;
-  const { accountId: account, token } = selected;
   try {
-    const response = await fetch(
-      'https://api.cloudflare.com/client/v4/accounts/' + account + '/ai/run/' + modelId,
-      {
-        method: 'POST',
-        redirect: 'error',
-        headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-        body,
-        signal: AbortSignal.timeout(5000),
-      },
-    );
-    if (response.status === 429 || response.status === 402) exhausted.set(account, day);
-    if (!response.ok) return unavailable;
+    const response = await dispatch(pool, modelId, body, db);
+    if (!response?.ok) return unavailable;
     const { success, result } = await response.json();
     if (!success || ![modelId, model].includes(result?.model)) return unavailable;
     const answers = parse(result.answers);

@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { judge } = require('../dist/qa-runs/clef');
+let { judge } = require('../dist/qa-runs/clef');
 const { diagnose, equivalent } = require('../dist/qa-runs/diagnosis');
 const png =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
@@ -88,7 +88,7 @@ async function check() {
         options: { mode: 'assisted', browser: 'remote', strategy: 'strict', clef },
       },
     };
-    const db = { transaction: (fn) => fn({ findOne: async () => run, save: async () => {} }) };
+    const db = { query: store.query.bind(store), transaction: (fn) => fn({ findOne: async () => run, save: async () => {} }) };
     const runner = new Runner(db, null, null, null, { invalidate() {} }, { revoke() {} });
     await runner.advance(run.id, 'a', 1, {
       worker: 'w',
@@ -116,6 +116,19 @@ async function check() {
     }
     return branch;
   }
+  const evaluate = () => judge(png, hash, screen, step, undefined, store);
+  const store = {
+    until: 0,
+    async query(sql, params) {
+      assert(!JSON.stringify(params).includes('test-token'));
+      if (sql.startsWith('INSERT')) {
+        if (this.until > Date.now()) return [];
+        this.until = Infinity;
+        return [{ account: params[0] }];
+      }
+      this.until = params[1] === 'infinity' ? Infinity : Date.parse(params[1]);
+    },
+  };
   await advance('passed', [], false);
   assert.equal((await advance('failed', ['unstable'], false)).status, 'ready');
   step.action = 'click';
@@ -123,15 +136,51 @@ async function check() {
   assert.equal((await advance('changed', [], false)).status, 'failed');
   step.action = 'assert';
   assert.equal(calls, 0);
+  assert.equal((await evaluate()).status, 'unavailable', 'legacy credentials must be ignored');
+  const pool = [{ accountId: 'b'.repeat(32), token: 'test-token' }];
+  process.env.QA_CLEF_FREE_ACCOUNTS = JSON.stringify(pool);
+  assert.equal((await evaluate()).status, 'unavailable', 'unapproved account');
+  const eligibility = require('../dist/qa-runs/clef-eligibility');
+  eligibility.approved = () => true;
+  const respond = global.fetch;
+  let plan = 'paid', status = 200, checks = 0;
+  global.fetch = async (url, options) => {
+    if (options.method === 'POST') {
+      if (status !== 200) {
+        calls++;
+        return new Response(null, { status, headers: { 'Retry-After': '172800' } });
+      }
+      return respond(url, options);
+    }
+    checks++;
+    if (plan === 'offline') throw new Error('provider unavailable');
+    if (url.endsWith('/verify')) return Response.json({ success: true, result: { status: 'active' } });
+    assert(url.endsWith('/subscriptions'));
+    return Response.json({
+      success: true, result: plan === 'missing' ? [] : [{
+        rate_plan: { id: plan, public_name: 'Workers Free' }, state: 'Provisioned', price: 0,
+      }],
+    });
+  };
+  for (plan of ['paid', 'missing', 'offline']) {
+    assert.equal((await evaluate()).status, 'unavailable');
+    assert.equal(calls, 0);
+  }
+  plan = 'free';
   assert.equal((await advance('passed', [])).stepId, 'end');
   assert.equal((await advance('failed', ['text'])).status, 'failed');
   assert.equal((await advance('uncertain', ['action'])).status, 'uncertain');
-  const evaluate = () => judge(png, hash, screen, step);
+  const before = checks;
   assert.equal((await evaluate()).band, 'low');
-  await evaluate();
+  assert.equal((await evaluate()).cached, true);
+  assert.equal(checks, before);
   assert.equal(calls, 1);
-  defect = 0.9;
   screen.version++;
+  plan = 'paid';
+  assert.equal((await evaluate()).status, 'unavailable');
+  assert.equal(calls, 1);
+  plan = 'free';
+  defect = 0.9;
   assert.equal((await evaluate()).band, 'high');
   assert.equal((await advance('passed', [])).status, 'failed');
   malformed = true;
@@ -139,30 +188,26 @@ async function check() {
   assert.equal((await evaluate()).status, 'unavailable');
   assert.equal((await judge(undefined, hash, screen, step)).status, 'unavailable');
   assert.equal(calls, 3);
-  const pool = ['b', 'c', 'd'].map(c => ({ accountId: c.repeat(32), token: 'test-' + c }));
-  process.env.QA_CLEF_FREE_ACCOUNTS = JSON.stringify(pool);
-  const sent = [];
-  const respond = global.fetch;
-  malformed = false;
-  global.fetch = async (url, options) => {
-    const entry = pool.find(a => url.includes('/accounts/' + a.accountId + '/'));
-    sent.push(entry?.accountId[0]);
-    if (!entry || options.headers.Authorization !== 'Bearer ' + entry.token) return Response.error();
-    if (sent.length === 2) return new Response(null, { status: 429 });
-    return respond(url, options);
-  };
-  for (const status of ['available', 'unavailable', 'available', 'available', 'available']) {
-    screen.version++;
-    assert.equal((await evaluate()).status, status);
-    if (status === 'available') assert.equal((await evaluate()).cached, true);
-  }
-  assert.deepEqual(sent, ['b', 'c', 'd', 'b', 'd']);
   for (const config of ['invalid', '[]', JSON.stringify([pool[0], pool[0]])]) {
     process.env.QA_CLEF_FREE_ACCOUNTS = config;
-    screen.version++;
     assert.equal((await evaluate()).status, 'unavailable');
   }
-  assert.equal(sent.length, 5);
+  assert.equal(calls, 3);
+  process.env.QA_CLEF_FREE_ACCOUNTS = JSON.stringify(pool);
+  for (status of [429, 402, 401, 403]) {
+    store.until = 0;
+    const prior = calls;
+    const started = Date.now();
+    const results = await Promise.all([evaluate(), evaluate()]);
+    assert(results.every(r => r.status === 'unavailable'));
+    assert.equal(calls, prior + 1);
+    if (status < 404 && status !== 402) assert.equal(store.until, Infinity);
+    else assert(store.until >= started + 172800000 && Number.isFinite(store.until));
+    delete require.cache[require.resolve('../dist/qa-runs/clef')];
+    judge = require('../dist/qa-runs/clef').judge;
+    assert.equal((await evaluate()).status, 'unavailable');
+    assert.equal(calls, prior + 1);
+  }
   const classify = (result, errors) =>
     diagnose('zip', { result, errors, action: 'click', strategy: 'strict' }).classification;
   assert.equal(classify('failed', ['text']), 'product');
