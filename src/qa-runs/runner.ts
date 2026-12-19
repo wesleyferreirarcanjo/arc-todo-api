@@ -1,0 +1,922 @@
+import { Evaluation, judge } from './clef';
+import {
+  classifications,
+  diagnose,
+  Diagnosis,
+  safeRead,
+  equivalent,
+  TechnicalProof,
+} from './diagnosis';
+import { DecisionRequest, requestDecision } from './decisions';
+import { Events, Evidence } from './events';
+import { QaSetup } from './setup';
+import {
+  HttpException,
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { createHash, randomUUID } from 'node:crypto';
+import { isUUID } from 'class-validator';
+import { DataSource, EntityManager } from 'typeorm';
+import { ProjectAccessService } from '../projects/project-access.service';
+import { Operation, QaEnvironment } from './environment.entity';
+import { QaPolicy, QaObservation, QaIntent } from './policy';
+import { QaCredentials } from './credentials';
+import { QaEnvironments } from './qa-permissions.module';
+import { QaRun } from './qa-run.entity';
+
+import { WorkflowRevisions } from '../workflows/revisions';
+import { WorkflowRevision as Revision } from '../workflows/workflow.entity';
+
+type Step =
+  | Revision['draft']['steps'][number]
+  | {
+      id: 'goal';
+      action: 'goal';
+      target?: string;
+      requiresAi: true;
+      checkpoint?: never;
+      sideEffects?: never;
+    };
+export type Authorization = {
+  branchId: string;
+  expectedSeq: number;
+  worker: string;
+  leaseId: string;
+  operation: Operation;
+  consequence: string;
+  observation: QaObservation;
+};
+const defaults = { maxSteps: 100, timeoutMs: 900000, maxRetries: 2, maxNoProgress: 3, maxCost: 0 };
+type Options = {
+  strategy: 'strict' | 'adaptive' | 'exploratory';
+  mode: 'offline' | 'assisted';
+  supervision?: 'supervised' | 'autonomous';
+  browser?: 'local' | 'remote';
+  clef?: boolean;
+  sourceBinding?: string;
+};
+export type Start = Options & {
+  projectId: string;
+  userId: string;
+  revisionRefs?: string[] | 'all';
+  environmentRef: string;
+  personas: string[];
+  goal?: string;
+  budgets?: Partial<typeof defaults>;
+};
+export type Observation = {
+  evidence?: Evidence;
+  observation?: {
+    roles?: string[];
+    maskedFrameRef?: string;
+    state: string;
+    errors: string[];
+    result: string;
+  };
+  worker: string;
+  leaseId: string;
+  result: string;
+  nextStepId?: string;
+  evidenceRef?: string;
+  fixtureHandles?: string[];
+  cost?: number;
+  technicalProof?: TechnicalProof;
+  equivalentProofRef?: string;
+};
+type Branch = {
+  id: string;
+  persona: string;
+  stepId: string;
+  seq: number;
+  status:
+    | 'reset'
+    | 'ready'
+    | 'manual'
+    | 'decision'
+    | 'pending-diagnosis'
+    | 'ai'
+    | 'leased'
+    | 'passed'
+    | 'failed'
+    | 'uncertain'
+    | 'reset-failed'
+    | 'stopped'
+    | 'budget';
+  request?: DecisionRequest;
+  decision?: { action: string; state: string; expiresAt: number };
+  retries: number;
+  stalled: number;
+  fixtureHandles: string[];
+  challenge?: { id: string; intent: QaIntent; page: QaObservation; approval?: string };
+  lease?: { worker: string; id: string; until: number };
+  attempts: {
+    seq: number;
+    stepId: string;
+    action: string;
+    at: number;
+    worker: string;
+    evaluation?: Evaluation;
+    diagnosis?: Diagnosis;
+    observation?: Observation['observation'];
+    authorized?: boolean;
+    result?: string;
+    evidenceRef?: string;
+    cost?: number;
+    equivalentProofRef?: string;
+    nextStepId?: string;
+  }[];
+  approvals: { seq: number; userId: string; at: number }[];
+};
+export type RunState = {
+  lastSeq?: number;
+  revision: Revision | null;
+  goal?: string;
+  environment: QaEnvironment;
+  options: Required<Omit<Options, 'sourceBinding'>> & Pick<Options, 'sourceBinding'>;
+  budgets: typeof defaults;
+  cost: number;
+  branches: Branch[];
+  requiresAi: boolean;
+};
+
+function ref(value: unknown): value is string {
+  return typeof value === 'string' && /^[\w.:/-]{1,200}$/.test(value);
+}
+
+function validate(request: Start, requestId: string) {
+  const { revisionRefs, goal, personas, strategy, mode, budgets } = request;
+  if (
+    !ref(requestId) ||
+    !ref(request.environmentRef) ||
+    !['strict', 'adaptive', 'exploratory'].includes(strategy) ||
+    !['offline', 'assisted'].includes(mode) ||
+    !['supervised', 'autonomous', undefined].includes(request.supervision) ||
+    !['remote', 'local', undefined].includes(request.browser) ||
+    (request.clef !== undefined && typeof request.clef !== 'boolean') ||
+    (request.sourceBinding !== undefined && !ref(request.sourceBinding)) ||
+    !Array.isArray(personas) ||
+    !personas.length ||
+    personas.length > 50 ||
+    !personas.every(ref) ||
+    (goal !== undefined
+      ? typeof goal !== 'string' ||
+        !goal.trim() ||
+        goal.length > 4000 ||
+        !!revisionRefs ||
+        strategy === 'strict' ||
+        mode === 'offline'
+      : revisionRefs !== 'all' &&
+        (!Array.isArray(revisionRefs) ||
+          !revisionRefs.length ||
+          !revisionRefs.every((id) => isUUID(id)) ||
+          new Set(revisionRefs).size !== revisionRefs.length))
+  ) {
+    throw new BadRequestException('Invalid run selection');
+  }
+  const limits = { ...defaults, ...budgets };
+  for (const [name, limit] of Object.entries(limits)) {
+    const max = {
+      maxSteps: 1000,
+      timeoutMs: 86400000,
+      maxRetries: 10,
+      maxNoProgress: 20,
+      maxCost: 1000000,
+    }[name];
+    if (
+      !max ||
+      !Number.isSafeInteger(limit) ||
+      limit > max ||
+      limit < (['maxRetries', 'maxCost'].includes(name) ? 0 : 1)
+    )
+      throw new BadRequestException('Invalid run budget');
+  }
+  return limits;
+}
+
+function current(branch: Branch, state: RunState): Step {
+  return (
+    state.revision?.draft.steps.find((step) => step.id === branch.stepId) ?? {
+      id: 'goal',
+      action: 'goal',
+      target: state.goal,
+      requiresAi: true,
+    }
+  );
+}
+
+function ready(branch: Branch, state: RunState) {
+  const step = current(branch, state);
+  if (
+    step.action === 'manual' ||
+    step.checkpoint === 'manual' ||
+    (state.options.supervision === 'supervised' && step.sideEffects?.length)
+  )
+    branch.status = 'manual';
+  else if (step.requiresAi && state.options.mode === 'offline') branch.status = 'ai';
+  else branch.status = 'ready';
+}
+
+@Injectable()
+export class Runner {
+  constructor(
+    private db: DataSource,
+    private access: ProjectAccessService,
+    private revisions: WorkflowRevisions,
+    private environments: QaEnvironments,
+    private policy: QaPolicy,
+    private credentials: QaCredentials,
+    private setup: QaSetup,
+    private events: Events,
+  ) {}
+
+  async start(request: Start, requestId: string): Promise<string[]> {
+    const {
+      userId,
+      projectId,
+      revisionRefs,
+      goal,
+      environmentRef,
+      personas,
+      strategy,
+      mode,
+      supervision = 'supervised',
+      browser = 'remote',
+      clef = false,
+      sourceBinding,
+    } = request;
+    await this.access.assertProjectAccess(userId, projectId);
+    const limits = validate(request, requestId);
+    const options = { strategy, mode, supervision, browser, clef, sourceBinding };
+    const fingerprint = createHash('sha256')
+      .update(JSON.stringify([revisionRefs, goal, environmentRef, personas, options, limits]))
+      .digest('hex');
+    return this.db.transaction(async (tx) => {
+      const where = { projectId, userId, requestId };
+      await tx.query('SELECT pg_advisory_xact_lock(hashtext($1))', [JSON.stringify(where)]);
+      const existing = await tx.find(QaRun, { where, order: { position: 'ASC' } });
+      if (existing.length) {
+        if (existing[0].fingerprint !== fingerprint)
+          throw new ConflictException('Request ID already used');
+        return existing.map((run) => run.id);
+      }
+      const environment = await this.environments.resolve(projectId, userId, environmentRef);
+      if (environment.projectId !== projectId || !environment.deployedBuild)
+        throw new BadRequestException('Missing deployed build');
+      const selected = revisionRefs
+        ? await this.revisions.resolve(projectId, userId, revisionRefs)
+        : [null];
+      if (!selected.length) throw new BadRequestException('No workflows selected');
+      const createdAt = new Date();
+      const runs = selected.map((revision, position) => {
+        const draft = revision?.draft;
+        if (
+          revision &&
+          (revision.projectId !== projectId || revision.draft.environmentRef !== environmentRef)
+        )
+          throw new BadRequestException('Workflow environment mismatch');
+        const budgets = { ...limits };
+        if (draft) {
+          budgets.maxSteps = Math.min(budgets.maxSteps, draft.budgets.maxSteps);
+          budgets.timeoutMs = Math.min(budgets.timeoutMs, draft.budgets.timeoutMs);
+        }
+        const state: RunState = {
+          revision,
+          goal,
+          environment,
+          options,
+          budgets,
+          cost: 0,
+          requiresAi: !draft || draft.steps.some((step) => step.requiresAi),
+          branches: personas.map((persona) => ({
+            id: randomUUID(),
+            persona,
+            stepId: draft?.entry ?? 'goal',
+            seq: 0,
+            status: 'reset',
+            retries: 0,
+            stalled: 0,
+            fixtureHandles: [],
+            attempts: [],
+            approvals: [],
+          })),
+        };
+        return Object.assign(new QaRun(), where, {
+          id: randomUUID(),
+          position,
+          createdAt,
+          fingerprint,
+          active: true,
+          state,
+        });
+      });
+      await tx.insert(QaRun, runs);
+      for (const run of runs) {
+        await this.events?.append(tx, run, run.state.branches[0], 'started');
+        if (this.events) await tx.save(run);
+      }
+      return runs.map((run) => run.id);
+    });
+  }
+
+  private async persist(tx: EntityManager, run: QaRun) {
+    run.active =
+      run.state.branches.some((b) => ['ready', 'reset', 'leased'].includes(b.status)) &&
+      !run.state.branches.some((b) =>
+        ['uncertain', 'reset-failed', 'budget', 'stopped'].includes(b.status),
+      );
+    if (!run.active) {
+      this.policy.invalidate(run.id);
+      this.credentials.revoke(run.id);
+    }
+    await tx.save(run);
+  }
+
+  private async load(tx: EntityManager, id: string, scope: Partial<QaRun>) {
+    if (!isUUID(id)) throw new BadRequestException();
+    const row = await tx.findOne(QaRun, {
+      where: { id, ...scope },
+      lock: { mode: 'pessimistic_write' },
+    });
+    if (!row) throw new NotFoundException();
+    return row;
+  }
+
+  async claim(worker: string, capabilities: string[], localUser?: string) {
+    const browser = localUser ? 'local' : 'remote';
+    if (!ref(worker) || !Array.isArray(capabilities) || !capabilities.includes(browser))
+      throw new BadRequestException('Invalid worker');
+    const lease = await this.db.transaction(async (tx) => {
+      // ponytail: serialize a small active queue. Use indexed capacity slots for large worker pools.
+      const runs = await tx.find(QaRun, {
+        where: { active: true, ...(localUser && { userId: localUser }) },
+        lock: { mode: 'pessimistic_write' },
+        order: { createdAt: 'ASC', position: 'ASC', id: 'ASC' },
+      });
+      const now = Date.now();
+      if (
+        runs.some(
+          (run) =>
+            run.state.options.browser === browser &&
+            run.state.branches.some((b) => b.lease?.worker === worker && b.lease.until > now),
+        )
+      )
+        return null;
+      for (const run of runs) {
+        const { state } = run;
+        const { options, budgets, branches, revision, environment } = state;
+        if (options.browser !== browser) continue;
+        const branch = branches.find(
+          (b) => !['passed', 'failed', 'decision', 'pending-diagnosis'].includes(b.status),
+        );
+        if (!branch) continue;
+        const deadline = run.createdAt.getTime() + budgets.timeoutMs;
+        if (branch.lease) {
+          if (branch.lease.until > now) continue;
+          branch.status = 'uncertain';
+          branch.attempts[branch.attempts.length - 1].result = 'expired';
+          delete branch.lease;
+          delete branch.challenge;
+          branch.seq++;
+          await this.events?.append(tx, run, branch, 'expired');
+          await this.persist(tx, run);
+          continue;
+        }
+        if (
+          now >= deadline ||
+          branches.reduce(
+            (n, b) =>
+              n + b.attempts.filter((a) => a.action !== 'reset' && a.result !== 'decision').length,
+            0,
+          ) >= budgets.maxSteps ||
+          state.cost > budgets.maxCost
+        ) {
+          branch.status = 'budget';
+          await this.events?.append(tx, run, branch, 'budget');
+          await this.persist(tx, run);
+          continue;
+        }
+        if (
+          !['ready', 'reset'].includes(branch.status) ||
+          (branch.status === 'reset' && capabilities.includes('resume-only')) ||
+          !capabilities.includes(options.mode)
+        )
+          continue;
+        try {
+          await this.access.assertProjectAccess(run.userId, run.projectId);
+        } catch (error) {
+          if (!(error instanceof HttpException) || ![403, 404].includes(error.getStatus()))
+            throw error;
+          branch.status = 'stopped';
+          await this.events?.append(tx, run, branch, 'stopped');
+          await this.persist(tx, run);
+          continue;
+        }
+        const step =
+          branch.status === 'reset' ? { id: 'reset', action: 'reset' } : current(branch, state);
+        const lease = { worker, id: randomUUID(), until: Math.min(deadline, now + 60000) };
+        branch.lease = lease;
+        branch.status = 'leased';
+        branch.attempts.push({
+          stepId: step.id,
+          action: step.action,
+          worker,
+          at: now,
+          seq: ++branch.seq,
+        });
+        await this.persist(tx, run);
+        return {
+          runId: run.id,
+          projectId: run.projectId,
+          branchId: branch.id,
+          seq: branch.seq,
+          leaseId: lease.id,
+          until: lease.until,
+          step,
+          decision: branch.decision,
+          persona: branch.persona,
+          ...options,
+          workflowId: revision?.workflowId,
+          environment: {
+            id: environment.id,
+            projectId: environment.projectId,
+            kind: environment.kind,
+            deployedBuild: environment.deployedBuild,
+            origins: environment.origins,
+          },
+          setupRef: revision?.draft.setupRef,
+          fixtureHandles: branch.fixtureHandles,
+          revisionId: revision?.id,
+          remainingCost: budgets.maxCost - state.cost,
+          edges: revision?.draft.edges.filter((e) => e.from === step.id),
+        };
+      }
+      return null;
+    });
+    if (
+      lease?.step.action === 'reset' &&
+      lease.setupRef &&
+      !['none', 'fresh', 'guest'].includes(lease.setupRef)
+    ) {
+      try {
+        lease.fixtureHandles = await this.setup.prepare(
+          lease.runId,
+          lease.setupRef,
+          lease.environment.id,
+          lease.branchId,
+        );
+      } catch {
+        await this.advance(
+          lease.runId,
+          lease.branchId,
+          lease.seq,
+          { worker, leaseId: lease.leaseId, result: 'failed' },
+          localUser,
+        );
+        return null;
+      }
+    }
+    return lease;
+  }
+
+  private context(run: QaRun, branch: Branch, tabId: string, environment: QaEnvironment) {
+    return {
+      projectId: run.projectId,
+      runId: run.id,
+      environmentRef: environment.id,
+      accountId: branch.persona,
+      workflowId: run.state.revision?.workflowId ?? 'goal',
+      tabId,
+      environment,
+      active: run.active,
+      ownerId: run.userId,
+      ownedRecords: branch.fixtureHandles,
+    };
+  }
+
+  async authorize(id: string, body: Authorization, localUser?: string) {
+    const page = body.observation;
+    if (
+      !page ||
+      !ref(page.tabId) ||
+      !ref(page.state) ||
+      ![page.target, page.origin, body.consequence].every(
+        (v) => typeof v === 'string' && v.length <= 500,
+      )
+    )
+      throw new BadRequestException('Invalid browser observation');
+    return this.db.transaction(async (tx) => {
+      const run = await this.load(tx, id, localUser ? { userId: localUser } : {});
+      const branch = run.state.branches.find((b) => b.id === body.branchId);
+      if (
+        !run.active ||
+        run.state.options.browser !== (localUser ? 'local' : 'remote') ||
+        !branch?.lease ||
+        branch.lease.id !== body.leaseId ||
+        branch.lease.worker !== body.worker ||
+        branch.seq !== body.expectedSeq ||
+        branch.lease.until <= Date.now()
+      )
+        throw new ConflictException('Stale lease');
+      const step = current(branch, run.state);
+      if (
+        branch.attempts.at(-1)?.action !== 'reset' &&
+        step.requiresAi &&
+        (!branch.decision ||
+          branch.decision.state !== page.state ||
+          branch.decision.expiresAt <= Date.now() ||
+          branch.decision.action !== step.action)
+      )
+        return { decision: 'deny' };
+      const env = await this.environments.resolve(
+        run.projectId,
+        run.userId,
+        run.state.environment.id,
+      );
+      const ctx = this.context(run, branch, page.tabId, env);
+      const intent: QaIntent = {
+        projectId: ctx.projectId,
+        runId: id,
+        workflowId: ctx.workflowId,
+        environmentRef: env.id,
+        accountId: ctx.accountId,
+        tabId: page.tabId,
+        origin: page.origin,
+        target: page.target,
+        operation: body.operation,
+        consequence: body.consequence,
+      };
+      const pinned = run.state.environment;
+      const decision =
+        env.deployedBuild !== pinned.deployedBuild ||
+        env.kind !== pinned.kind ||
+        !pinned.origins.includes(page.origin) ||
+        branch.lease.until <= Date.now()
+          ? 'deny'
+          : this.policy.authorize(ctx, intent, page, branch.challenge?.approval);
+      if (
+        decision === 'challenge' &&
+        (!branch.challenge ||
+          Object.entries(intent).some(
+            ([key, value]) => branch.challenge?.intent[key as keyof QaIntent] !== value,
+          ) ||
+          branch.challenge.page.state !== page.state)
+      ) {
+        const { tabId, origin, target, state, consent, manual } = page;
+        branch.challenge = {
+          id: randomUUID(),
+          intent,
+          page: { tabId, origin, target, state, consent, manual },
+        };
+      } else if (decision !== 'challenge') delete branch.challenge;
+      branch.attempts[branch.attempts.length - 1].authorized = decision === 'allow';
+      await this.persist(tx, run);
+      return { decision };
+    });
+  }
+
+  async approve(projectId: string, userId: string, id: string, challengeId: string) {
+    await this.access.assertProjectAccess(userId, projectId);
+    return this.db.transaction(async (tx) => {
+      const run = await this.load(tx, id, { projectId, userId });
+      const branch = run.state.branches.find((b) => b.challenge?.id === challengeId);
+      if (
+        !branch?.challenge ||
+        !branch.lease ||
+        branch.lease.until <= Date.now() ||
+        branch.challenge.approval
+      )
+        throw new ConflictException('Stale approval');
+      const { intent, page } = branch.challenge;
+      const ctx = this.context(run, branch, page.tabId, run.state.environment);
+      branch.challenge.approval = this.policy.approve(userId, ctx, intent, page);
+      await this.persist(tx, run);
+      return { challengeId };
+    });
+  }
+
+  async advance(
+    runId: string,
+    branchId: string,
+    expectedSeq: number,
+    observation: Observation,
+    localUser?: string,
+  ) {
+    const {
+      worker,
+      leaseId,
+      result,
+      evidenceRef,
+      fixtureHandles = [],
+      nextStepId,
+      cost = 0,
+      equivalentProofRef,
+    } = observation;
+    const page = observation.observation;
+    if (
+      page !== undefined &&
+      (!page ||
+        page.result !== result ||
+        !ref(page.state) ||
+        !Array.isArray(page.errors) ||
+        page.errors.length > 50 ||
+        !page.errors.every(ref) ||
+        (page.maskedFrameRef !== undefined && !ref(page.maskedFrameRef)))
+    )
+      throw new BadRequestException();
+    if (
+      ![
+        'decision',
+        'reset',
+        'passed',
+        'failed',
+        'uncertain',
+        'retry',
+        'no-progress',
+        'changed',
+        'equivalent',
+      ].includes(result) ||
+      !Array.isArray(fixtureHandles) ||
+      fixtureHandles.length > 100 ||
+      !fixtureHandles.every(ref) ||
+      !Number.isSafeInteger(cost) ||
+      cost < 0 ||
+      cost > 1000000 ||
+      [evidenceRef, nextStepId, equivalentProofRef].some(
+        (value) => value !== undefined && !ref(value),
+      )
+    )
+      throw new BadRequestException('Invalid observation');
+    const outcome = await this.db.transaction(async (tx) => {
+      const run = await this.load(tx, runId, localUser ? { userId: localUser } : {});
+      const state = run.state;
+      const branch = state.branches.find((b) => b.id === branchId);
+      if (
+        !run.active ||
+        state.options.browser !== (localUser ? 'local' : 'remote') ||
+        !branch?.lease ||
+        branch.lease.id !== leaseId ||
+        branch.lease.worker !== worker ||
+        branch.seq !== expectedSeq ||
+        branch.lease.until <= Date.now()
+      )
+        throw new ConflictException('Stale lease');
+      const attempt = branch.attempts[branch.attempts.length - 1];
+      if (page)
+        attempt.observation = {
+          maskedFrameRef: page.maskedFrameRef,
+          state: page.state,
+          result,
+          errors: page.errors,
+        };
+      Object.assign(attempt, { result, cost, evidenceRef, equivalentProofRef, nextStepId });
+      delete branch.lease;
+      delete branch.challenge;
+      branch.seq++;
+      state.cost += cost;
+      const step = current(branch, state);
+      const evidence =
+        !localUser && state.environment.kind === 'test' ? observation.evidence : undefined;
+      if (
+        state.options.clef &&
+        'includeInClef' in step &&
+        step.includeInClef &&
+        attempt.action !== 'reset' &&
+        ['passed', 'failed'].includes(result)
+      ) {
+        const screen = state.revision?.draft.screens.find((s) => s.id === step.screenId);
+        const reference =
+          screen?.maskedImageRef && evidence?.after
+            ? await this.events.reference(tx, run, screen.maskedImageRef)
+            : undefined;
+        attempt.evaluation = await judge(
+          evidence?.after,
+          evidence?.resultState,
+          screen,
+          step,
+          reference,
+        );
+      }
+      const accepted = branch.decision;
+      delete branch.decision;
+      if (result === 'decision') {
+        if (
+          !page ||
+          attempt.action === 'reset' ||
+          !step.requiresAi ||
+          state.options.mode !== 'assisted' ||
+          attempt.authorized
+        )
+          throw new BadRequestException();
+        branch.request = requestDecision(
+          run.id,
+          branch.id,
+          branch.seq,
+          step.target || step.id,
+          evidenceRef ? [evidenceRef] : [],
+          step.action,
+          page.state,
+          page.roles,
+        );
+        branch.status = 'decision';
+      } else if (
+        attempt.action !== 'reset' &&
+        step.requiresAi &&
+        ['passed', 'equivalent'].includes(result) &&
+        (!accepted || !attempt.authorized)
+      )
+        branch.status = 'uncertain';
+      else if (
+        attempt.action !== 'reset' &&
+        step.sideEffects?.length &&
+        !attempt.authorized &&
+        ['passed', 'equivalent'].includes(result)
+      )
+        branch.status = 'uncertain';
+      else if (result === 'uncertain') branch.status = 'uncertain';
+      else if (state.cost > state.budgets.maxCost) branch.status = 'budget';
+      else if (attempt.action === 'reset') {
+        if (
+          result !== 'reset' ||
+          JSON.stringify(fixtureHandles) !== JSON.stringify(branch.fixtureHandles)
+        )
+          branch.status = 'reset-failed';
+        else {
+          ready(branch, state);
+        }
+      } else if (result === 'retry' || result === 'no-progress') {
+        if (!safeRead(step.action, step.sideEffects)) branch.status = 'uncertain';
+        else if (!page?.errors.includes('unstable')) branch.status = 'failed';
+        else if (
+          (result === 'retry' && ++branch.retries > state.budgets.maxRetries) ||
+          (result === 'no-progress' && ++branch.stalled >= state.budgets.maxNoProgress)
+        )
+          branch.status = 'failed';
+        else ready(branch, state);
+      } else if (
+        step.action === 'fail' ||
+        result !== 'passed' ||
+        !!page?.errors.length ||
+        (attempt.evaluation && attempt.evaluation.band !== 'low')
+      ) {
+        branch.status = 'failed';
+      } else if (step.action === 'pass' || step.action === 'goal') {
+        branch.status = evidenceRef ? 'passed' : 'failed';
+      } else {
+        const edges = state.revision!.draft.edges.filter((e) => e.from === step.id);
+        const edge = nextStepId
+          ? edges.find((e) => e.to === nextStepId)
+          : edges.length === 1
+            ? edges[0]
+            : null;
+        if (!edge) throw new BadRequestException('Expected a pinned next step');
+        attempt.nextStepId = edge.to;
+        if (
+          edge.maxVisits &&
+          branch.attempts.filter((a) => a.stepId === step.id && a.nextStepId === edge.to).length >
+            edge.maxVisits
+        ) {
+          branch.status = 'failed';
+        } else {
+          branch.stepId = edge.to;
+          branch.retries = branch.stalled = 0;
+          ready(branch, state);
+        }
+      }
+      if (branch.status === 'failed' || branch.status === 'uncertain') {
+        const diagnosis = (attempt.diagnosis = diagnose(randomUUID(), {
+          result: branch.status === 'uncertain' ? 'uncertain' : result,
+          action: attempt.action,
+          errors: page?.errors,
+          evaluation: attempt.evaluation,
+        }));
+        // Only propose a new revision. The current run cannot substitute a business target.
+        if (
+          result === 'changed' &&
+          state.options.strategy === 'adaptive' &&
+          evidence?.after &&
+          state.revision &&
+          equivalentProofRef &&
+          observation.technicalProof &&
+          equivalent(state.revision.id, observation.technicalProof)
+        ) {
+          diagnosis.technicalFix = {
+            baseRevisionId: state.revision.id,
+            proofRef: equivalentProofRef,
+            selectorHash: observation.technicalProof.after.selectorHash,
+          };
+        }
+        if (
+          branch.status === 'failed' &&
+          state.options.mode === 'assisted' &&
+          diagnosis.classification === 'unresolved' &&
+          evidence?.resultState &&
+          /^[a-f0-9]{64}$/.test(evidence.resultState)
+        ) {
+          const request = (branch.request = requestDecision(
+            run.id,
+            branch.id,
+            branch.seq,
+            'Diagnose ' + step.id + ' (' + diagnosis.reason + ')',
+            [],
+            'product',
+            evidence.resultState,
+          ));
+          request.allowedActions = [...classifications];
+          if (
+            diagnosis.reason === 'unstable' &&
+            safeRead(step.action, step.sideEffects) &&
+            branch.retries < state.budgets.maxRetries
+          )
+            request.allowedActions.push('retry');
+          branch.status = 'decision';
+        }
+      }
+      await this.events?.append(tx, run, branch, result, evidence);
+      await this.persist(tx, run);
+      return {
+        seq: branch.seq,
+        status: branch.status,
+        terminal:
+          !run.active &&
+          !state.branches.some((b) =>
+            ['manual', 'ai', 'decision', 'pending-diagnosis'].includes(b.status),
+          ),
+      };
+    });
+    if (outcome.terminal) await this.setup?.cleanup(runId);
+    return { seq: outcome.seq, status: outcome.status };
+  }
+
+  async progress(projectId: string, userId: string, id: string) {
+    await this.access.assertProjectAccess(userId, projectId);
+    return this.db.transaction(async (tx) => {
+      const { state } = await this.load(tx, id, { projectId, userId });
+      return {
+        runId: id,
+        ...state.options,
+        environmentRef: state.environment.id,
+        deployedBuild: state.environment.deployedBuild,
+        requiresAi: state.requiresAi,
+        revisionId: state.revision?.id,
+        cost: state.cost,
+        branches: state.branches.map(
+          ({ id, persona, status, seq, stepId, attempts, approvals, challenge }) => ({
+            id,
+            persona,
+            status,
+            seq,
+            stepId,
+            attempts,
+            approvals,
+            challenge: challenge && {
+              id: challenge.id,
+              intent: challenge.intent,
+              approved: !!challenge.approval,
+            },
+          }),
+        ),
+      };
+    });
+  }
+
+  async checkpoint(projectId: string, userId: string, id: string, branchId: string, seq: number) {
+    await this.access.assertProjectAccess(userId, projectId);
+    return this.db.transaction(async (tx) => {
+      const run = await this.load(tx, id, { projectId, userId });
+      const branch = run.state.branches.find((b) => b.id === branchId);
+      if (!branch || branch.status !== 'manual' || branch.seq !== seq)
+        throw new ConflictException();
+      branch.approvals.push({ seq, userId, at: Date.now() });
+      branch.seq++;
+      branch.status =
+        current(branch, run.state).requiresAi && run.state.options.mode === 'offline'
+          ? 'ai'
+          : 'ready';
+      await this.persist(tx, run);
+      return { seq: branch.seq, status: branch.status };
+    });
+  }
+
+  async stop(projectId: string, userId: string, id: string) {
+    await this.access.assertProjectAccess(userId, projectId);
+    await this.db.transaction(async (tx) => {
+      const run = await this.load(tx, id, { projectId, userId });
+      for (const branch of run.state.branches) {
+        if (['passed', 'failed', 'stopped'].includes(branch.status)) continue;
+        delete branch.request;
+        delete branch.decision;
+        branch.status = 'stopped';
+        branch.seq++;
+        delete branch.lease;
+        delete branch.challenge;
+        await this.events?.append(tx, run, branch, 'stopped');
+      }
+      await this.persist(tx, run);
+    });
+    await this.setup?.cleanup(id);
+    return { runId: id };
+  }
+}
