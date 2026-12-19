@@ -26,14 +26,27 @@ export interface Summary {
   changed: string;
 }
 
+// Last result is the caller's newest run of the revision, so the library can filter and page by it.
+const results = ['running', 'failed', 'passed', 'blocked', 'none'];
 const library = (result: string) => `WITH library AS (
  SELECT w.id AS "workflowId", r.id AS "revisionId", r.revision,
  w.published_revision AS "publishedRevision",
- CAST(r.created_at AS TEXT) AS changed, r.draft->>'journey' AS name, r.draft->>'module' AS module
+ CAST(r.created_at AS TEXT) AS changed, r.draft->>'journey' AS name, r.draft->>'module' AS module,
+ run.id AS "lastRunId", run.result AS "lastResult"
  FROM workflows w JOIN workflow_revisions r
  ON w.project_id=r.project_id AND w.id=r.workflow_id AND w.latest_revision=r.revision
+ LEFT JOIN LATERAL (
+  SELECT id, CASE WHEN active THEN 'running'
+   WHEN s @> '["failed"]' THEN 'failed'
+   WHEN jsonb_array_length(s) > 0 AND NOT s @? '$[*] ? (@ != "passed")' THEN 'passed'
+   ELSE 'blocked' END AS result
+  FROM (SELECT q.id, q.active, jsonb_path_query_array(q.state,'$.branches[*].status') AS s
+   FROM qa_runs q WHERE q.project_id=w.project_id AND q.user_id=$3
+   AND q.state->'revision'->>'id'=CAST(r.id AS TEXT)
+   ORDER BY q.created_at DESC, q.id DESC LIMIT 1) latest
+ ) run ON true
  WHERE w.project_id=$1
- ${result === 'published' ? 'AND w.published_revision=r.revision' : result === 'draft' ? 'AND COALESCE(w.published_revision,0)<>r.revision' : ''}
+ ${result === 'none' ? 'AND run.id IS NULL' : result ? `AND run.result='${result}'` : ''}
  AND (lower(r.draft->>'journey') LIKE lower($2) ESCAPE '!'
  OR lower(CAST(r.draft->'steps' AS TEXT)) LIKE lower($2) ESCAPE '!'
  OR lower(CAST(r.draft->'screens' AS TEXT)) LIKE lower($2) ESCAPE '!'
@@ -62,7 +75,7 @@ export class WorkflowsService {
       typeof query !== 'string' ||
       typeof module !== 'string' ||
       !['name', 'recent'].includes(order) ||
-      !['', 'published', 'draft'].includes(result) ||
+      !['', ...results].includes(result) ||
       !Number.isInteger(limit) ||
       limit < 1 ||
       limit > 100
@@ -71,7 +84,11 @@ export class WorkflowsService {
     const scope = JSON.stringify([projectId, query, module, order, result]);
     const recent = order === 'recent';
     const filtered = library(result);
-    const args = [projectId, '%' + query.replace(/[!%_]/g, '!$&') + '%'];
+    const args = [
+      projectId,
+      '%' + query.replace(/[!%_]/g, '!$&') + '%',
+      userId,
+    ];
     const page: (string | number)[] = [...args, module, limit + 1];
     if (cursor != null) {
       try {
@@ -89,9 +106,9 @@ export class WorkflowsService {
     const summaries: Summary[] = await this.db.query(
       filtered +
         `
-      SELECT * FROM library WHERE ($3='' OR module=$3)
-      ${cursor != null ? (recent ? 'AND (changed,"workflowId") < ($5,$6)' : 'AND (name,"workflowId") > ($5,$6)') : ''}
-      ORDER BY ${recent ? 'changed DESC,"workflowId" DESC' : 'name,"workflowId"'} LIMIT $4`,
+      SELECT * FROM library WHERE ($4='' OR module=$4)
+      ${cursor != null ? (recent ? 'AND (changed,"workflowId") < ($6,$7)' : 'AND (name,"workflowId") > ($6,$7)') : ''}
+      ORDER BY ${recent ? 'changed DESC,"workflowId" DESC' : 'name,"workflowId"'} LIMIT $5`,
       page,
     );
     const moduleCounts: { module: string; count: number }[] =
@@ -111,33 +128,6 @@ export class WorkflowsService {
           last.workflowId,
         ]),
       ).toString('base64url');
-    }
-    if (summaries.length) {
-      const runs: {
-        revisionId: string;
-        id: string;
-        active: boolean;
-        statuses: string[];
-      }[] = await this.db.query(
-        `
-       SELECT DISTINCT ON (state->'revision'->>'id') state->'revision'->>'id' AS "revisionId",id,active,
-       jsonb_path_query_array(state,'$.branches[*].status') AS statuses
-       FROM qa_runs WHERE project_id=$1 AND user_id=$2 AND state->'revision'->>'id'=ANY($3::text[])
-       ORDER BY state->'revision'->>'id',created_at DESC,id DESC`,
-        [projectId, userId, summaries.map((row) => row.revisionId)],
-      );
-      for (const run of runs) {
-        const row = summaries.find((s) => s.revisionId === run.revisionId)!;
-        row.lastRunId = run.id;
-        row.lastResult = run.active
-          ? 'running'
-          : run.statuses.includes('failed')
-            ? 'failed'
-            : run.statuses.length &&
-                run.statuses.every((status) => status === 'passed')
-              ? 'passed'
-              : 'blocked';
-      }
     }
     return { summaries, moduleCounts, nextCursor };
   }
