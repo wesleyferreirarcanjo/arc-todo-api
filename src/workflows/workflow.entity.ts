@@ -59,22 +59,28 @@ export interface WorkflowDraft {
   provenance: string;
 }
 
+// Workflows exist on their own; workflow_projects links them to any number of projects.
 @Entity('workflows')
-@Unique(['projectId', 'id'])
 export class Workflow {
   @PrimaryColumn('uuid') id!: string;
-  @Column('uuid', { name: 'project_id' }) projectId!: string;
   @Column('int', { name: 'latest_revision', default: 0 })
   latestRevision!: number;
   @Column('int', { name: 'published_revision', nullable: true })
   publishedRevision!: number | null;
 }
 
+@Entity('workflow_projects')
+export class WorkflowProject {
+  @PrimaryColumn('uuid', { name: 'workflow_id' }) workflowId!: string;
+  @PrimaryColumn('uuid', { name: 'project_id' }) projectId!: string;
+}
+
 @Entity('workflow_revisions')
-@Unique(['projectId', 'workflowId', 'revision'])
+@Unique(['workflowId', 'revision'])
 export class WorkflowRevision {
   @PrimaryGeneratedColumn('uuid') id!: string;
-  @Column('uuid', { name: 'project_id' }) projectId!: string;
+  /** Project the revision was read through (not stored); runs and maps check it. */
+  projectId?: string;
   @Column('uuid', { name: 'workflow_id' }) workflowId!: string;
   @Column('int') revision!: number;
   @Column('uuid', { name: 'author_id', nullable: true }) authorId!:
@@ -84,9 +90,10 @@ export class WorkflowRevision {
   createdAt!: Date;
 }
 
+/** Immutable screen versions per scope: the saving project, or the workflow for standalone saves. */
 @Entity('workflow_screens')
 export class WorkflowScreenVersion {
-  @PrimaryColumn('uuid', { name: 'project_id' }) projectId!: string;
+  @PrimaryColumn('uuid', { name: 'scope_id' }) scopeId!: string;
   @PrimaryColumn('text') id!: string;
   @PrimaryColumn('int') version!: number;
   @Column('uuid', { name: 'author_id', nullable: true }) authorId!:

@@ -698,6 +698,10 @@ export class Runner {
       branch.page = ref(tabId) && ref(observed) ? { tabId, state: observed } : undefined;
       const accepted = branch.decision;
       delete branch.decision;
+      // Local clients cannot supply their own proof handle. Only accept the stored terminal frame.
+      const terminalProof = localFrame && step.action === 'pass' && attempt.action === 'pass' &&
+        result === 'passed' && !page?.errors.length
+        ? await this.events.stagePair(tx, run, localFrame, result) : undefined;
       if (result === 'decision') {
         if (
           !page ||
@@ -760,7 +764,8 @@ export class Runner {
       ) {
         branch.status = 'failed';
       } else if (step.action === 'pass' || step.action === 'goal') {
-        branch.status = evidenceRef ? 'passed' : 'failed';
+        if (terminalProof?.after) attempt.evidenceRef = terminalProof.after;
+        branch.status = attempt.evidenceRef ? 'passed' : 'failed';
       } else {
         const edges = state.revision!.draft.edges.filter((e) => e.from === step.id);
         const edge = nextStepId
@@ -832,7 +837,7 @@ export class Runner {
         }
       }
       recordVerdict(branch, state.revision?.draft.expectedFailure);
-      const stored = await this.events?.append(tx, run, branch, result, localFrame ?? evidence);
+      const stored = await this.events?.append(tx, run, branch, result, localFrame ?? evidence, terminalProof);
       await this.persist(tx, run);
       return {
         seq: branch.seq,

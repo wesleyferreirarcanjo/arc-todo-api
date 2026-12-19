@@ -106,12 +106,17 @@ export class Events {
       return;
     }
   }
+  stagePair(tx: EntityManager, run: QaRun, frame: Evidence, outcome: string) {
+    return this.artifacts.stagePair(tx, run, frame, outcome);
+  }
+
   async append(
     tx: EntityManager,
     run: QaRun,
     b: RunState['branches'][number],
     outcome: string,
     frame?: Evidence,
+    staged?: Awaited<ReturnType<Artifacts['stagePair']>>,
   ) {
     const attempt = b.attempts[b.attempts.length - 1];
     const action = attempt?.action ?? outcome;
@@ -135,7 +140,8 @@ export class Events {
           : {}),
       };
     }
-    const { before, after, captureReason } = await this.artifacts.stagePair(tx, run, frame, attempt?.diagnosis ? 'failed' : outcome);
+    const { before, after, captureReason } = staged ??
+      await this.artifacts.stagePair(tx, run, frame, attempt?.diagnosis ? 'failed' : outcome);
     if (attempt?.diagnosis && after) {
       attempt.diagnosis.evidenceRef = after;
       if (b.request) b.request.evidenceRefs = [after];

@@ -7,6 +7,8 @@ import { crc32, deflate, inflate } from 'node:zlib';
 import { createHash, randomUUID } from 'node:crypto';
 import { DataSource, EntityManager } from 'typeorm';
 import { MinioStorageService } from '../storage/minio-storage.service';
+import { mediaFits } from '../storage/media-quota.util';
+import { verifiedProductionFrame } from './local-evidence';
 
 const decompress = promisify(inflate);
 const compress = promisify(deflate);
@@ -73,7 +75,7 @@ export class Artifacts {
   async stagePair(tx: EntityManager, run: QaRun, frame: Evidence | undefined, outcome: string) {
     const skip = (captureReason?: string) => ({ before: null, after: null, captureReason });
     if (!frame || (!frame.before && !frame.after)) return skip(frame?.captureReason);
-    if (run.state.environment.kind !== 'test') return skip('production');
+    if (run.state.environment.kind !== 'test' && !verifiedProductionFrame(frame)) return skip('production');
     if (!run.state.evidencePolicy?.maxBytes) return skip('off');
     const before = frame.before && await normalizePng(frame.before);
     const after = frame.after && await normalizePng(frame.after);
@@ -86,6 +88,9 @@ export class Artifacts {
     if (!policy.maxBytes || policy.mode === 'off') return skip('off');
     if (policy.mode === 'failures' && !['failed', 'changed'].includes(outcome)) return skip('failures-only');
     const limit = policy.maxBytes;
+    if (!this.storage.isR2Configured()) return skip('unavailable');
+    await this.storage.lockMediaQuota(tx);
+    let shared = await this.storage.sumCloudflareBytes(tx);
     let used = await usage(tx, project);
     const full = new Error('Quota exhausted');
     const stage = async (bytes?: Buffer) => {
@@ -96,9 +101,10 @@ export class Artifacts {
       const id = existing?.id ?? randomUUID();
       if (!existing) {
         used += bytes.length;
-        if (used > limit) throw full;
-        await tx.query('INSERT INTO qa_evidence_blobs(id,project_id,digest,size,pending) VALUES ($1,$2,$3,$4,$5)',
-          [id, project, digest, bytes.length, bytes]);
+        if (used > limit || !mediaFits(shared, bytes.length)) throw full;
+        shared += bytes.length;
+        await tx.query('INSERT INTO qa_evidence_blobs(id,project_id,digest,size,pending,bucket) VALUES ($1,$2,$3,$4,$5,$6)',
+          [id, project, digest, bytes.length, bytes, this.storage.getR2Bucket()]);
       }
       const ref = randomUUID();
       await tx.query(`INSERT INTO qa_run_artifacts(ref,run_id,blob_id,expires)
@@ -123,7 +129,7 @@ export class Artifacts {
     try {
       for (let i = 0; i < 20; i++) {
         const changed = await this.db.transaction(async (tx) => {
-          const [blob] = await tx.query(`SELECT id,pending FROM qa_evidence_blobs b
+          const [blob] = await tx.query(`SELECT id,pending,bucket FROM qa_evidence_blobs b
             WHERE pending IS NOT NULL OR NOT EXISTS (SELECT FROM qa_run_artifacts WHERE blob_id=b.id)
             OR EXISTS (SELECT FROM qa_run_artifacts a WHERE a.blob_id=b.id AND
               (expires<=now() OR NOT EXISTS (SELECT FROM qa_runs WHERE id=a.run_id)))
@@ -134,10 +140,10 @@ export class Artifacts {
             const [live] = await tx.query('SELECT 1 FROM qa_run_artifacts WHERE blob_id=$1 LIMIT 1', [blob.id]);
             const key = 'qa-runs/' + blob.id;
             if (!live) {
-              await this.storage.deleteObject(key);
+              await this.storage.deleteObject(key, blob.bucket);
               await tx.query('DELETE FROM qa_evidence_blobs WHERE id=$1', [blob.id]);
             } else if (blob.pending) {
-              await this.storage.putObject(key, blob.pending, 'image/png');
+              await this.storage.putObject(key, blob.pending, 'image/png', blob.bucket);
               await tx.query('UPDATE qa_evidence_blobs SET pending=NULL WHERE id=$1', [blob.id]);
             }
             return true;
@@ -179,13 +185,13 @@ export class Artifacts {
 
   async get(runId: string, ref: string) {
     const [row] = await this.db.query(
-      `SELECT COALESCE(b.pending,a.pending) AS pending,a.blob_id FROM qa_run_artifacts a
+      `SELECT COALESCE(b.pending,a.pending) AS pending,a.blob_id,b.bucket FROM qa_run_artifacts a
        LEFT JOIN qa_evidence_blobs b ON b.id=a.blob_id WHERE run_id=$1 AND ref=$2 AND expires>now()`,
       [runId, ref],
     );
     if (!row) throw new NotFoundException();
     return new StreamableFile(
-      row.pending ?? (await this.storage.getObjectStream('qa-runs/' + (row.blob_id ?? ref))).stream,
+      row.pending ?? (await this.storage.getObjectStream('qa-runs/' + (row.blob_id ?? ref), row.bucket)).stream,
       { type: 'image/png' },
     );
   }

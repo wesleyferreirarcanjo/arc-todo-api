@@ -7,12 +7,17 @@ const {
 } = require('../dist/workflows/revisions');
 const {
   Workflow,
+  WorkflowProject,
   WorkflowRevision,
   WorkflowScreenVersion,
 } = require('../dist/workflows/workflow.entity');
 const {
   WorkflowRevisions1790901200000,
 } = require('../dist/migrations/1790901200000-WorkflowRevisions');
+const {
+  WorkflowProjectLinks1790902118000,
+} = require('../dist/migrations/1790902118000-WorkflowProjectLinks');
+const { withCluster } = require('./pg-cluster');
 
 const step = {
   id: 'checkout',
@@ -82,14 +87,15 @@ validateDraft({
 
 async function check(db) {
   const project = randomUUID(),
+    unlinked = randomUUID(),
     workflow = randomUUID(),
     user = randomUUID();
-  await db.query('INSERT INTO projects VALUES ($1)', [project]);
+  await db.query('INSERT INTO projects VALUES ($1), ($2)', [project, unlinked]);
   await db.query('INSERT INTO users VALUES ($1)', [user]);
   const access = {
     async assertProjectAccess(u, p) {
       assert.equal(u, user);
-      if (p !== project) throw Error('foreign');
+      if (p !== project && p !== unlinked) throw Error('foreign');
     },
   };
   const service = new WorkflowRevisions(db, access);
@@ -112,6 +118,14 @@ async function check(db) {
     /foreign/,
   );
   await assert.rejects(save(5, draft, randomUUID()), /foreign/);
+  // A project that can be opened but is not linked never reaches the workflow.
+  await assert.rejects(service.getRevision(unlinked, workflow, 4, user), (e) => e.status === 404);
+  await assert.rejects(save(5, draft, unlinked), (e) => e.status === 404);
+  await assert.rejects(service.resolve(unlinked, user, [fourth.id]), (e) => e.status === 404);
+  assert.deepEqual(await service.resolve(unlinked, user, 'all'), []);
+  // Standalone paths belong to the owner account only.
+  await assert.rejects(service.getRevision(null, workflow, 4, user), (e) => e.status === 404);
+  await assert.rejects(service.saveRevision(null, randomUUID(), 0, draft, user), (e) => e.status === 404);
   await assert.rejects(
     save(5, {
       ...draft,
@@ -122,84 +136,23 @@ async function check(db) {
 }
 
 // Run migrations and concurrent writers against an isolated local cluster.
-async function main() {
-  const { execFileSync } = require('node:child_process');
-  const fs = require('node:fs');
-  const path = require('node:path');
-  const root = fs.mkdtempSync(
-    path.join(require('node:os').tmpdir(), 'workflow-'),
-  );
-  const data = path.join(root, 'data');
-  const pgRoot = path.join(process.env.ProgramFiles || '', 'PostgreSQL');
-  const version =
-    process.platform === 'win32' &&
-    fs.existsSync(pgRoot) &&
-    fs
-      .readdirSync(pgRoot)
-      .sort()
-      .reverse()
-      .find((v) => fs.existsSync(path.join(pgRoot, v, 'bin', 'initdb.exe')));
-  const bin = version ? path.join(pgRoot, version, 'bin') : '';
-  const pg = (tool, ...args) =>
-    execFileSync(path.join(bin, tool), ['-D', data, ...args], {
-      windowsHide: true,
-      stdio: 'ignore',
-    });
-  const password = randomUUID();
-  const pwFile = path.join(root, 'password');
-  fs.writeFileSync(pwFile, password, { mode: 0o600 });
-  const port = require('node:crypto').randomInt(49152, 65535);
+withCluster(async (options) => {
+  const db = await new DataSource({
+    ...options,
+    entities: [Workflow, WorkflowProject, WorkflowRevision, WorkflowScreenVersion],
+  }).initialize();
   try {
-    pg(
-      'initdb',
-      '-U',
-      'postgres',
-      '-A',
-      'scram-sha-256',
-      '--pwfile',
-      pwFile,
-      '-E',
-      'UTF8',
-      '--no-locale',
+    await db.query(
+      'CREATE EXTENSION IF NOT EXISTS "uuid-ossp"; CREATE TABLE projects(id uuid PRIMARY KEY); CREATE TABLE users(id uuid PRIMARY KEY, sso_assign text, is_admin boolean DEFAULT false); CREATE TABLE qa_runs(state jsonb); CREATE TABLE qa_environments(grants jsonb)',
     );
-    pg(
-      'pg_ctl',
-      '-l',
-      path.join(root, 'log'),
-      '-o',
-      '-h 127.0.0.1 -p ' + port,
-      '-w',
-      'start',
-    );
-    try {
-      const db = await new DataSource({
-        type: 'postgres',
-        host: '127.0.0.1',
-        port,
-        username: 'postgres',
-        password,
-        database: 'postgres',
-        entities: [Workflow, WorkflowRevision, WorkflowScreenVersion],
-      }).initialize();
-      try {
-        await db.query(
-          'CREATE TABLE projects(id uuid PRIMARY KEY); CREATE TABLE users(id uuid PRIMARY KEY)',
-        );
-        const migration = new WorkflowRevisions1790901200000();
-        await migration.up(db);
-        await check(db);
-        await migration.down(db);
-      } finally {
-        await db.destroy();
-      }
-    } finally {
-      pg('pg_ctl', '-m', 'fast', '-w', 'stop');
-    }
+    const migrations = [new WorkflowRevisions1790901200000(), new WorkflowProjectLinks1790902118000()];
+    for (const m of migrations) await m.up(db);
+    await check(db);
+    for (const m of migrations.reverse()) await m.down(db);
   } finally {
-    fs.rmSync(root, { recursive: true, force: true });
+    await db.destroy();
   }
-}
-main().catch((e) => {
+}).catch((e) => {
   console.error(e);
   process.exitCode = 1;
 });
