@@ -1,3 +1,4 @@
+import { Events, Evidence } from './events';
 import { QaSetup } from './setup';
 import {
   HttpException,
@@ -57,6 +58,7 @@ export type Start = Options & {
   budgets?: Partial<typeof defaults>;
 };
 export type Observation = {
+  evidence?: Evidence;
   observation?: { maskedFrameRef?: string; state: string; errors: string[]; result: string };
   worker: string;
   leaseId: string;
@@ -106,6 +108,7 @@ type Branch = {
   approvals: { seq: number; userId: string; at: number }[];
 };
 export type RunState = {
+  lastSeq?: number;
   revision: Revision | null;
   goal?: string;
   environment: QaEnvironment;
@@ -203,6 +206,7 @@ export class Runner {
     private policy: QaPolicy,
     private credentials: QaCredentials,
     private setup: QaSetup,
+    private events: Events,
   ) {}
 
   async start(request: Start, requestId: string): Promise<string[]> {
@@ -286,6 +290,10 @@ export class Runner {
         });
       });
       await tx.insert(QaRun, runs);
+      for (const run of runs) {
+        await this.events?.append(tx, run, run.state.branches[0], 'started');
+        if (this.events) await tx.save(run);
+      }
       return runs.map((run) => run.id);
     });
   }
@@ -347,6 +355,7 @@ export class Runner {
           delete branch.lease;
           delete branch.challenge;
           branch.seq++;
+          await this.events?.append(tx, run, branch, 'expired');
           await this.persist(tx, run);
           continue;
         }
@@ -357,6 +366,7 @@ export class Runner {
           state.cost > budgets.maxCost
         ) {
           branch.status = 'budget';
+          await this.events?.append(tx, run, branch, 'budget');
           await this.persist(tx, run);
           continue;
         }
@@ -369,8 +379,10 @@ export class Runner {
         try {
           await this.access.assertProjectAccess(run.userId, run.projectId);
         } catch (error) {
-          if (!(error instanceof HttpException) || ![403, 404].includes(error.getStatus())) throw error;
+          if (!(error instanceof HttpException) || ![403, 404].includes(error.getStatus()))
+            throw error;
           branch.status = 'stopped';
+          await this.events?.append(tx, run, branch, 'stopped');
           await this.persist(tx, run);
           continue;
         }
@@ -479,7 +491,11 @@ export class Runner {
         branch.lease.until <= Date.now()
       )
         throw new ConflictException('Stale lease');
-      const env = await this.environments.resolve(run.projectId, run.userId, run.state.environment.id);
+      const env = await this.environments.resolve(
+        run.projectId,
+        run.userId,
+        run.state.environment.id,
+      );
       const ctx = this.context(run, branch, page.tabId, env);
       const intent: QaIntent = {
         projectId: ctx.projectId,
@@ -588,7 +604,9 @@ export class Runner {
       !Number.isSafeInteger(cost) ||
       cost < 0 ||
       cost > 1000000 ||
-      [evidenceRef, nextStepId, equivalentProofRef].some((value) => value !== undefined && !ref(value))
+      [evidenceRef, nextStepId, equivalentProofRef].some(
+        (value) => value !== undefined && !ref(value),
+      )
     )
       throw new BadRequestException('Invalid observation');
     const outcome = await this.db.transaction(async (tx) => {
@@ -674,6 +692,13 @@ export class Runner {
           ready(branch, state);
         }
       }
+      await this.events?.append(
+        tx,
+        run,
+        branch,
+        result,
+        !localUser && state.environment.kind === 'test' ? observation.evidence : undefined,
+      );
       await this.persist(tx, run);
       return {
         seq: branch.seq,
@@ -722,11 +747,14 @@ export class Runner {
     return this.db.transaction(async (tx) => {
       const run = await this.load(tx, id, { projectId, userId });
       const branch = run.state.branches.find((b) => b.id === branchId);
-      if (!branch || branch.status !== 'manual' || branch.seq !== seq) throw new ConflictException();
+      if (!branch || branch.status !== 'manual' || branch.seq !== seq)
+        throw new ConflictException();
       branch.approvals.push({ seq, userId, at: Date.now() });
       branch.seq++;
       branch.status =
-        current(branch, run.state).requiresAi && run.state.options.mode === 'offline' ? 'ai' : 'ready';
+        current(branch, run.state).requiresAi && run.state.options.mode === 'offline'
+          ? 'ai'
+          : 'ready';
       await this.persist(tx, run);
       return { seq: branch.seq, status: branch.status };
     });
@@ -742,6 +770,7 @@ export class Runner {
         branch.seq++;
         delete branch.lease;
         delete branch.challenge;
+        await this.events?.append(tx, run, branch, 'stopped');
       }
       await this.persist(tx, run);
     });

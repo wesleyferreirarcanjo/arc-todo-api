@@ -3,6 +3,11 @@ import {
   Controller,
   Get,
   Headers,
+  Header,
+  Query,
+  Sse,
+  ParseIntPipe,
+  DefaultValuePipe,
   Param,
   ParseUUIDPipe,
   Post,
@@ -10,6 +15,8 @@ import {
   UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
+import { Events } from './events';
+import { timer, exhaustMap, map, takeWhile } from 'rxjs';
 import { timingSafeEqual } from 'node:crypto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { Runner, Start, Observation, Authorization } from './runner';
@@ -21,7 +28,58 @@ type Claim = { worker: string; capabilities: string[] };
 @UseGuards(JwtAuthGuard)
 @Controller('projects/:projectId/qa-runs')
 export class QaRunsController {
-  constructor(private runner: Runner) {}
+  constructor(
+    private runner: Runner,
+    private events: Events,
+  ) {}
+
+  @Get(':id/snapshot')
+  @Header('Cache-Control', 'private, no-store')
+  snapshot(
+    @Param('projectId', ParseUUIDPipe) p: string,
+    @Req() req: User,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.events.read(p, req.user.id, id);
+  }
+  @Get(':id/events')
+  @Header('Cache-Control', 'private, no-store')
+  incremental(
+    @Param('projectId', ParseUUIDPipe) p: string,
+    @Req() req: User,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query('afterSeq', new DefaultValuePipe(0), ParseIntPipe) after: number,
+  ) {
+    return this.events.read(p, req.user.id, id, after);
+  }
+  @Sse(':id/stream')
+  @Header('X-Accel-Buffering', 'no')
+  stream(
+    @Param('projectId', ParseUUIDPipe) p: string,
+    @Req() req: User,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query('afterSeq', new DefaultValuePipe(0), ParseIntPipe) after: number,
+  ) {
+    return timer(0, 1000).pipe(
+      exhaustMap(() => this.events.read(p, req.user.id, id, after)),
+      takeWhile((data) => !data.reload, true),
+      map((data) => {
+        after = data.lastSeq;
+        return { data, id: String(after) };
+      }),
+    );
+  }
+  @Get(':id/artifacts/:ref')
+  @Header('Cache-Control', 'private, no-store')
+  @Header('X-Content-Type-Options', 'nosniff')
+  artifact(
+    @Param('projectId', ParseUUIDPipe) p: string,
+    @Req() req: User,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('ref') ref: string,
+  ) {
+    return this.events.artifact(p, req.user.id, id, ref);
+  }
 
   @Post()
   async start(
@@ -29,7 +87,10 @@ export class QaRunsController {
     @Req() req: User,
     @Body() body: Start & { requestId: string },
   ) {
-    const runIds = await this.runner.start({ ...body, projectId, userId: req.user.id }, body?.requestId);
+    const runIds = await this.runner.start(
+      { ...body, projectId, userId: req.user.id },
+      body?.requestId,
+    );
     return { runIds };
   }
 
@@ -43,7 +104,11 @@ export class QaRunsController {
   }
 
   @Post(':id/stop')
-  stop(@Param('projectId', ParseUUIDPipe) projectId: string, @Req() req: User, @Param('id') id: string) {
+  stop(
+    @Param('projectId', ParseUUIDPipe) projectId: string,
+    @Req() req: User,
+    @Param('id') id: string,
+  ) {
     return this.runner.stop(projectId, req.user.id, id);
   }
 

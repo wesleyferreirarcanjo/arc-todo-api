@@ -66,6 +66,7 @@ export async function run(
       );
       let session = sessions.get(key)?.session;
       let report: {
+        evidence?: object;
         result: string;
         state: string;
         errors: string[];
@@ -115,11 +116,12 @@ export async function run(
           );
         }
       }
-      const { nextStepId, ...observation } = report;
+      const { nextStepId, evidence, ...observation } = report;
       const event = await post(runId + '/advance', {
         ...scope,
         result: report.result,
         observation,
+        evidence,
         evidenceRef: report.maskedFrameRef,
         nextStepId,
         fixtureHandles: report.result === 'reset' ? claim.fixtureHandles : undefined,

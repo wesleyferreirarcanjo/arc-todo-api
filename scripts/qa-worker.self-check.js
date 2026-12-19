@@ -68,7 +68,13 @@ async function check() {
           continue;
         }
         assert.equal(result.result, 'passed', JSON.stringify(result));
-        const outcome = await step(session, submit);
+        assert.equal(result.evidence.after,undefined);
+        const outcome = await step(session, {...submit,reviewedPages:[{path:'/',mask:['button']}]});
+        if(path==='/'){
+          assert.ok(outcome.evidence.before.startsWith('iVBORw0KGgo'));
+          assert.ok(outcome.evidence.after.startsWith('iVBORw0KGgo'));
+          assert.ok(outcome.evidence.geometry.x>0);
+        } else assert.equal(outcome.evidence.after,undefined);
         assert.equal(outcome.result, path === '/' ? 'passed' : 'failed', JSON.stringify(outcome));
         if (path === '/') assert.equal(orders, 1);
         else assert.deepEqual(outcome.errors, ['occluded']);
