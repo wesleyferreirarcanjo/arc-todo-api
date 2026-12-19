@@ -61,11 +61,14 @@ async function check() {
       worker: 'worker',
       leaseId: lease.leaseId,
       result,
+      tabId: 'tab',
+      evidence: { sourceState: 'b'.repeat(64) },
       observation: { state: 'a'.repeat(64), result, errors: [], roles: ['button'] },
     });
   await finish(await claim(), 'reset');
   const first = await claim();
   assert.equal((await finish(first, 'decision')).status, 'decision');
+  assert.equal(rows[0].state.branches[0].page.state, 'a'.repeat(64));
   const sibling = await claim();
   assert.notEqual(sibling.branchId, first.branchId);
   await finish(sibling, 'reset');
