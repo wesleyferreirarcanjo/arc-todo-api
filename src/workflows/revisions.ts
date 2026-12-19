@@ -259,6 +259,7 @@ export class WorkflowRevisions {
           'w.projectId=r.projectId AND w.id=r.workflowId AND w.publishedRevision=r.revision',
         )
         .where('r.projectId=:projectId', { projectId })
+        .andWhere("r.draft->>'provenance' NOT LIKE 'extension-review:%'")
         .orderBy('r.workflowId')
         .getMany();
     requireValid(
@@ -270,6 +271,10 @@ export class WorkflowRevisions {
     const rows = await repo.findBy({ projectId, id: In(refs) });
     if (rows.length !== refs.length)
       throw new NotFoundException('Workflow revision not found');
+    if (
+      rows.some((row) => row.draft.provenance.startsWith('extension-review:'))
+    )
+      throw new BadRequestException('Review imported workflows before running');
     const byId = new Map(rows.map((row) => [row.id, row]));
     return refs.map((id) => byId.get(id)!);
   }
