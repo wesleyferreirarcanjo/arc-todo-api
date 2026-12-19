@@ -203,7 +203,7 @@ export function validateDraft(d: WorkflowDraft) {
   requireValid(ready.length === nodes.size);
 }
 
-// BR-WORKFLOW-LINKS: only this verified Google SSO account, while admin, owns standalone workflows and links.
+// BR-ACL-26: only this verified Google SSO account, while admin, owns standalone workflows and links.
 export const LIBRARY_OWNER_SSO = 'wesleyferreirarcanjo@gmail.com';
 
 @Injectable()
