@@ -6,6 +6,7 @@ import { Conversation } from '../conversations/conversation.entity';
 import { ConversationMessage } from '../conversations/conversation-message.entity';
 import { ConversationTaskContext } from '../conversations/conversation-task-context.entity';
 import { ChatbotSetting } from '../chatbot-settings/chatbot-setting.entity';
+import { QaFinding } from '../qa-runs/finding.entity';
 import { ProjectDiagram } from '../diagrams/project-diagram.entity';
 import { ProjectQaProfile } from '../qa-info/project-qa-profile.entity';
 import { ProjectWireframe } from '../wireframes/project-wireframe.entity';
@@ -107,6 +108,7 @@ export const entities = [
   ControlToolCall,
   TokenUsage,
   ProjectVideo,
+  QaFinding,
 ];
 
 export function getDatabaseConfig(

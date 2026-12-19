@@ -1,6 +1,6 @@
 import { forwardRef, Inject, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, In, Repository, SelectQueryBuilder } from 'typeorm';
+import { DataSource, EntityManager, In, Repository, SelectQueryBuilder } from 'typeorm';
 import {
   formatTaskDisplayId,
   parseTaskDisplayId,
@@ -269,6 +269,7 @@ export class TasksService {
     orgId: string,
     projectId: string,
     dto: CreateTaskDto,
+    bind?: (manager: EntityManager, taskId: string) => Promise<void>,
   ): Promise<TaskResponse> {
     const projectMeta = await this.projectsService.findOne(
       userId,
@@ -343,6 +344,7 @@ export class TasksService {
         });
 
         const savedTask = await manager.save(task);
+        await bind?.(manager, savedTask.id);
         return { saved: savedTask, acronym: project.acronym };
       },
     );

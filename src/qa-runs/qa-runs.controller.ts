@@ -1,0 +1,296 @@
+import type { Reply } from './exceptions';
+import { Command, View } from './control';
+import {
+  Body,
+  Controller,
+  Get,
+  Headers,
+  Header,
+  Query,
+  Sse,
+  ParseIntPipe,
+  DefaultValuePipe,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Req,
+  UnauthorizedException,
+  UseGuards,
+} from '@nestjs/common';
+import { Reporting, Routing } from './reporting';
+import { Decisions } from './decisions';
+import { Events } from './events';
+import { timer, exhaustMap, map, takeWhile } from 'rxjs';
+import { timingSafeEqual } from 'node:crypto';
+import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { Runner, Start, Observation, Authorization } from './runner';
+
+type User = { user: { id: string } };
+type Report = Observation & { branchId: string; expectedSeq: number };
+type Claim = { worker: string; capabilities: string[] };
+
+@UseGuards(JwtAuthGuard)
+@Controller('projects/:projectId/qa-runs')
+export class QaRunsController {
+  constructor(
+    private runner: Runner,
+    private events: Events,
+    private decisions: Decisions,
+    private reporting: Reporting,
+  ) {}
+
+  @Get(':id/findings')
+  @Header('Cache-Control', 'private, no-store')
+  findings(
+    @Param('projectId', ParseUUIDPipe) project: string,
+    @Req() req: User,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.reporting.list(project, req.user.id, id);
+  }
+  @Post(':id/findings/:findingId/route')
+  routeFinding(
+    @Param('projectId', ParseUUIDPipe) project: string,
+    @Req() req: User,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('findingId', ParseUUIDPipe) findingId: string,
+    @Body() input: Routing,
+  ) {
+    return this.reporting.routeFinding(project, req.user.id, id, findingId, input);
+  }
+
+  @Get('exceptions')
+  @Header('Cache-Control', 'private, no-store')
+  exceptions(@Param('projectId', ParseUUIDPipe) project: string, @Req() req: User) {
+    return this.runner.exceptions.list(project, req.user.id);
+  }
+
+  @Post('exceptions/:id/open')
+  @Header('Cache-Control', 'private, no-store')
+  openException(
+    @Param('projectId', ParseUUIDPipe) project: string,
+    @Req() req: User,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() context: { tabId?: string; stateRef?: string },
+  ) {
+    return this.runner.exceptions.open(project, req.user.id, id, context);
+  }
+
+  @Post('exceptions/:id/resolve')
+  resolveException(
+    @Param('projectId', ParseUUIDPipe) project: string,
+    @Req() req: User,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() reply: Reply,
+  ) {
+    return this.runner.exceptions.resolveHuman(project, req.user.id, id, reply);
+  }
+
+  @Get('decisions')
+  @Header('Cache-Control', 'private, no-store')
+  pending(
+    @Param('projectId', ParseUUIDPipe) p: string,
+    @Req() req: User,
+    @Query('cursor') cursor?: string,
+  ) {
+    return this.decisions.pending(p, req.user.id, cursor);
+  }
+  @Post('decisions/:requestId/answer')
+  answer(
+    @Param('projectId', ParseUUIDPipe) p: string,
+    @Req() req: User,
+    @Param('requestId', ParseUUIDPipe) id: string,
+    @Body() body: { seq: number; response: { action: string } },
+  ) {
+    return this.decisions.answer(p, req.user.id, id, body.seq, body.response);
+  }
+  @Post('decisions/:requestId/reclaim')
+  reclaim(
+    @Param('projectId', ParseUUIDPipe) p: string,
+    @Req() req: User,
+    @Param('requestId', ParseUUIDPipe) id: string,
+    @Body() body: { seq: number },
+  ) {
+    return this.decisions.reclaim(p, req.user.id, id, body.seq);
+  }
+
+  @Get(':id/live')
+  @Header('Cache-Control', 'private, no-store')
+  live(
+    @Param('projectId', ParseUUIDPipe) p: string,
+    @Req() req: User,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Headers('x-qa-lease') lease?: string,
+  ) {
+    return this.runner.live(p, req.user.id, id, lease);
+  }
+  @Post(':id/control')
+  control(
+    @Param('projectId', ParseUUIDPipe) p: string,
+    @Req() req: User,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: Command,
+  ) {
+    return this.runner.control(p, req.user.id, id, body);
+  }
+  @Get(':id/snapshot')
+  @Header('Cache-Control', 'private, no-store')
+  snapshot(
+    @Param('projectId', ParseUUIDPipe) p: string,
+    @Req() req: User,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.events.read(p, req.user.id, id);
+  }
+  @Get(':id/events')
+  @Header('Cache-Control', 'private, no-store')
+  incremental(
+    @Param('projectId', ParseUUIDPipe) p: string,
+    @Req() req: User,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query('afterSeq', new DefaultValuePipe(0), ParseIntPipe) after: number,
+  ) {
+    return this.events.read(p, req.user.id, id, after);
+  }
+  @Sse(':id/stream')
+  @Header('X-Accel-Buffering', 'no')
+  stream(
+    @Param('projectId', ParseUUIDPipe) p: string,
+    @Req() req: User,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query('afterSeq', new DefaultValuePipe(0), ParseIntPipe) after: number,
+  ) {
+    return timer(0, 1000).pipe(
+      exhaustMap(() => this.events.read(p, req.user.id, id, after)),
+      takeWhile((data) => !data.reload, true),
+      map((data) => {
+        after = data.lastSeq;
+        return { data, id: String(after) };
+      }),
+    );
+  }
+  @Get(':id/artifacts/:ref')
+  @Header('Cache-Control', 'private, no-store')
+  @Header('X-Content-Type-Options', 'nosniff')
+  artifact(
+    @Param('projectId', ParseUUIDPipe) p: string,
+    @Req() req: User,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('ref') ref: string,
+  ) {
+    return this.events.artifact(p, req.user.id, id, ref);
+  }
+
+  @Post()
+  async start(
+    @Param('projectId', ParseUUIDPipe) projectId: string,
+    @Req() req: User,
+    @Body() body: Start & { requestId: string },
+  ) {
+    const runIds = await this.runner.start(
+      { ...body, projectId, userId: req.user.id },
+      body?.requestId,
+    );
+    return { runIds };
+  }
+
+  @Get(':id')
+  progress(
+    @Param('projectId', ParseUUIDPipe) projectId: string,
+    @Req() req: User,
+    @Param('id') id: string,
+  ) {
+    return this.runner.progress(projectId, req.user.id, id);
+  }
+
+  @Post(':id/stop')
+  stop(
+    @Param('projectId', ParseUUIDPipe) projectId: string,
+    @Req() req: User,
+    @Param('id') id: string,
+  ) {
+    return this.runner.stop(projectId, req.user.id, id);
+  }
+
+  @Post(':id/approve')
+  approve(
+    @Param('projectId', ParseUUIDPipe) projectId: string,
+    @Req() req: User,
+    @Param('id') id: string,
+    @Body() body: { challengeId: string },
+  ) {
+    return this.runner.approve(projectId, req.user.id, id, body.challengeId);
+  }
+
+  @Post(':id/checkpoint')
+  checkpoint(
+    @Param('projectId', ParseUUIDPipe) projectId: string,
+    @Req() req: User,
+    @Param('id') id: string,
+    @Body() body: { branchId: string; expectedSeq: number },
+  ) {
+    return this.runner.checkpoint(projectId, req.user.id, id, body.branchId, body.expectedSeq);
+  }
+}
+
+function authenticate(header?: string) {
+  const secret = process.env.QA_RUNNER_TOKEN;
+  const expected = Buffer.from('Bearer ' + secret);
+  const actual = Buffer.from(header ?? '');
+  if (!secret || actual.length !== expected.length || !timingSafeEqual(actual, expected))
+    throw new UnauthorizedException();
+}
+
+@Controller('qa-runs')
+export class QaWorkerController {
+  constructor(private runner: Runner) {}
+
+  @Post(':id/live')
+  publish(
+    @Headers('authorization') header: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: View,
+  ) {
+    authenticate(header);
+    return this.runner.publish(id, body);
+  }
+  @Post('claim')
+  claim(@Headers('authorization') header: string, @Body() body: Claim) {
+    authenticate(header);
+    return this.runner.claim(body.worker, body.capabilities);
+  }
+
+  @Post(':id/authorize')
+  authorize(
+    @Headers('authorization') header: string,
+    @Param('id') id: string,
+    @Body() body: Authorization,
+  ) {
+    authenticate(header);
+    return this.runner.authorize(id, body);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post('local/:id/authorize')
+  localAuthorize(@Req() req: User, @Param('id') id: string, @Body() body: Authorization) {
+    return this.runner.authorize(id, body, req.user.id);
+  }
+
+  @Post(':id/advance')
+  advance(@Headers('authorization') header: string, @Param('id') id: string, @Body() body: Report) {
+    authenticate(header);
+    return this.runner.advance(id, body.branchId, body.expectedSeq, body);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post('local/claim')
+  localClaim(@Req() req: User, @Body() body: Claim) {
+    return this.runner.claim(body.worker, body.capabilities, req.user.id);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post('local/:id/advance')
+  localAdvance(@Req() req: User, @Param('id') id: string, @Body() body: Report) {
+    return this.runner.advance(id, body.branchId, body.expectedSeq, body, req.user.id);
+  }
+}
