@@ -165,6 +165,7 @@ export class QaSetup {
     };
     const resources: Resource[] = [];
     const seen = new Set<string>();
+    if (state.viewportPlan?.requiresReset) requireSafe(recipe.shared === true);
     if (recipe.shared) {
       requireSafe(name(recipe.resetRoutine));
       recipe.resources.unshift({

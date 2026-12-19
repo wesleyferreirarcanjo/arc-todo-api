@@ -155,7 +155,7 @@ async function check() {
     ready: true, elapsedMs: 3000, deadlineMs: 3000, locator: 'found',
   };
   assert.equal(automaticRule(run, attempt), 0.8);
-  const events = new Events(db, {}, { stage: async () => diagnosis.evidenceRef });
+  const events = new Events(db, {}, { stagePair: async () => ({ after: diagnosis.evidenceRef }) });
   const queue = {
     createQueryBuilder() { return this; }, insert() { return this; }, into() { return this; },
     values(row) { records.set(row.findingId, row); return this; },

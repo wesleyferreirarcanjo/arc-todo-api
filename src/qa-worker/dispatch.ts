@@ -1,4 +1,6 @@
 import type { Comparison } from '../qa-runs/diagnosis';
+import type { Viewport } from './viewports';
+import { measureLayout, LayoutRules, Measurement } from './layout-check';
 import { screenshot } from './live';
 import { randomUUID, createHash } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
@@ -7,6 +9,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { frame, Session, verify } from './browser';
 
 export type Job = {
+  viewport?: Viewport;
+  discover?: boolean;
   runId: string;
   manual?: boolean;
   observed?: string;
@@ -34,6 +38,7 @@ export type Job = {
 export type Action = {
   action: string;
   target?: string;
+  layout?: LayoutRules;
   reviewedPages?: { path: string; mask: string[] }[];
   selector?: string;
   value?: string;
@@ -78,6 +83,7 @@ export async function dispatch(
     after?: string;
     sourceState?: string;
     resultState?: string;
+    measurement?: Measurement;
     geometry?: { width: number; height: number; x?: number; y?: number };
   } = {};
   let comparison: Comparison | undefined;
@@ -372,7 +378,14 @@ export async function dispatch(
       Date.now() >= job.until
     )
       throw Error(reason);
+    if (job.viewport) {
+      reason = 'unstable';
+      evidence.measurement = await measureLayout(
+        page, job.viewport, action.layout, Math.min(deadline, job.until - Date.now()),
+      );
+    }
     evidence.after = await screenshot(session, job, action);
+    if (session.blocked || Date.now() >= job.until) throw Error('expired');
     return {
       evidence,
       result: 'passed',
@@ -382,6 +395,7 @@ export async function dispatch(
       nextStepId: action.nextStepId,
     };
   } catch (error) {
+    delete evidence.measurement;
     if (session.blocked) reason = 'blocked';
     if ((error as NodeJS.ErrnoException).code === 'ENOSPC') reason = 'storage-full';
     else if (frames.length && !session.blocked)

@@ -165,6 +165,18 @@ export class Artifacts {
       this.busy = false;
     }
   }
+  async baseline(tx: EntityManager, project: string, key: string) {
+    const [row] = await tx.query(
+      `SELECT b.revision,b.run_id,b.ref,b.digest,a.ref IS NOT NULL AS available
+       FROM qa_layout_baselines b
+       LEFT JOIN qa_runs r ON r.id=b.run_id AND r.project_id=b.project_id
+       LEFT JOIN qa_run_artifacts a ON a.run_id=r.id AND a.ref=b.ref AND a.expires>now()
+       WHERE b.project_id=$1 AND b.key=$2 ORDER BY b.revision DESC LIMIT 1`,
+      [project, key],
+    );
+    return row;
+  }
+
   async get(runId: string, ref: string) {
     const [row] = await this.db.query(
       `SELECT COALESCE(b.pending,a.pending) AS pending,a.blob_id FROM qa_run_artifacts a

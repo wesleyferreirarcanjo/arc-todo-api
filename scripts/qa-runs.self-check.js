@@ -69,7 +69,7 @@ async function check() {
           budgets: { maxSteps: 8, timeoutMs: 300000 },
           steps: [
             { id: 'buy', action: 'click', outcome: { expected: ['receipt'] }, checkpoint: 'manual', sideEffects: ['order'] },
-            { id: 'ok', action: 'pass', outcome: { expected: ['done'] } },
+            { id: 'ok', action: 'pass', outcome: { expected: ['done'] }, sideEffects: [] },
           ],
           edges: [{ from: 'buy', to: 'ok' }],
         },
@@ -203,6 +203,41 @@ async function check() {
   await runner.checkpoint('forma', 'me', first.runId, first.branchId, first.seq + 1);
   assert.equal(await local('tab8'), null);
   assert.equal((await local('tab7')).step.id, 'buy');
+
+  const production = env.resolve;
+  env.resolve = async () => ({ ...await production(), kind: 'test' });
+  const matrix = { ...request, viewportPlan: { widths: [1024], discover: true } };
+  await assert.rejects(runner.start(matrix, 'unsafe'), /approved isolated reset/);
+  const resolve = revisions.resolve;
+  revisions.resolve = async (...args) => {
+    const selected = await resolve(...args);
+    selected[0].draft.steps[0] = { id: 'buy', action: 'navigate', outcome: { expected: [] }, sideEffects: [] };
+    return selected;
+  };
+  const [run] = await runner.start(matrix, 'matrix');
+  assert.equal(await claim(), null);
+  const acquire = () => runner.claim('worker', ['remote', 'offline', 'viewports']);
+  const initial = await acquire();
+  assert.equal(initial.viewport.width, 1024);
+  await finish(initial, 'reset');
+  const nav = await acquire();
+  await runner.advance(run, nav.branchId, nav.seq, {
+    worker: 'worker', leaseId: nav.leaseId, result: 'passed',
+    discovery: { widths: [1022, 1023, 1024, 1022], issues: [] },
+  });
+  const progress = await runner.progress('forma', 'me', run);
+  assert.deepEqual(progress.viewportPlan.widths, [1022, 1023, 1024]);
+  assert.deepEqual(progress.branches.map(b => b.viewport.width), [1024, 1022, 1023]);
+  const end = await acquire();
+  await finish(end, 'failed');
+  const following = await acquire();
+  assert.equal(following.step.action, 'reset');
+  assert.equal(following.viewport.width, 1022);
+  await runner.stop('forma', 'me', run);
+  const stopped = await runner.progress('forma', 'me', run);
+  assert.deepEqual(stopped.viewportPlan.skipped.map(s => [s.width, s.reason]), [
+    [1022, 'stopped'], [1023, 'stopped'],
+  ]);
 }
 check().catch((error) => {
   console.error(error);
@@ -216,6 +251,8 @@ async function schedules(port) {
   const { QaRun } = require('../dist/qa-runs/qa-run.entity');
   const { Schedules } = require('../dist/qa-runs/schedules');
   const { QaRuns1790902089000 } = require('../dist/migrations/1790902089000-QaRuns');
+  const { QaEvents1790902098000 } = require('../dist/migrations/1790902098000-QaEvents');
+  const { QaEvidence1790902113000 } = require('../dist/migrations/1790902113000-QaEvidence');
   const { QaSchedules1790902114000 } = require('../dist/migrations/1790902114000-QaSchedules');
   const schema = 'schedule_' + crypto.randomUUID().replaceAll('-', '');
   const db = await new DataSource({
@@ -230,6 +267,8 @@ async function schedules(port) {
     await db.query('INSERT INTO projects VALUES ($1)', [project]);
     await db.query('INSERT INTO users VALUES ($1)', [owner]);
     await new QaRuns1790902089000().up(db);
+    await new QaEvents1790902098000().up(db);
+    await new QaEvidence1790902113000().up(db);
     await new QaSchedules1790902114000().up(db);
     let revoked = false;
     const access = { assertProjectAccess: async () => {}, assertAdmin: async () => { if (revoked) throw new ForbiddenException(); } };

@@ -1,4 +1,5 @@
 import { effectivePolicy, projectPolicy } from './evidence-policy';
+import { expand, viewportProgress } from './viewport-plan';
 import { judge } from './clef';
 import {
   classifications,
@@ -171,7 +172,7 @@ export class Runner {
     const options = { strategy, mode, supervision, browser, clef, sourceBinding };
     const fingerprint = createHash('sha256')
       .update(
-        JSON.stringify([revisionRefs, goal, environmentRef, personas, options, limits, replay?.id]),
+        JSON.stringify([revisionRefs, goal, environmentRef, personas, options, limits, replay?.id, ...(request.viewportPlan === undefined ? [] : [request.viewportPlan])]),
       )
       .digest('hex');
     const enqueue = async (tx: EntityManager) => {
@@ -192,7 +193,9 @@ export class Runner {
       if (!selected.length) throw new BadRequestException('No workflows selected');
       if (environment.id !== environmentRef) throw new BadRequestException('Environment changed');
       if (scheduled) await scheduled.check(environment, selected);
-      const runs = buildRuns(where, selected, environment, options, limits, fingerprint, personas, goal, replay);
+      if (request.viewportPlan !== undefined && (browser !== 'remote' || environment.kind !== 'test'))
+        throw new BadRequestException('Viewport runs require a remote test environment');
+      const runs = buildRuns(where, selected, environment, options, limits, fingerprint, personas, goal, replay, request.viewportPlan);
       const evidencePolicy = await projectPolicy(tx, projectId);
       for (const run of runs) run.state.evidencePolicy = evidencePolicy;
       await tx.insert(QaRun, runs);
@@ -262,7 +265,7 @@ export class Runner {
       for (const run of runs) {
         const { state } = run;
         const { options, budgets, branches, revision, environment } = state;
-        if (options.browser !== browser) continue;
+        if (options.browser !== browser || (state.viewportPlan && !capabilities.includes('viewports'))) continue;
         const control = state.control;
         const queued = control?.queued;
         if (!branches.some((b) => b.lease)) {
@@ -274,6 +277,9 @@ export class Runner {
             (!b.resume || capabilities.includes('tab:' + b.resume.tabId)),
         );
         if (!branch) continue;
+        if (state.viewportPlan?.requiresReset && branch.status === 'reset' &&
+          branches.some(b => ['manual', 'decision', 'ai', 'pending-diagnosis'].includes(b.status)))
+          continue;
         if (
           localUser &&
           target &&
@@ -369,6 +375,8 @@ export class Runner {
           projectId: run.projectId,
           branchId: branch.id,
           seq: branch.seq,
+          viewport: branch.viewport,
+          discover: state.viewportPlan?.discover,
           leaseId: lease.id,
           manual: queued?.manual,
           observed: branch.lease.observed,
@@ -630,6 +638,7 @@ export class Runner {
         ? localEvidence(run, branch, await this.environments.resolve(run.projectId, localUser, state.environment.id), observation)
         : undefined;
       if (branch.lease.until <= Date.now()) throw new ConflictException('Stale lease');
+      if (observation.discovery !== undefined) expand(state, observation.discovery);
       if (page)
         attempt.observation = {
           maskedFrameRef: localUser ? undefined : page.maskedFrameRef,
@@ -946,8 +955,10 @@ export class Runner {
         requiresAi: state.requiresAi,
         revisionId: state.revision?.id,
         cost: state.cost,
+        viewportPlan: viewportProgress(state),
         branches: state.branches.map(
-          ({ id, persona, status, seq, stepId, attempts, approvals, challenge, verdict }) => ({
+          ({ id, persona, status, seq, stepId, attempts, approvals, challenge, verdict, viewport }) => ({
+            viewport,
             id,
             persona,
             status,

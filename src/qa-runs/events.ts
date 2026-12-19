@@ -1,7 +1,9 @@
 import { parsePolicy, projectPolicy, usage } from './evidence-policy';
+import { ConflictException } from '@nestjs/common';
+import { defaultWidths, viewportProgress } from './viewport-plan';
 import { activeBranch, held } from './control';
 import { Logger, BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { DataSource, EntityManager, MoreThan } from 'typeorm';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { QaRun } from './qa-run.entity';
@@ -9,6 +11,7 @@ import { automaticDecision } from './reporting';
 import { QaFinding } from './finding.entity';
 import { RunEvent } from './run-event.entity';
 import { Artifacts } from './artifacts';
+import type { Measurement } from '../qa-worker/layout-check';
 import type { RunState } from './runner';
 
 export type Evidence = {
@@ -22,6 +25,7 @@ export type Evidence = {
   after?: string;
   sourceState?: string;
   resultState?: string;
+  measurement?: Measurement;
   geometry?: { width: number; height: number; x?: number; y?: number };
 };
 const digest = (v?: string) => (typeof v === 'string' && /^[a-f0-9]{64}$/.test(v) ? v : null);
@@ -150,7 +154,15 @@ export class Events {
       }).orIgnore().execute();
     }
     const seq = (run.state.lastSeq = (run.state.lastSeq ?? 0) + 1);
+    const viewport = b.viewport;
+    const measurement = frame?.measurement;
+    const browserVersion = typeof measurement?.browserVersion === 'string' &&
+      /^\d+(?:\.\d+){1,4}$/.test(measurement.browserVersion) ? measurement.browserVersion : undefined;
+    const layout = viewport && action !== 'reset' && attempt && outcome === attempt.result
+      ? await this.compare(tx, run, b, stepId, outcome, frame, after, browserVersion)
+      : undefined;
     const data = {
+      ...(viewport && { viewport: { ...viewport, browserVersion }, layout }),
       version: 1,
       branchId: b.id,
       persona: b.persona,
@@ -178,6 +190,36 @@ export class Events {
     await tx.save(RunEvent, { runId: run.id, seq, attemptId: randomUUID(), data });
     return { before, after, captureReason };
   }
+  private async compare(
+    tx: EntityManager, run: QaRun, b: RunState['branches'][number], stepId: string,
+    outcome: string, frame: Evidence | undefined, after: string | null, browserVersion?: string,
+  ) {
+    const { width, height, deviceScaleFactor, locale, browser, zoom, setupRef } = b.viewport!;
+    const key = createHash('sha256').update(JSON.stringify([
+      run.state.revision?.workflowId, stepId, b.persona, run.state.environment.id,
+      width, height, deviceScaleFactor, locale, browser, browserVersion, zoom, setupRef,
+    ])).digest('hex');
+    const raw = frame?.measurement?.findings;
+    const valid = Array.isArray(raw) && raw.length <= 128 && raw.every(f =>
+      f && ['overflow','clipped','obstructed','keyboard','visibility','wrapping'].includes(f.kind) &&
+      typeof f.target === 'string' && /^(document|(required|control)-\d{1,8})$/.test(f.target) &&
+      Number.isSafeInteger(f.expected) && Number.isSafeInteger(f.actual) && f.expected !== f.actual);
+    const findings = valid ? raw.map(({kind,target,expected,actual}) =>
+      ({stepId,width,kind,target,expected,actual,evidenceRef:after})) : [];
+    const image = after && frame?.after ? Buffer.from(frame.after, 'base64') : undefined;
+    const digest = valid && browserVersion && outcome === 'passed' &&
+      frame?.geometry?.width === width && frame.geometry.height === height &&
+      image && image.length >= 24 && image.readUInt32BE(16) === width && image.readUInt32BE(20) === height
+      ? createHash('sha256').update(image).digest('hex') : undefined;
+    const baseline = browserVersion && await this.artifacts.baseline(tx,run.projectId,key);
+    const status = findings.length ? 'failed' : !digest || !baseline?.available ? 'review' :
+      digest === baseline.digest ? 'passed' : 'changed';
+    return {
+      key, digest, status, findings, baselineRevision:baseline?.revision ?? 0,
+      ...(baseline?.available && { baselineRunId:baseline.run_id, baselineRef:baseline.ref }),
+    };
+  }
+
   private async owner(tx: EntityManager, projectId: string, userId: string, id: string) {
     await this.access.assertProjectAccess(userId, projectId);
     const run = await tx.findOne(QaRun, {
@@ -187,6 +229,66 @@ export class Events {
     if (!run) throw new NotFoundException();
     return run;
   }
+  async preset(project: string, user: string) {
+    await this.access.assertProjectAccess(user, project);
+    const [row] = await this.db.query(
+      'SELECT widths,discover FROM qa_viewport_presets WHERE project_id=$1',
+      [project],
+    );
+    return row ?? { widths: defaultWidths, discover: false };
+  }
+
+  async savePreset(project: string, user: string, input: { widths: number[]; discover: boolean }) {
+    await this.access.assertProjectAccess(user, project);
+    await this.access.assertAdmin(user);
+    if (
+      !Array.isArray(input?.widths) ||
+      !input.widths.length ||
+      input.widths.length > 32 ||
+      !input.widths.every((w) => Number.isInteger(w) && w >= 1 && w <= 4096) ||
+      typeof input.discover !== 'boolean'
+    )
+      throw new BadRequestException('Invalid viewport preset');
+    const widths = [...new Set(input.widths)].sort((a, b) => a - b);
+    await this.db.query(
+      `INSERT INTO qa_viewport_presets(project_id,widths,discover) VALUES ($1,$2,$3)
+       ON CONFLICT(project_id) DO UPDATE SET widths=excluded.widths,discover=excluded.discover`,
+      [project, widths, input.discover],
+    );
+    return { widths, discover: input.discover };
+  }
+
+  async approveBaseline(project: string, user: string, id: string, seq: number, expected: number) {
+    if (!Number.isSafeInteger(seq) || seq < 1 || seq > 2147483647 ||
+        !Number.isSafeInteger(expected) || expected < 0)
+      throw new BadRequestException();
+    return this.db.transaction(async (tx) => {
+      await this.owner(tx, project, user, id);
+      await this.access.assertAdmin(user);
+      const event = await tx.findOneBy(RunEvent, { runId: id, seq });
+      const layout = event?.data.layout as { key: string; digest: string; findings: unknown[];
+        baselineRevision: number } | undefined;
+      const ref = event?.data.after;
+      if (!layout || !digest(layout.key) || !digest(layout.digest) ||
+          !Array.isArray(layout.findings) || layout.findings.length || !ref ||
+          event?.data.outcome !== 'passed')
+        throw new BadRequestException('No eligible layout');
+      if (expected !== layout.baselineRevision) throw new ConflictException();
+      // The unique revision also guards the first approval when no baseline exists yet.
+      const [saved] = await tx.query(
+        `INSERT INTO qa_layout_baselines(project_id,key,revision,run_id,ref,digest,approved_by)
+         SELECT $1,$2,$3,$4,$5,$6,$7 FROM qa_run_artifacts
+         WHERE run_id=$4 AND ref=$5 AND expires>now()
+           AND COALESCE((SELECT MAX(revision) FROM qa_layout_baselines
+                         WHERE project_id=$1 AND key=$2),0)=$8
+         ON CONFLICT DO NOTHING RETURNING revision`,
+        [project, layout.key, expected + 1, id, ref, layout.digest, user, expected],
+      );
+      if (!saved) throw new ConflictException('Stale baseline or expired evidence');
+      return saved;
+    });
+  }
+
   async summaries(projectId: string, userId: string) {
     const { organizationId } = await this.access.assertProjectAccess(userId, projectId);
     const runs = await this.db.getRepository(QaRun).find({
@@ -254,6 +356,7 @@ export class Events {
                 revisionId: state.revision?.id,
                 workflowId: state.revision?.workflowId,
                 revision: state.revision?.revision,
+                viewportPlan: viewportProgress(state),
                 environmentRef: state.environment.id,
                 startedAt: createdAt?.getTime(),
                 active,
@@ -265,7 +368,8 @@ export class Events {
                 build: state.environment.deployedBuild,
                 ...state.options,
                 cost: state.cost,
-                branches: state.branches.map(({ id, persona, status, stepId, seq }) => ({
+                branches: state.branches.map(({ id, persona, status, stepId, seq, viewport }) => ({
+                  viewport,
                   id,
                   persona,
                   status,
@@ -298,11 +402,13 @@ export class Events {
       const trace: Record<string, unknown>[] = events;
       if (ref === 'screens.json')
         return trace.map((e) => ({
+          viewport: e.viewport,
           pageId: e.screenId ?? e.stepId,
           stateId: e.resultState,
           ref: e.after,
         }));
-      return trace
+      const layoutFindings = trace.flatMap(e => (e.layout as { findings: unknown[] } | undefined)?.findings ?? []);
+      return [...layoutFindings, ...trace
         .filter((e) => e.status === 'failed' || e.status === 'uncertain')
         .map((e) => ({
           assertion: e.stepId,
@@ -311,7 +417,7 @@ export class Events {
           observation: e.errors,
           evidence: e.after,
           reviewStatus: 'pending',
-        }));
+        }))];
     }
     await this.db.transaction((tx) => this.owner(tx, projectId, userId, id));
     if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(ref)) throw new NotFoundException();

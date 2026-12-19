@@ -1,3 +1,4 @@
+import { discover } from './viewports';
 import { isDeepStrictEqual } from 'node:util';
 import { readFile } from 'node:fs/promises';
 import { preflight, Recipe, ReviewedStep } from './recipe';
@@ -47,6 +48,7 @@ export async function run(
       const claim: Claim | null = await post('claim', {
         capabilities: [
           'remote',
+          'viewports',
           ...Array.from(sessions.values(), (item) => 'tab:' + item.session.tabId),
           'offline',
           'assisted',
@@ -110,7 +112,7 @@ export async function run(
         Date.now() < claim.until
       ) {
         if (step.action === 'reset' && !session && sessions.size < 2) {
-          session = await browser();
+          session = await browser(claim.viewport);
           if (
             !(await session.page.context().cookies()).length &&
             session.page.url() === 'about:blank'
@@ -151,6 +153,8 @@ export async function run(
       const { nextStepId, evidence, ...observation } = report;
       const event = await post(runId + '/advance', {
         ...scope,
+        discovery: claim.discover && session && session.page.url() !== 'about:blank'
+          ? await discover(session.page) : undefined,
         tabId: session?.tabId,
         result: report.result,
         observation,

@@ -1,6 +1,8 @@
 import type { EvidencePolicy } from './evidence-policy';
 import { randomUUID } from 'node:crypto';
 import { QaRun } from './qa-run.entity';
+import { cases, matrix, type Matrix } from './viewport-plan';
+import type { Discovery, Viewport, ViewportPlan } from '../qa-worker/viewports';
 import { BadRequestException } from '@nestjs/common';
 import { isUUID } from 'class-validator';
 import type { Evaluation } from './clef';
@@ -45,6 +47,7 @@ type Options = {
   sourceBinding?: string;
 };
 export type Start = Options & {
+  viewportPlan?: ViewportPlan;
   projectId: string;
   userId: string;
   revisionRefs?: string[] | 'all';
@@ -54,6 +57,7 @@ export type Start = Options & {
   budgets?: Partial<typeof defaults>;
 };
 export type Observation = {
+  discovery?: Discovery;
   recipe?: Action;
   tabId?: string;
   evidence?: Evidence;
@@ -77,6 +81,7 @@ export type Observation = {
 };
 export type Branch = {
   verdict?: Verdict;
+  viewport?: Viewport;
   candidate?: Candidate;
   id: string;
   persona: string;
@@ -138,6 +143,7 @@ export type Branch = {
 };
 export type RunState = {
   evidencePolicy?: EvidencePolicy;
+  viewportPlan?: Matrix;
   replay?: Candidate;
   lastSeq?: number;
   control?: Control;
@@ -240,6 +246,7 @@ export function buildRuns(
   personas: string[],
   goal?: string,
   replay?: Candidate,
+  plan?: ViewportPlan,
 ) {
   const { projectId } = where;
   const environmentRef = environment.id;
@@ -256,7 +263,9 @@ export function buildRuns(
       budgets.maxSteps = Math.min(budgets.maxSteps, draft.budgets.maxSteps);
       budgets.timeoutMs = Math.min(budgets.timeoutMs, draft.budgets.timeoutMs);
     }
+    const viewportPlan = plan === undefined ? undefined : matrix(plan, draft, personas, budgets.maxSteps);
     const state: RunState = {
+      viewportPlan,
       replay: replay && {
         id: replay.id,
         revisionId: replay.revisionId,
@@ -270,18 +279,7 @@ export function buildRuns(
       budgets,
       cost: 0,
       requiresAi: !draft || draft.steps.some((step) => step.requiresAi),
-      branches: personas.map((persona) => ({
-        id: randomUUID(),
-        persona,
-        stepId: draft?.entry ?? 'goal',
-        seq: 0,
-        status: 'reset',
-        retries: 0,
-        stalled: 0,
-        fixtureHandles: [],
-        attempts: [],
-        approvals: [],
-      })),
+      branches: cases(personas, draft?.entry ?? 'goal', viewportPlan),
     };
     return Object.assign(new QaRun(), where, {
       id: randomUUID(),
