@@ -39,6 +39,32 @@ export class QaRunsController {
     private reporting: Reporting,
   ) {}
 
+  @Get('viewport-preset')
+  @Header('Cache-Control', 'private, no-store')
+  preset(@Param('projectId', ParseUUIDPipe) project: string, @Req() req: User) {
+    return this.events.preset(project, req.user.id);
+  }
+
+  @Post('viewport-preset')
+  savePreset(
+    @Param('projectId', ParseUUIDPipe) project: string,
+    @Req() req: User,
+    @Body() body: { widths: number[]; discover: boolean },
+  ) {
+    return this.events.savePreset(project, req.user.id, body);
+  }
+
+  @Post(':id/baselines/:seq')
+  approveBaseline(
+    @Param('projectId', ParseUUIDPipe) project: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('seq', ParseIntPipe) seq: number,
+    @Req() req: User,
+    @Body() body: { expectedRevision: number },
+  ) {
+    return this.events.approveBaseline(project, req.user.id, id, seq, body?.expectedRevision);
+  }
+
   @Get(':id/readiness')
   @Header('Cache-Control', 'private, no-store')
   async readiness(

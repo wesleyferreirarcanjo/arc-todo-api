@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { Branch, RunState } from './run-state';
 import type { WorkflowDraft } from '../workflows/workflow.entity';
 import type { ViewportPlan, Viewport, Discovery } from '../qa-worker/viewports';
+export const defaultWidths = [320, 375, 430, 768, 1024, 1440, 1920];
 const issues = [
   'unreadable-stylesheet',
   'unsupported-query',
@@ -53,7 +54,7 @@ export function matrix(
   )
     throw new BadRequestException('Invalid viewport selection');
   const {
-    widths = [320, 375, 430, 768, 1024, 1440, 1920],
+    widths = defaultWidths,
     discover = false,
     maxWidths = 32,
     height = 900,

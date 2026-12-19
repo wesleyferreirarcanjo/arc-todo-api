@@ -1,3 +1,5 @@
+import { ConflictException } from '@nestjs/common';
+import { defaultWidths, viewportProgress } from './viewport-plan';
 import { activeBranch, held } from './control';
 import { Logger, BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
@@ -181,6 +183,66 @@ export class Events {
     if (!run) throw new NotFoundException();
     return run;
   }
+  async preset(project: string, user: string) {
+    await this.access.assertProjectAccess(user, project);
+    const [row] = await this.db.query(
+      'SELECT widths,discover FROM qa_viewport_presets WHERE project_id=$1',
+      [project],
+    );
+    return row ?? { widths: defaultWidths, discover: false };
+  }
+
+  async savePreset(project: string, user: string, input: { widths: number[]; discover: boolean }) {
+    await this.access.assertProjectAccess(user, project);
+    await this.access.assertAdmin(user);
+    if (
+      !Array.isArray(input?.widths) ||
+      !input.widths.length ||
+      input.widths.length > 32 ||
+      !input.widths.every((w) => Number.isInteger(w) && w >= 1 && w <= 4096) ||
+      typeof input.discover !== 'boolean'
+    )
+      throw new BadRequestException('Invalid viewport preset');
+    const widths = [...new Set(input.widths)].sort((a, b) => a - b);
+    await this.db.query(
+      `INSERT INTO qa_viewport_presets(project_id,widths,discover) VALUES ($1,$2,$3)
+       ON CONFLICT(project_id) DO UPDATE SET widths=excluded.widths,discover=excluded.discover`,
+      [project, widths, input.discover],
+    );
+    return { widths, discover: input.discover };
+  }
+
+  async approveBaseline(project: string, user: string, id: string, seq: number, expected: number) {
+    if (!Number.isSafeInteger(seq) || seq < 1 || seq > 2147483647 ||
+        !Number.isSafeInteger(expected) || expected < 0)
+      throw new BadRequestException();
+    return this.db.transaction(async (tx) => {
+      await this.owner(tx, project, user, id);
+      await this.access.assertAdmin(user);
+      const event = await tx.findOneBy(RunEvent, { runId: id, seq });
+      const layout = event?.data.layout as { key: string; digest: string; findings: unknown[];
+        baselineRevision: number } | undefined;
+      const ref = event?.data.after;
+      if (!layout || !digest(layout.key) || !digest(layout.digest) ||
+          !Array.isArray(layout.findings) || layout.findings.length || !ref ||
+          event?.data.outcome !== 'passed')
+        throw new BadRequestException('No eligible layout');
+      if (expected !== layout.baselineRevision) throw new ConflictException();
+      // The unique revision also guards the first approval when no baseline exists yet.
+      const [saved] = await tx.query(
+        `INSERT INTO qa_layout_baselines(project_id,key,revision,run_id,ref,digest,approved_by)
+         SELECT $1,$2,$3,$4,$5,$6,$7 FROM qa_run_artifacts
+         WHERE run_id=$4 AND ref=$5 AND expires>now()
+           AND COALESCE((SELECT MAX(revision) FROM qa_layout_baselines
+                         WHERE project_id=$1 AND key=$2),0)=$8
+         ON CONFLICT DO NOTHING RETURNING revision`,
+        [project, layout.key, expected + 1, id, ref, layout.digest, user, expected],
+      );
+      if (!saved) throw new ConflictException('Stale baseline or expired evidence');
+      return saved;
+    });
+  }
+
   async summaries(projectId: string, userId: string) {
     const { organizationId } = await this.access.assertProjectAccess(userId, projectId);
     const runs = await this.db.getRepository(QaRun).find({
@@ -248,6 +310,7 @@ export class Events {
                 revisionId: state.revision?.id,
                 workflowId: state.revision?.workflowId,
                 revision: state.revision?.revision,
+                viewportPlan: viewportProgress(state),
                 environmentRef: state.environment.id,
                 startedAt: createdAt?.getTime(),
                 active,
