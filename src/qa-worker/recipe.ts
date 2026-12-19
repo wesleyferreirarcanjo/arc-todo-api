@@ -1,0 +1,119 @@
+import type { Action } from './dispatch';
+
+export interface Recipe {
+  projectId: string;
+  revisionId: string;
+  environmentId: string;
+  origin: string;
+  persona: string;
+  setupRef: string;
+  steps: Record<string, Action>;
+}
+
+export type ReviewedStep = {
+  id: string;
+  action: string;
+  target: string;
+  outcome: { expected: string[] };
+  sideEffects: string[];
+};
+
+const text = (value: unknown): value is string => typeof value === 'string' && !!value.trim();
+
+export function preflight(recipe: Recipe, steps: ReviewedStep[]): boolean {
+  try {
+    const { projectId, environmentId, revisionId, origin, persona, setupRef } = recipe;
+    const base = new URL(origin);
+    if (
+      ![projectId, environmentId, revisionId, persona, setupRef].every(text) ||
+      base.origin !== origin ||
+      !(
+        base.protocol === 'https:' ||
+        (base.protocol === 'http:' && base.hostname === '127.0.0.1')
+      ) ||
+      !Array.isArray(steps) ||
+      Object.keys(recipe.steps).length !== steps.length ||
+      !steps.some((s) => s.action === 'pass')
+    )
+      return false;
+    const path = (value?: string) =>
+      text(value) &&
+      value.startsWith('/') &&
+      new URL(value, origin).href === origin + value &&
+      !value.includes('#');
+    return steps.every((step) => {
+      const a = recipe.steps[step.id];
+      if (
+        !a ||
+        a.action !== step.action ||
+        !text(step.target) ||
+        a.target !== step.target ||
+        !text(a.expect?.selector) ||
+        !text(a.expect.text) ||
+        !step.outcome.expected.includes(a.expect.text) ||
+        !Number.isSafeInteger(a.waitMs ?? 0) ||
+        (a.waitMs ?? 0) < 0 ||
+        (a.waitMs ?? 0) > 10000 ||
+        a.value !== undefined ||
+        (a.nextStepId !== undefined &&
+          (a.action === 'pass' || !steps.some((s) => s.id === a.nextStepId)))
+      )
+        return false;
+      const interactive = ['click', 'fill', 'select', 'check'].includes(a.action);
+      if (interactive) {
+        if (
+          a.role !== undefined
+            ? a.selector !== undefined ||
+              !['button', 'textbox', 'link', 'checkbox', 'combobox'].includes(a.role) ||
+              !text(a.name)
+            : !text(a.selector)
+        )
+          return false;
+      } else if (
+        a.action === 'navigate' ? !path(a.path) : !['pass', 'assert', 'wait'].includes(a.action)
+      )
+        return false;
+      if (
+        ['fill', 'select'].includes(a.action)
+          ? !text(a.inputRef) || !/^QA_INPUT_[A-Z0-9_]{1,64}$/.test(a.inputRef)
+          : a.inputRef !== undefined
+      )
+        return false;
+      const effect = a.effect;
+      if (
+        effect !== undefined
+          ? !interactive ||
+            !path(effect.path) ||
+            !['POST', 'PUT', 'PATCH'].includes(effect.method) ||
+            !['submit', 'create'].includes(effect.operation) ||
+            step.sideEffects.length !== 1 ||
+            step.sideEffects[0] !== effect.operation
+          : step.sideEffects.length !== 0
+      )
+        return false;
+      for (const check of [a.beforeCheck, a.check]) {
+        if (
+          check !== undefined &&
+          (!path(check.path) ||
+            !Number.isInteger(check.status) ||
+            check.status < 200 ||
+            check.status >= 300 ||
+            typeof check.body !== 'string')
+        )
+          return false;
+      }
+      if (a.reviewedPages === undefined) return true;
+      const seen = new Set<string>();
+      return (
+        Array.isArray(a.reviewedPages) &&
+        a.reviewedPages.every((page) => {
+          if (!path(page.path) || seen.has(page.path)) return false;
+          seen.add(page.path);
+          return Array.isArray(page.mask) && page.mask.every(text);
+        })
+      );
+    });
+  } catch {
+    return false;
+  }
+}

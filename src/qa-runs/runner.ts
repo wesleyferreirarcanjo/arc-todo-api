@@ -34,7 +34,7 @@ import { QaEnvironments } from './qa-permissions.module';
 import { QaRun } from './qa-run.entity';
 
 import { WorkflowRevisions } from '../workflows/revisions';
-import { Authorization, Branch, LocalTarget, Observation, RunState, Start, current, ready, ref, validate } from './run-state';
+import { buildRuns, Authorization, Branch, LocalTarget, Observation, RunState, Start, current, ready, ref, validate } from './run-state';
 export type { Authorization, LocalTarget, Observation, RunState, Start } from './run-state';
 
 @Injectable()
@@ -144,7 +144,14 @@ export class Runner {
     return result;
   }
 
-  async start(request: Start, requestId: string, replay?: Candidate): Promise<string[]> {
+  async start(request: Start, requestId: string, replay?: Candidate,
+    scheduled?: {
+      tx: EntityManager;
+      check: (environment: QaEnvironment, revisions: RunState['revision'][]) => Promise<void>;
+    },
+  ): Promise<string[]> {
+    if (!scheduled && typeof requestId === 'string' && requestId.startsWith('schedule:'))
+      throw new BadRequestException('Reserved request ID');
     const {
       userId,
       projectId,
@@ -167,7 +174,7 @@ export class Runner {
         JSON.stringify([revisionRefs, goal, environmentRef, personas, options, limits, replay?.id]),
       )
       .digest('hex');
-    return this.db.transaction(async (tx) => {
+    const enqueue = async (tx: EntityManager) => {
       const where = { projectId, userId, requestId };
       await tx.query('SELECT pg_advisory_xact_lock(hashtext($1))', [JSON.stringify(where)]);
       const existing = await tx.find(QaRun, { where, order: { position: 'ASC' } });
@@ -183,64 +190,19 @@ export class Runner {
         ? await this.revisions.resolve(projectId, userId, revisionRefs)
         : [null];
       if (!selected.length) throw new BadRequestException('No workflows selected');
-      const createdAt = new Date();
+      if (environment.id !== environmentRef) throw new BadRequestException('Environment changed');
+      if (scheduled) await scheduled.check(environment, selected);
+      const runs = buildRuns(where, selected, environment, options, limits, fingerprint, personas, goal, replay);
       const evidencePolicy = await projectPolicy(tx, projectId);
-      const runs = selected.map((revision, position) => {
-        const draft = revision?.draft;
-        if (
-          revision &&
-          (revision.projectId !== projectId || revision.draft.environmentRef !== environmentRef)
-        )
-          throw new BadRequestException('Workflow environment mismatch');
-        const budgets = { ...limits };
-        if (draft) {
-          budgets.maxSteps = Math.min(budgets.maxSteps, draft.budgets.maxSteps);
-          budgets.timeoutMs = Math.min(budgets.timeoutMs, draft.budgets.timeoutMs);
-        }
-        const state: RunState = {
-          evidencePolicy,
-          replay: replay && {
-            id: replay.id,
-            revisionId: replay.revisionId,
-            setupRef: replay.setupRef,
-            path: replay.path,
-          },
-          revision,
-          goal,
-          environment,
-          options,
-          budgets,
-          cost: 0,
-          requiresAi: !draft || draft.steps.some((step) => step.requiresAi),
-          branches: personas.map((persona) => ({
-            id: randomUUID(),
-            persona,
-            stepId: draft?.entry ?? 'goal',
-            seq: 0,
-            status: 'reset',
-            retries: 0,
-            stalled: 0,
-            fixtureHandles: [],
-            attempts: [],
-            approvals: [],
-          })),
-        };
-        return Object.assign(new QaRun(), where, {
-          id: randomUUID(),
-          position,
-          createdAt,
-          fingerprint,
-          active: true,
-          state,
-        });
-      });
+      for (const run of runs) run.state.evidencePolicy = evidencePolicy;
       await tx.insert(QaRun, runs);
       for (const run of runs) {
         await this.events?.append(tx, run, run.state.branches[0], 'started');
         if (this.events) await tx.save(run);
       }
       return runs.map((run) => run.id);
-    });
+    };
+    return scheduled ? enqueue(scheduled.tx) : this.db.transaction(enqueue);
   }
 
   private async persist(tx: EntityManager, run: QaRun) {
@@ -248,7 +210,7 @@ export class Runner {
     run.active =
       run.state.branches.some((b) => ['ready', 'reset', 'leased'].includes(b.status)) &&
       !run.state.branches.some((b) =>
-        ['uncertain', 'reset-failed', 'budget', 'stopped'].includes(b.status),
+        ['budget', 'stopped'].includes(b.status),
       );
     if (!run.active) {
       this.policy.invalidate(run.id);
@@ -326,8 +288,14 @@ export class Runner {
         const deadline = run.createdAt.getTime() + budgets.timeoutMs;
         if (branch.lease) {
           if (branch.lease.until > now) continue;
-          branch.status = 'uncertain';
-          branch.attempts[branch.attempts.length - 1].result = 'expired';
+          const attempt = branch.attempts.at(-1)!;
+          const step = current(branch, state);
+          const retryable = !branch.lease.manual && !branch.challenge && !branch.decision &&
+            !step.requiresAi && safeRead(attempt.action, step.sideEffects);
+          branch.status = retryable
+            ? now < deadline && branch.retries++ < budgets.maxRetries ? 'ready' : 'failed'
+            : 'uncertain';
+          attempt.result = 'expired';
           delete branch.lease;
           delete branch.challenge;
           branch.seq++;
@@ -357,6 +325,17 @@ export class Runner {
           continue;
         try {
           await this.access.assertProjectAccess(run.userId, run.projectId);
+          if (run.requestId?.startsWith('schedule:')) {
+            await this.access.assertAdmin(run.userId);
+            const live = await this.environments.resolve(run.projectId, run.userId, environment.id);
+            if (live.kind !== 'test' || live.origins[0] !== environment.origins[0] ||
+                live.deployedBuild !== environment.deployedBuild) {
+              branch.status = 'stopped';
+              await this.events?.append(tx, run, branch, 'environment-changed');
+              await this.persist(tx, run);
+              continue;
+            }
+          }
         } catch (error) {
           if (!(error instanceof HttpException) || ![403, 404].includes(error.getStatus()))
             throw error;
@@ -395,6 +374,11 @@ export class Runner {
           observed: branch.lease.observed,
           until: lease.until,
           step,
+          ...(!localUser && {
+            reviewedSteps: revision?.draft.steps.map(({ id, action, target, outcome, sideEffects }) => ({
+              id, action, target, outcome: { expected: outcome?.expected ?? [] }, sideEffects,
+            })),
+          }),
           replayAction:
             step.action === 'reset'
               ? undefined
@@ -485,6 +469,7 @@ export class Runner {
       )
         throw new ConflictException('Stale lease');
       await this.access.assertProjectAccess(run.userId, run.projectId);
+      if (run.requestId?.startsWith('schedule:')) await this.access.assertAdmin(run.userId);
       if (
         branch.lease.refused ||
         (branch.lease.tabId && branch.lease.tabId !== page.tabId) ||

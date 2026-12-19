@@ -34,6 +34,17 @@ async function check() {
   const passed = { status: 'passed', attempts: [{ result: 'passed' }] };
   recordVerdict(passed, http);
   assert.equal(passed.verdict, 'unexpected-pass');
+  const { QaRunsController } = require('../dist/qa-runs/qa-runs.controller');
+  const { Schedules } = require('../dist/qa-runs/schedules');
+  const scheduleAccess = { assertProjectAccess: async () => {}, assertAdmin: async () => {} };
+  const id = crypto.randomUUID();
+  const service = new Schedules({ query: async (_, args) => {
+    assert.deepEqual(args, ['project', 'other', id, false]);
+    return [[], 0];
+  } }, null, scheduleAccess);
+  const controller = new QaRunsController(null, null, null, null, service);
+  await assert.rejects(controller.updateSchedule('project', { user: { id: 'other' } }, id,
+    { enabled: false }), { status: 404 });
   const rows = [];
   const manager = {
     query: async () => [],
@@ -57,8 +68,8 @@ async function check() {
           environmentRef: 'preview',
           budgets: { maxSteps: 8, timeoutMs: 300000 },
           steps: [
-            { id: 'buy', action: 'click', checkpoint: 'manual', sideEffects: ['order'] },
-            { id: 'ok', action: 'pass' },
+            { id: 'buy', action: 'click', outcome: { expected: ['receipt'] }, checkpoint: 'manual', sideEffects: ['order'] },
+            { id: 'ok', action: 'pass', outcome: { expected: ['done'] } },
           ],
           edges: [{ from: 'buy', to: 'ok' }],
         },
@@ -152,6 +163,33 @@ async function check() {
   await runner.stop('forma', 'me', other);
   await assert.rejects(finish(next, 'reset'));
   assert.equal(await claim(), null);
+  const [mixed] = await runner.start({ ...request, personas: ['guest', 'sibling'] }, 'mixed');
+  const firstBranch = rows.find(r => r.id === mixed).state.branches[0];
+  await finish(await claim(), 'reset');
+  await runner.checkpoint('forma', 'me', mixed, firstBranch.id, firstBranch.seq);
+  const uncertain = await claim();
+  firstBranch.lease.until = 0;
+  assert.equal(await claim(), null);
+  assert.equal(firstBranch.status, 'uncertain');
+  assert.equal((await claim()).persona, 'sibling');
+  await assert.rejects(finish(uncertain, 'passed'));
+  await runner.stop('forma', 'me', mixed);
+  const [readId] = await runner.start({ ...request, personas: ['guest','other'], budgets: { maxRetries: 1 } }, 'read');
+  const read = rows.find(r => r.id === readId);
+  Object.assign(read.state.revision.draft.steps[0], {action: 'assert', checkpoint: 'none', sideEffects: []});
+  await finish(await claim(), 'reset');
+  const lost = await claim();
+  read.state.branches[0].lease.until = 0;
+  assert.equal(await claim(), null);
+  const retry = await claim();
+  assert.equal(retry.step.action, 'assert');
+  assert.notEqual(lost.leaseId, retry.leaseId);
+  await assert.rejects(finish(lost, 'passed'));
+  read.state.branches[0].lease.until = 0;
+  await claim();
+  assert.equal(read.state.branches[0].status, 'failed');
+  assert.equal((await claim()).persona, 'other');
+  await runner.stop('forma','me',readId);
   await runner.start({ ...request, browser: 'local' }, 'local');
   const target = { workflowId: 'checkout', revision: 1, stepIndex: 0 };
   const local = (worker, changes) =>
@@ -167,6 +205,100 @@ async function check() {
   assert.equal((await local('tab7')).step.id, 'buy');
 }
 check().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
+
+// Pass a disposable local PostgreSQL port to exercise real row locks and time-zone rules.
+async function schedules(port) {
+  const { DataSource } = require('typeorm');
+  const { ForbiddenException } = require('@nestjs/common');
+  const { QaRun } = require('../dist/qa-runs/qa-run.entity');
+  const { Schedules } = require('../dist/qa-runs/schedules');
+  const { QaRuns1790902089000 } = require('../dist/migrations/1790902089000-QaRuns');
+  const { QaSchedules1790902114000 } = require('../dist/migrations/1790902114000-QaSchedules');
+  const schema = 'schedule_' + crypto.randomUUID().replaceAll('-', '');
+  const db = await new DataSource({
+    type: 'postgres', host: '127.0.0.1', port, username: 'postgres', database: 'postgres',
+    entities: [QaRun], extra: { options: '-c search_path=' + schema },
+  }).initialize();
+  await db.query('CREATE SCHEMA ' + schema);
+  try {
+    const project = crypto.randomUUID(), owner = crypto.randomUUID(), envId = crypto.randomUUID();
+    const revisionRefs = [crypto.randomUUID(), crypto.randomUUID()];
+    await db.query('CREATE TABLE projects(id uuid PRIMARY KEY); CREATE TABLE users(id uuid PRIMARY KEY)');
+    await db.query('INSERT INTO projects VALUES ($1)', [project]);
+    await db.query('INSERT INTO users VALUES ($1)', [owner]);
+    await new QaRuns1790902089000().up(db);
+    await new QaSchedules1790902114000().up(db);
+    let revoked = false;
+    const access = { assertProjectAccess: async () => {}, assertAdmin: async () => { if (revoked) throw new ForbiddenException(); } };
+    const origin = 'https://example.test';
+    const env = { id: envId, projectId: project, kind: 'test', origins: [origin], deployedBuild: 'a1',
+      grants: [{ accountId: 'guest', workflowId: 'flow', origin, operations: ['navigate'] }] };
+    const environments = { resolve: async () => env };
+    const revisions = { resolve: async () => revisionRefs.map(id => ({
+      id, workflowId: 'flow', projectId: project, draft: {
+        setupRef: 'guest', entry: 'done', environmentRef: envId, budgets: {maxSteps: 5, timeoutMs: 60000},
+        steps: [{ id: 'done', action: 'pass', target: 'page', sideEffects: [], outcome: {expected: ['Ready']} }],
+      },
+    })) };
+    const runner = new Runner(db, access, revisions, environments);
+    const scheduler = () => {
+      const service = new Schedules(db,runner,access,environments,revisions);
+      service.recipes = async () => revisionRefs.map(revisionId => ({
+        projectId: project, environmentId: envId, revisionId, origin, persona: 'guest', setupRef: 'guest',
+        steps: { done: {action: 'pass',target: 'page',expect: {selector: 'p', text: 'Ready'}} },
+      }));
+      return service;
+    };
+    const service = scheduler();
+    const input = {environmentRef: envId,revisionRefs,personas: ['guest'],cadence: 'daily',
+      nextDueAt: new Date(Date.now()+60000).toISOString(),timeZone: 'America/New_York',enabled: true};
+    process.env.QA_SCHEDULES_ENABLED = 'false';
+    await assert.rejects(service.create(project,owner,input));
+    process.env.QA_SCHEDULES_ENABLED = 'true';
+    revoked = true;
+    await assert.rejects(service.create(project,owner,input));
+    revoked = false;
+    env.kind = 'production';
+    await assert.rejects(service.create(project,owner,input));
+    env.kind = 'test';
+    const row = await service.create(project,owner,input);
+    await assert.rejects(service.update(project,crypto.randomUUID(),row.id,{enabled:false}));
+    assert.equal((await service.update(project,owner,row.id,{enabled:false})).status,'paused');
+    await service.update(project,owner,row.id,{enabled:true});
+    await db.query("UPDATE qa_schedules SET anchor='2023-07-01T13:00:00Z',next_due_at='2023-07-01T13:00:00Z'");
+    await Promise.all([service.tick(),scheduler().tick()]);
+    await scheduler().tick();
+    const [ran] = await service.list(project,owner);
+    assert.equal(ran.status,'active');
+    assert.equal(ran.runIds.length,2);
+    assert.equal((await db.query('SELECT FROM qa_schedule_occurrences')).length,1);
+    assert.equal((await db.query('SELECT FROM qa_runs')).length,2);
+    assert.ok(ran.nextDueAt > new Date());
+    const hour = new Intl.DateTimeFormat('en-US',{timeZone:input.timeZone,hour:'numeric',hourCycle:'h23'});
+    assert.equal(hour.format(ran.nextDueAt),'09');
+    await db.query("UPDATE qa_schedules SET next_due_at=now()-interval '1 hour'");
+    revoked = true;
+    await service.tick();
+    revoked = false;
+    assert.equal((await service.list(project,owner))[0].reason,'Owner access revoked.');
+    assert.equal((await db.query('SELECT FROM qa_runs')).length,2);
+    const once = await service.create(project,owner,{...input,cadence:'once'});
+    await db.query("UPDATE qa_schedules SET next_due_at=now() WHERE id=$1",[once.id]);
+    env.origins = ['https://changed.test'];
+    await service.tick();
+    const [blocked] = await service.list(project,owner,once.id);
+    assert.equal(blocked.nextDueAt,null);
+    assert.equal(blocked.status,'blocked');
+    assert.equal((await db.query('SELECT FROM qa_runs')).length,2);
+  } finally {
+    await db.query('DROP SCHEMA ' + schema + ' CASCADE');
+    await db.destroy();
+  }
+}
+if (process.argv[2]) schedules(Number(process.argv[2])).catch(error => {
   console.error(error);
   process.exitCode = 1;
 });

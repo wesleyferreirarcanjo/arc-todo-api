@@ -367,6 +367,7 @@ async function pilot() {
         const a = plans[id];
         steps[id] = {
           ...a,
+          ...(['click', 'fill'].includes(a.action) && { selector: a.target }),
           ...(path[index + 1] && { nextStepId: path[index + 1] }),
           reviewedPages: [{ path: '/', mask: ['#zip'] }],
         };

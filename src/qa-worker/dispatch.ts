@@ -162,7 +162,11 @@ export async function dispatch(
       action.target !== job.step.target ||
       !action.expect?.text ||
       session.blocked ||
-      !Number.isFinite(job.until) ||
+      !Number.isFinite(job.until) || Date.now() >= job.until ||
+      (page.url() !== 'about:blank' && new URL(page.url()).origin !== origin) ||
+      (['click','fill','select','check'].includes(action.action) && !action.role && !action.selector?.trim()) ||
+      action.value !== undefined ||
+      (action.inputRef !== undefined && (!/^QA_INPUT_[A-Z0-9_]{1,64}$/.test(action.inputRef) || !process.env[action.inputRef])) ||
       (action.waitMs ?? 0) < 0 ||
       (action.waitMs ?? 0) > 10000
     )
@@ -229,7 +233,7 @@ export async function dispatch(
       const req = route.request();
       const destination = req.url();
       const method = req.method();
-      if (new URL(destination).origin !== origin || Date.now() >= job.until) throw Error('blocked');
+      if (req.redirectedFrom() || url(destination) !== destination || Date.now() >= job.until) throw Error('blocked');
       const mutation = effect && method === effect.method && destination === url(effect.path);
       if (mutation) {
         if (
@@ -256,6 +260,7 @@ export async function dispatch(
         !['script', 'stylesheet', 'font', 'image'].includes(req.resourceType())
       )
         throw Error('blocked');
+      if (session.blocked || Date.now() >= job.until) throw Error('blocked');
       const response = await route.fetch({ maxRedirects: 0, timeout: 5000 });
       if (!response.ok()) throw Error('redirect or HTTP error');
       if (mutation) confirmed = true;
@@ -286,14 +291,10 @@ export async function dispatch(
       }
     };
     await apiCheck(action.beforeCheck);
-    const input =
-      action.inputRef && /^QA_(INPUT|SECRET)_[A-Z0-9_]{1,64}$/.test(action.inputRef)
-        ? process.env[action.inputRef]
-        : action.value;
-    if (action.inputRef && !input) throw Error('Missing input reference');
+    const input = action.inputRef ? process.env[action.inputRef] : undefined;
     const locator = action.role
       ? page.getByRole(action.role, { name: action.name, exact: true })
-      : page.locator(action.selector ?? action.target ?? 'body');
+      : page.locator(action.selector ?? 'body');
     switch (action.action) {
       case 'navigate':
         state = frameState;
