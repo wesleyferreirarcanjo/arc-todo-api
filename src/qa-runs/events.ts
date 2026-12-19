@@ -1,6 +1,6 @@
 import { activeBranch, held } from './control';
 import { Logger, BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { DataSource, EntityManager, MoreThan } from 'typeorm';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { QaRun } from './qa-run.entity';
@@ -8,6 +8,7 @@ import { automaticRule } from './reporting';
 import { QaFinding } from './finding.entity';
 import { RunEvent } from './run-event.entity';
 import { Artifacts } from './artifacts';
+import type { Measurement } from '../qa-worker/layout-check';
 import type { RunState } from './runner';
 
 export type Evidence = {
@@ -15,6 +16,7 @@ export type Evidence = {
   after?: string;
   sourceState?: string;
   resultState?: string;
+  measurement?: Measurement;
   geometry?: { width: number; height: number; x?: number; y?: number };
 };
 const digest = (v?: string) => (typeof v === 'string' && /^[a-f0-9]{64}$/.test(v) ? v : null);
@@ -109,7 +111,15 @@ export class Events {
       }).orIgnore().execute();
     }
     const seq = (run.state.lastSeq = (run.state.lastSeq ?? 0) + 1);
+    const viewport = b.viewport;
+    const measurement = frame?.measurement;
+    const browserVersion = typeof measurement?.browserVersion === 'string' &&
+      /^\d+(?:\.\d+){1,4}$/.test(measurement.browserVersion) ? measurement.browserVersion : undefined;
+    const layout = viewport && action !== 'reset' && attempt && outcome === attempt.result
+      ? await this.compare(tx, run, b, stepId, outcome, frame, after, browserVersion)
+      : undefined;
     const data = {
+      ...(viewport && { viewport: { ...viewport, browserVersion }, layout }),
       version: 1,
       branchId: b.id,
       persona: b.persona,
@@ -132,6 +142,36 @@ export class Events {
     };
     await tx.save(RunEvent, { runId: run.id, seq, attemptId: randomUUID(), data });
   }
+  private async compare(
+    tx: EntityManager, run: QaRun, b: RunState['branches'][number], stepId: string,
+    outcome: string, frame: Evidence | undefined, after: string | null, browserVersion?: string,
+  ) {
+    const { width, height, deviceScaleFactor, locale, browser, zoom, setupRef } = b.viewport!;
+    const key = createHash('sha256').update(JSON.stringify([
+      run.state.revision?.workflowId, stepId, b.persona, run.state.environment.id,
+      width, height, deviceScaleFactor, locale, browser, browserVersion, zoom, setupRef,
+    ])).digest('hex');
+    const raw = frame?.measurement?.findings;
+    const valid = Array.isArray(raw) && raw.length <= 128 && raw.every(f =>
+      f && ['overflow','clipped','obstructed','keyboard','visibility','wrapping'].includes(f.kind) &&
+      typeof f.target === 'string' && /^(document|(required|control)-\d{1,8})$/.test(f.target) &&
+      Number.isSafeInteger(f.expected) && Number.isSafeInteger(f.actual) && f.expected !== f.actual);
+    const findings = valid ? raw.map(({kind,target,expected,actual}) =>
+      ({stepId,width,kind,target,expected,actual,evidenceRef:after})) : [];
+    const image = after && frame?.after ? Buffer.from(frame.after, 'base64') : undefined;
+    const digest = valid && browserVersion && outcome === 'passed' &&
+      frame?.geometry?.width === width && frame.geometry.height === height &&
+      image && image.length >= 24 && image.readUInt32BE(16) === width && image.readUInt32BE(20) === height
+      ? createHash('sha256').update(image).digest('hex') : undefined;
+    const baseline = browserVersion && await this.artifacts.baseline(tx,run.projectId,key);
+    const status = findings.length ? 'failed' : !digest || !baseline?.available ? 'review' :
+      digest === baseline.digest ? 'passed' : 'changed';
+    return {
+      key, digest, status, findings, baselineRevision:baseline?.revision ?? 0,
+      ...(baseline?.available && { baselineRunId:baseline.run_id, baselineRef:baseline.ref }),
+    };
+  }
+
   private async owner(tx: EntityManager, projectId: string, userId: string, id: string) {
     await this.access.assertProjectAccess(userId, projectId);
     const run = await tx.findOne(QaRun, {
@@ -219,7 +259,8 @@ export class Events {
                 build: state.environment.deployedBuild,
                 ...state.options,
                 cost: state.cost,
-                branches: state.branches.map(({ id, persona, status, stepId, seq }) => ({
+                branches: state.branches.map(({ id, persona, status, stepId, seq, viewport }) => ({
+                  viewport,
                   id,
                   persona,
                   status,
@@ -252,11 +293,13 @@ export class Events {
       const trace: Record<string, unknown>[] = events;
       if (ref === 'screens.json')
         return trace.map((e) => ({
+          viewport: e.viewport,
           pageId: e.screenId ?? e.stepId,
           stateId: e.resultState,
           ref: e.after,
         }));
-      return trace
+      const layoutFindings = trace.flatMap(e => (e.layout as { findings: unknown[] } | undefined)?.findings ?? []);
+      return [...layoutFindings, ...trace
         .filter((e) => e.status === 'failed' || e.status === 'uncertain')
         .map((e) => ({
           assertion: e.stepId,
@@ -265,7 +308,7 @@ export class Events {
           observation: e.errors,
           evidence: e.after,
           reviewStatus: 'pending',
-        }));
+        }))];
     }
     await this.db.transaction((tx) => this.owner(tx, projectId, userId, id));
     if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(ref)) throw new NotFoundException();

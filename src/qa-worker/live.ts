@@ -19,7 +19,7 @@ export async function screenshot(session: Session, job: Job, action: Action) {
     if (!reviewed || !Array.isArray(reviewed.mask)) return;
     const mask = [
       page.locator(
-        'input,textarea,select,[contenteditable],iframe,canvas,video,[data-sensitive],[autocomplete]',
+        'input,textarea,select,[contenteditable],iframe,canvas,video,[data-sensitive],[data-private],[data-dynamic],[autocomplete]',
       ),
     ];
     for (const selector of reviewed.mask) {

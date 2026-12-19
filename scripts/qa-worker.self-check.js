@@ -74,6 +74,27 @@ async function check() {
     const pin = await browser(branches[0].viewport);
     try {
       assert.deepEqual(await pin.page.evaluate(() => [innerWidth, innerHeight, navigator.language, devicePixelRatio]), [1024, 780, 'pt-BR', 2]);
+      const { measureLayout } = require('../dist/qa-worker/layout-check');
+      await pin.page.setContent(`<style>
+        @media(width:1023px){#buy{white-space:nowrap;overflow:hidden;width:32px}}
+        .scroll{overflow:auto;width:50px}
+        </style><button id="buy">Buy this product</button><button hidden>Menu</button>
+        <div class="scroll"><button style="width:200px">More</button></div>`);
+      for (const width of [1022, 1023, 1023, 1024]) {
+        await pin.page.setViewportSize({ width, height: 780 });
+        const result = await measureLayout(pin.page, { ...branches[0].viewport, width },
+          { scroll: ['.scroll'] }, 2000);
+        assert.deepEqual(result.findings.map(f => f.kind), width === 1023 ? ['clipped'] : []);
+        for (const f of result.findings) assert.ok(f.actual > f.expected);
+      }
+      await pin.page.setContent(`<button tabindex="-1">Hidden behind overlay</button>
+        <div style="position:fixed;inset:0;background:white"></div>
+        <p>Two<br>lines</p>`);
+      const issues = await measureLayout(pin.page, branches[0].viewport, {
+        required: [{ selector: 'p', maxLines: 1 }, { selector: 'main' }],
+      }, 2000);
+      assert.deepEqual(issues.findings.map(f => f.kind).sort(),
+        ['keyboard', 'obstructed', 'visibility', 'wrapping']);
       await pin.page.setContent(`<style>html{font-size:32px}
         @supports(display: grid){@media(min-width:40em){} @media(width >= 48rem){}}
         @media(max-width:1023px){} @media(max-width:1023px){}
