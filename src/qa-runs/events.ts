@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { Logger, BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { DataSource, EntityManager, MoreThan } from 'typeorm';
 import { ProjectAccessService } from '../projects/project-access.service';
@@ -40,6 +40,28 @@ export class Events {
     private access: ProjectAccessService,
     private artifacts: Artifacts,
   ) {}
+  async reference(tx: EntityManager, run: QaRun, path: string) {
+    const parts = path.split('/');
+    if (
+      parts.length !== 2 ||
+      !parts.every((id) => /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id))
+    )
+      return;
+    const [id, ref] = parts;
+    const owner = await tx.findOne(QaRun, {
+      where: { id, userId: run.userId, projectId: run.projectId },
+    });
+    if (!owner) return;
+    try {
+      const file = await this.artifacts.get(id, ref);
+      const chunks: Buffer[] = [];
+      for await (const chunk of file.getStream()) chunks.push(chunk);
+      return Buffer.concat(chunks).toString('base64');
+    } catch {
+      Logger.warn('Checkpoint reference unavailable', 'Events');
+      return;
+    }
+  }
   async append(
     tx: EntityManager,
     run: QaRun,
@@ -71,6 +93,10 @@ export class Events {
     }
     const before = await this.artifacts.stage(tx, run.id, frame?.before);
     const after = await this.artifacts.stage(tx, run.id, frame?.after);
+    if (attempt?.diagnosis && after) {
+      attempt.diagnosis.evidenceRef = after;
+      if (b.request) b.request.evidenceRefs = [after];
+    }
     const seq = (run.state.lastSeq = (run.state.lastSeq ?? 0) + 1);
     const data = {
       version: 1,
@@ -83,11 +109,13 @@ export class Events {
       sourceState: digest(frame?.sourceState),
       resultState: digest(frame?.resultState),
       before,
-      after,
+      after: after ?? attempt?.diagnosis?.evidenceRef ?? null,
       geometry,
       errors: attempt?.observation?.errors.map((e) => (errors.has(e) ? e : 'action')) ?? [],
       outcome,
       status: b.status,
+      evaluation: attempt?.evaluation,
+      diagnosis: attempt?.diagnosis,
       usage: { cost: attempt?.cost ?? 0 },
       at: Date.now(),
     };
@@ -154,7 +182,13 @@ export class Events {
           ...state,
           personas: state!.branches.map((b) => b.persona),
           usage: { cost: state!.cost },
-          modelIds: [],
+          modelIds: [
+            ...new Set(
+              (events as { evaluation?: { modelId: string } }[]).flatMap((e) =>
+                e.evaluation ? [e.evaluation.modelId] : [],
+              ),
+            ),
+          ],
         };
       if (ref === 'trace.json') return events;
       const trace: Record<string, unknown>[] = events;
@@ -168,6 +202,8 @@ export class Events {
         .filter((e) => e.status === 'failed' || e.status === 'uncertain')
         .map((e) => ({
           assertion: e.stepId,
+          evaluation: e.evaluation,
+          diagnosis: e.diagnosis,
           observation: e.errors,
           evidence: e.after,
           reviewStatus: 'pending',

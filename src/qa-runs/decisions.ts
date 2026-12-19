@@ -1,3 +1,5 @@
+import { classifications } from './diagnosis';
+import { QaSetup } from './setup';
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { DataSource, JsonContains, Raw } from 'typeorm';
@@ -61,6 +63,7 @@ export class Decisions {
     private access: ProjectAccessService,
     private events: Events,
     private push: PushService,
+    private setup: QaSetup,
   ) {}
   onModuleInit() {
     const poll = async () => {
@@ -124,7 +127,7 @@ export class Decisions {
     action?: string,
   ) {
     await this.access.assertProjectAccess(userId, projectId);
-    return this.db.transaction(async (tx) => {
+    const outcome = await this.db.transaction(async (tx) => {
       const run = await tx.findOne(QaRun, {
         where: {
           projectId,
@@ -153,6 +156,24 @@ export class Decisions {
         return { status: 'stale' };
       delete b.request;
       b.seq++;
+      const diagnosis = b.attempts.at(-1)?.diagnosis;
+      if (diagnosis) {
+        if (action === 'retry' && b.retries < run.state.budgets.maxRetries) {
+          b.retries++;
+          diagnosis.classification = 'recover';
+          b.status = 'ready';
+          run.active = true;
+        } else {
+          diagnosis.classification = classifications.find((c) => c === action) ?? 'unresolved';
+          b.status = 'failed';
+        }
+        await this.events.append(tx, run, b, 'diagnosed');
+        await tx.save(run);
+        const terminal = run.state.branches.every((branch) =>
+          ['passed', 'failed'].includes(branch.status),
+        );
+        return { status: 'accepted', cleanup: terminal ? run.id : undefined };
+      }
       if (action === 'unresolved') b.status = 'pending-diagnosis';
       else {
         if (action) b.decision = { action, state: req.pageData.state, expiresAt: req.expiresAt };
@@ -164,6 +185,8 @@ export class Decisions {
       await tx.save(run);
       return { status: 'accepted' };
     });
+    if (outcome.cleanup) await this.setup?.cleanup(outcome.cleanup);
+    return { status: outcome.status };
   }
 
   async expire() {

@@ -1,3 +1,12 @@
+import { Evaluation, judge } from './clef';
+import {
+  classifications,
+  diagnose,
+  Diagnosis,
+  safeRead,
+  equivalent,
+  TechnicalProof,
+} from './diagnosis';
 import { DecisionRequest, requestDecision } from './decisions';
 import { Events, Evidence } from './events';
 import { QaSetup } from './setup';
@@ -74,6 +83,7 @@ export type Observation = {
   evidenceRef?: string;
   fixtureHandles?: string[];
   cost?: number;
+  technicalProof?: TechnicalProof;
   equivalentProofRef?: string;
 };
 type Branch = {
@@ -108,6 +118,8 @@ type Branch = {
     action: string;
     at: number;
     worker: string;
+    evaluation?: Evaluation;
+    diagnosis?: Diagnosis;
     observation?: Observation['observation'];
     authorized?: boolean;
     result?: string;
@@ -389,8 +401,7 @@ export class Runner {
         if (
           !['ready', 'reset'].includes(branch.status) ||
           (branch.status === 'reset' && capabilities.includes('resume-only')) ||
-          !capabilities.includes(options.mode) ||
-          (options.clef && !capabilities.includes('clef'))
+          !capabilities.includes(options.mode)
         )
           continue;
         try {
@@ -666,6 +677,28 @@ export class Runner {
       branch.seq++;
       state.cost += cost;
       const step = current(branch, state);
+      const evidence =
+        !localUser && state.environment.kind === 'test' ? observation.evidence : undefined;
+      if (
+        state.options.clef &&
+        'includeInClef' in step &&
+        step.includeInClef &&
+        attempt.action !== 'reset' &&
+        ['passed', 'failed'].includes(result)
+      ) {
+        const screen = state.revision?.draft.screens.find((s) => s.id === step.screenId);
+        const reference =
+          screen?.maskedImageRef && evidence?.after
+            ? await this.events.reference(tx, run, screen.maskedImageRef)
+            : undefined;
+        attempt.evaluation = await judge(
+          evidence?.after,
+          evidence?.resultState,
+          screen,
+          step,
+          reference,
+        );
+      }
       const accepted = branch.decision;
       delete branch.decision;
       if (result === 'decision') {
@@ -714,7 +747,8 @@ export class Runner {
           ready(branch, state);
         }
       } else if (result === 'retry' || result === 'no-progress') {
-        if (step.sideEffects?.length || step.action === 'goal') branch.status = 'uncertain';
+        if (!safeRead(step.action, step.sideEffects)) branch.status = 'uncertain';
+        else if (!page?.errors.includes('unstable')) branch.status = 'failed';
         else if (
           (result === 'retry' && ++branch.retries > state.budgets.maxRetries) ||
           (result === 'no-progress' && ++branch.stalled >= state.budgets.maxNoProgress)
@@ -723,8 +757,9 @@ export class Runner {
         else ready(branch, state);
       } else if (
         step.action === 'fail' ||
-        (result !== 'passed' &&
-          !(result === 'equivalent' && state.options.strategy === 'adaptive' && equivalentProofRef))
+        result !== 'passed' ||
+        !!page?.errors.length ||
+        (attempt.evaluation && attempt.evaluation.band !== 'low')
       ) {
         branch.status = 'failed';
       } else if (step.action === 'pass' || step.action === 'goal') {
@@ -750,13 +785,56 @@ export class Runner {
           ready(branch, state);
         }
       }
-      await this.events?.append(
-        tx,
-        run,
-        branch,
-        result,
-        !localUser && state.environment.kind === 'test' ? observation.evidence : undefined,
-      );
+      if (branch.status === 'failed' || branch.status === 'uncertain') {
+        const diagnosis = (attempt.diagnosis = diagnose(randomUUID(), {
+          result: branch.status === 'uncertain' ? 'uncertain' : result,
+          action: attempt.action,
+          errors: page?.errors,
+          evaluation: attempt.evaluation,
+        }));
+        // Only propose a new revision. The current run cannot substitute a business target.
+        if (
+          result === 'changed' &&
+          state.options.strategy === 'adaptive' &&
+          evidence?.after &&
+          state.revision &&
+          equivalentProofRef &&
+          observation.technicalProof &&
+          equivalent(state.revision.id, observation.technicalProof)
+        ) {
+          diagnosis.technicalFix = {
+            baseRevisionId: state.revision.id,
+            proofRef: equivalentProofRef,
+            selectorHash: observation.technicalProof.after.selectorHash,
+          };
+        }
+        if (
+          branch.status === 'failed' &&
+          state.options.mode === 'assisted' &&
+          diagnosis.classification === 'unresolved' &&
+          evidence?.resultState &&
+          /^[a-f0-9]{64}$/.test(evidence.resultState)
+        ) {
+          const request = (branch.request = requestDecision(
+            run.id,
+            branch.id,
+            branch.seq,
+            'Diagnose ' + step.id + ' (' + diagnosis.reason + ')',
+            [],
+            'product',
+            evidence.resultState,
+          ));
+          request.allowedActions = [...classifications];
+          if (
+            diagnosis.reason === 'unstable' &&
+            safeRead(step.action, step.sideEffects) &&
+            branch.retries < state.budgets.maxRetries
+          )
+            request.allowedActions.push('retry');
+          branch.status = 'decision';
+        }
+      }
+      await this.events?.append(tx, run, branch, result, evidence);
       await this.persist(tx, run);
       return {
         seq: branch.seq,
