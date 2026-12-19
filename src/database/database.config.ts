@@ -47,6 +47,7 @@ import { ProjectSeoGscRow } from '../seo/project-seo-gsc-row.entity';
 import { ProjectSeoLighthouseRun } from '../seo/project-seo-lighthouse-run.entity';
 import { ProjectSeoSite } from '../seo/project-seo-site.entity';
 import { SeoSetting } from '../seo/seo-setting.entity';
+import { QaRun } from '../qa-runs/qa-run.entity';
 import { Machine } from '../control/machine.entity';
 import { MachineConnectSession } from '../control/machine-connect-session.entity';
 import { ControlSession } from '../control/control-session.entity';
@@ -104,6 +105,7 @@ export const entities = [
   ProjectSeoLighthouseRun,
   ProjectSeoGscRow,
   SeoSetting,
+  QaRun,
   Machine,
   MachineConnectSession,
   ControlSession,
