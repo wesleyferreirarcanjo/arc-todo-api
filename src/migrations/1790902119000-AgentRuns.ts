@@ -1,6 +1,6 @@
 import { MigrationInterface, QueryRunner } from 'typeorm';
 
-export class AgentRuns1790902118000 implements MigrationInterface {
+export class AgentRuns1790902119000 implements MigrationInterface {
   async up(q: QueryRunner) {
     await q.query(`CREATE TABLE agent_runs (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
