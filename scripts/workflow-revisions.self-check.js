@@ -46,7 +46,13 @@ const draft = {
   provenance: 'recorded',
 };
 validateDraft(draft);
+const pin = { stepId: 'checkout', errorCode: 'api-check', observedValue: '500' };
+validateDraft({ ...draft, expectedFailure: pin });
 for (const change of [
+  (d) => (d.expectedFailure = { ...pin, stepId: 'unknown' }),
+  (d) => (d.expectedFailure = { ...pin, observedValue: '500 extra' }),
+  (d) => (d.expectedFailure = { ...pin, errorCode: 'text', observedValue: 'token=unsafe' }),
+  (d) => (d.expectedFailure = { ...pin, errorCode: 'missing' }),
   (d) => (d.steps[0].includeInClef = 'true'),
   (d) => (d.steps[0].onTargetChange = 'skip'),
   (d) => (d.edges[0].to = 'unknown'),

@@ -13,6 +13,7 @@ async function check() {
     inference = 0,
     denied = false;
   const fixture = http.createServer((req, res) => {
+    if (req.url === '/error') return res.writeHead(500).end('synthetic-secret');
     if (req.url === '/orders') {
       orders++;
       return res.end('ok');
@@ -69,6 +70,14 @@ async function check() {
         }
         assert.equal(result.result, 'passed', JSON.stringify(result));
         assert.equal(result.evidence.after,undefined);
+        if (path === '/') {
+          const failed = await step(session, {
+            action: 'assert', expect: open.expect, check: { path: '/error', status: 200, body: 'ok' },
+          });
+          assert.equal(failed.comparison.httpStatus, 500);
+          assert.equal(failed.comparison.ready, true);
+          assert.equal(JSON.stringify(failed.comparison).includes('synthetic-secret'), false);
+        }
         const outcome = await step(session, {...submit,reviewedPages:[{path:'/',mask:['button']}]});
         if(path==='/'){
           assert.ok(outcome.evidence.before.startsWith('iVBORw0KGgo'));

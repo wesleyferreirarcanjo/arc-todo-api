@@ -1,7 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { isUUID } from 'class-validator';
 import type { Evaluation } from './clef';
-import type { Diagnosis, TechnicalProof } from './diagnosis';
+import type { Comparison, Verdict, Diagnosis, TechnicalProof } from './diagnosis';
 import type { Candidate } from './learn';
 import type { Action } from '../qa-worker/dispatch';
 import { type Human, requestHuman } from './exceptions';
@@ -55,6 +55,7 @@ export type Observation = {
   tabId?: string;
   evidence?: Evidence;
   observation?: {
+    comparison?: Comparison;
     roles?: string[];
     maskedFrameRef?: string;
     state: string;
@@ -72,6 +73,7 @@ export type Observation = {
   equivalentProofRef?: string;
 };
 export type Branch = {
+  verdict?: Verdict;
   candidate?: Candidate;
   id: string;
   persona: string;
@@ -115,6 +117,8 @@ export type Branch = {
     action: string;
     at: number;
     worker: string;
+    comparison?: Comparison;
+    verdict?: Verdict;
     evaluation?: Evaluation;
     diagnosis?: Diagnosis;
     observation?: Observation['observation'];
