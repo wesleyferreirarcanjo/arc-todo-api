@@ -924,6 +924,22 @@ export const APP_ERRORS = {
     status: HttpStatus.SERVICE_UNAVAILABLE,
     message: 'This service is unavailable right now. Try again in a moment.',
   },
+
+  AGENT_RUN_NOT_FOUND: {
+    code: 'ERR-ARC-AGENT-01',
+    status: HttpStatus.NOT_FOUND,
+    message: 'That agent is no longer working in this project.',
+  },
+  AGENT_RUN_OWNER_ONLY: {
+    code: 'ERR-ARC-AGENT-02',
+    status: HttpStatus.FORBIDDEN,
+    message: 'Only the person whose account the agent uses can stop or redirect it.',
+  },
+  AGENT_REDIRECT_TEXT_REQUIRED: {
+    code: 'ERR-ARC-AGENT-03',
+    status: HttpStatus.BAD_REQUEST,
+    message: 'Write what the agent should do instead.',
+  },
 } as const satisfies Record<string, AppErrorDef>;
 
 export type AppErrorKey = keyof typeof APP_ERRORS;
