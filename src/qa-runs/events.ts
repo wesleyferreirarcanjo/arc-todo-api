@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { DataSource, EntityManager, MoreThan } from 'typeorm';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { QaRun } from './qa-run.entity';
-import { automaticRule } from './reporting';
+import { automaticDecision } from './reporting';
 import { QaFinding } from './finding.entity';
 import { RunEvent } from './run-event.entity';
 import { Artifacts } from './artifacts';
@@ -100,12 +100,17 @@ export class Events {
       attempt.diagnosis.evidenceRef = after;
       if (b.request) b.request.evidenceRefs = [after];
     }
-    if (b.status === 'failed' && attempt?.diagnosis && automaticRule(run, attempt)) {
+    if (attempt?.diagnosis && ['failed', 'uncertain', 'decision'].includes(b.status)) {
+      const decision = automaticDecision(run, b, attempt);
       await tx.createQueryBuilder().insert().into(QaFinding).values({
         findingId: attempt.diagnosis.findingId,
         runId: run.id,
-        status: 'queued',
-        audit: { decision: 'auto', projectId: run.projectId, userId: run.userId },
+        status: decision.threshold ? 'queued' : 'deferred',
+        audit: {
+          decision: 'auto', projectId: run.projectId, userId: run.userId,
+          branchId: b.id, classification: attempt.diagnosis.classification,
+          reason: attempt.diagnosis.reason, comparison: attempt.comparison, ...decision,
+        },
       }).orIgnore().execute();
     }
     const seq = (run.state.lastSeq = (run.state.lastSeq ?? 0) + 1);

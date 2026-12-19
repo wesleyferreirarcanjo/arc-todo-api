@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const { randomUUID: uuid } = require('node:crypto');
 const { StreamableFile } = require('@nestjs/common');
 const { Reporting, automaticRule } = require('../dist/qa-runs/reporting');
+const { Events } = require('../dist/qa-runs/events');
 const { QaRun } = require('../dist/qa-runs/qa-run.entity');
 const { Task } = require('../dist/tasks/task.entity');
 async function check() {
@@ -148,7 +149,76 @@ async function check() {
     status: 'available',
     answers: { page: { choice: 'match' }, probabilities: { result: 0.9 } },
   };
+  assert.equal(automaticRule(run, attempt), undefined);
+  attempt.comparison = {
+    expected: 'Version 1.0.0', observed: 'Version 0.9.0', errorCode: 'text',
+    ready: true, elapsedMs: 3000, deadlineMs: 3000, locator: 'found',
+  };
   assert.equal(automaticRule(run, attempt), 0.8);
+  const events = new Events(db, {}, { stage: async () => diagnosis.evidenceRef });
+  const queue = {
+    createQueryBuilder() { return this; }, insert() { return this; }, into() { return this; },
+    values(row) { records.set(row.findingId, row); return this; },
+    orIgnore() { return this; }, async execute() {}, async save() {},
+  };
+  for (const control of require('./expected-failures.json')) {
+    const pin = control.expectedFailure;
+    const test = structuredClone(run);
+    test.projectId = control.projectId;
+    test.state.revision.workflowId = control.workflowId;
+    test.state.revision.draft.expectedFailure = pin;
+    const b = test.state.branches[0], a = b.attempts[0];
+    a.stepId = test.state.revision.draft.steps[0].id = pin.stepId;
+    a.diagnosis.findingId = uuid();
+    a.diagnosis.reason = a.observation.errors[0] = a.comparison.errorCode = pin.errorCode;
+    a.comparison.observed = pin.observedValue ?? 'missing';
+    process.env.QA_REPORT_RULES = JSON.stringify([{
+      projectId: test.projectId, workflowId: control.workflowId, assertion: pin.stepId, threshold: 0.8,
+    }]);
+    await events.append(queue, test, b, 'failed');
+    const row = records.get(a.diagnosis.findingId);
+    assert.equal(row.status, 'deferred');
+    assert.equal(row.audit.routingReason, 'expected-control');
+    assert.equal(automaticRule(test, a), undefined);
+  }
+  process.env.QA_REPORT_RULES = JSON.stringify([
+    { projectId: project, workflowId: revision.workflowId, assertion: 'total', threshold: 0.8 },
+  ]);
+  for (const patch of [
+    { action: 'reset' }, { comparison: { ...attempt.comparison, ready: false } },
+    { observation: { errors: ['text', 'unstable'] } }, { result: 'uncertain' },
+  ]) assert.equal(automaticRule(run, { ...attempt, ...patch }), undefined);
+  diagnosis.findingId = uuid();
+  await events.append(queue, run, branch, 'failed');
+  assert.equal(records.get(diagnosis.findingId).status, 'queued');
+  revision.draft.expectedFailure = { stepId: 'total', errorCode: 'text' };
+  assert.equal((await route('auto')).reason, 'expected-control');
+  delete revision.draft.expectedFailure;
+  assert.equal(tasks.length, 3);
+  diagnosis.findingId = uuid();
+  branch.request = { id: uuid() };
+  await events.append(queue, run, branch, 'failed');
+  assert.equal((await route('auto')).reason, 'human-review');
+  delete branch.request;
+  assert.equal((await route('auto')).reason, 'human-review');
+  diagnosis.findingId = uuid();
+  branch.persona = 'buyer';
+  await events.append(queue, run, branch, 'failed');
+  await assert.rejects(route('auto', uuid()));
+  let busy = true;
+  tx.query = async () => {
+    const acquired = !busy;
+    busy = false;
+    return [{ acquired }];
+  };
+  const results = await Promise.all([route('auto'), route('auto')]);
+  assert.equal(tasks.length, 4);
+  for (const row of results) {
+    assert.equal(row.reportId, tasks[3].id);
+    assert.equal(row.reason, 'reported');
+    assert.deepEqual(row.comparison, attempt.comparison);
+    assert.equal(row.runId, id);
+  }
   attempt.observation.errors = [];
   assert.equal(automaticRule(run, attempt), undefined);
   attempt.evaluation.status = 'unavailable';
