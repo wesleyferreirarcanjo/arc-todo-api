@@ -10,7 +10,8 @@ import { exportSpec } from './export-spec';
 import { Exceptions } from './exceptions';
 import { Command, View, Viewers, held, activeBranch, change } from './control';
 import { requestDecision } from './decisions';
-import { Events } from './events';
+import { Events, safeLocalErrors } from './events';
+import { approveCapture, localEvidence } from './local-evidence';
 import { QaSetup } from './setup';
 import {
   HttpException,
@@ -538,8 +539,9 @@ export class Runner {
         };
       } else if (decision !== 'challenge') delete branch.challenge;
       branch.attempts[branch.attempts.length - 1].authorized = decision === 'allow';
+      const capture = localUser ? approveCapture(run, branch, env, body, decision) : undefined;
       await this.persist(tx, run);
-      return { decision };
+      return { decision, ...capture };
     });
   }
 
@@ -574,12 +576,13 @@ export class Runner {
       worker,
       leaseId,
       result,
-      evidenceRef,
+      evidenceRef: reportedRef,
       fixtureHandles = [],
       nextStepId,
       cost = 0,
       equivalentProofRef,
     } = observation;
+    const evidenceRef = localUser ? undefined : reportedRef;
     const page = observation.observation;
     if (
       page !== undefined &&
@@ -630,12 +633,16 @@ export class Runner {
       )
         throw new ConflictException('Stale lease');
       const attempt = branch.attempts[branch.attempts.length - 1];
+      const localFrame = localUser
+        ? localEvidence(run, branch, await this.environments.resolve(run.projectId, localUser, state.environment.id), observation)
+        : undefined;
+      if (branch.lease.until <= Date.now()) throw new ConflictException('Stale lease');
       if (page)
         attempt.observation = {
-          maskedFrameRef: page.maskedFrameRef,
+          maskedFrameRef: localUser ? undefined : page.maskedFrameRef,
           state: page.state,
           result,
-          errors: page.errors,
+          errors: localUser ? safeLocalErrors(page.errors) : page.errors,
         };
       Object.assign(attempt, { result, cost, evidenceRef, equivalentProofRef, nextStepId });
       delete branch.lease;
@@ -817,21 +824,12 @@ export class Runner {
           branch.status = 'decision';
         }
       }
-      await this.events?.append(
-        tx,
-        run,
-        branch,
-        result,
-        state.environment.kind !== 'test'
-          ? undefined
-          : localUser
-            ? { geometry: observation.evidence?.geometry }
-            : observation.evidence,
-      );
+      const stored = await this.events?.append(tx, run, branch, result, localFrame ?? evidence);
       await this.persist(tx, run);
       return {
         seq: branch.seq,
         status: branch.status,
+        evidence: localUser ? stored : undefined,
         terminal:
           !run.active &&
           !state.branches.some((b) =>
@@ -840,7 +838,7 @@ export class Runner {
       };
     });
     if (outcome.terminal) await this.setup?.cleanup(runId);
-    return { seq: outcome.seq, status: outcome.status };
+    return { seq: outcome.seq, status: outcome.status, evidence: outcome.evidence };
   }
 
   async offline(

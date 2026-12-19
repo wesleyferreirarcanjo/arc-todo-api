@@ -105,6 +105,7 @@ export type Branch = {
     id: string;
     until: number;
     refused?: boolean;
+    capture?: { origin: string; operation: Operation };
     manual?: boolean;
     tabId?: string;
     observed?: string;

@@ -1,7 +1,33 @@
 import { Injectable, Logger, NotFoundException, StreamableFile } from '@nestjs/common';
+import type { QaRun } from './qa-run.entity';
+import type { Evidence } from './events';
+import { crc32 } from 'node:zlib';
 import { randomUUID } from 'node:crypto';
 import { DataSource, EntityManager } from 'typeorm';
 import { MinioStorageService } from '../storage/minio-storage.service';
+
+// Only accept bounded PNG frames, never paths, metadata payloads or trailing bytes.
+function localPng(image?: string) {
+  if (typeof image !== 'string' || image.length > 900000 || !image.startsWith('iVBORw0KGgo'))
+    return false;
+  const bytes = Buffer.from(image, 'base64');
+  if (bytes.length < 57 || bytes.toString('base64') !== image ||
+      bytes.readUInt32BE(8) !== 13 || bytes.toString('latin1', 12, 16) !== 'IHDR' ||
+      [16, 20].some((offset) => !bytes.readUInt32BE(offset) || bytes.readUInt32BE(offset) > 4096))
+    return false;
+  let data = false;
+  for (let start = 8; start + 12 <= bytes.length;) {
+    const end = start + 8 + bytes.readUInt32BE(start);
+    if (end + 4 > bytes.length ||
+        crc32(bytes.subarray(start + 4, end)) !== bytes.readUInt32BE(end)) return false;
+    const type = bytes.toString('latin1', start + 4, start + 8);
+    if (type === 'IEND') return data && end === start + 8 && end + 4 === bytes.length;
+    if (type === 'IDAT') data = true;
+    else if (start !== 8 && !['sRGB', 'gAMA', 'cHRM', 'pHYs'].includes(type)) return false;
+    start = end + 4;
+  }
+  return false;
+}
 
 @Injectable()
 export class Artifacts {
@@ -16,6 +42,25 @@ export class Artifacts {
   }
   onModuleDestroy() {
     clearInterval(this.timer);
+  }
+
+  async stagePair(tx: EntityManager, run: QaRun, frame: Evidence | undefined, _outcome: string) {
+    const local = run.state.options.browser === 'local';
+    if (!frame) return { before: null, after: null, captureReason: undefined };
+    if (local && (!localPng(frame.before) || !localPng(frame.after)))
+      return { before: null, after: null, captureReason: frame.captureReason ?? 'invalid-frame' };
+    // Preserve the attempt if the second frame exhausts storage. Other DB errors must propagate.
+    if (local) await tx.query('SAVEPOINT evidence_pair');
+    try {
+      const before = await this.stage(tx, run.id, frame.before);
+      const after = await this.stage(tx, run.id, frame.after);
+      if (local) await tx.query('RELEASE SAVEPOINT evidence_pair');
+      return { before, after, captureReason: undefined };
+    } catch (error) {
+      if (!local || (error as { code?: string }).code !== '53100') throw error;
+      await tx.query('ROLLBACK TO SAVEPOINT evidence_pair');
+      return { before: null, after: null, captureReason: 'storage-full' };
+    }
   }
 
   // Commit masked bytes with the attempt first. A retry overwrites the same private key.

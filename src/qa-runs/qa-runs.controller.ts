@@ -336,6 +336,7 @@ export class QaWorkerController {
 
   @UseGuards(JwtAuthGuard)
   @Post('local/:id/advance')
+  @Header('Cache-Control', 'private, no-store')
   localAdvance(@Req() req: User, @Param('id') id: string, @Body() body: Report) {
     return this.runner.advance(id, body.branchId, body.expectedSeq, body, req.user.id);
   }

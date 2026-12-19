@@ -11,6 +11,12 @@ import { Artifacts } from './artifacts';
 import type { RunState } from './runner';
 
 export type Evidence = {
+  origin?: string;
+  beforePath?: string;
+  afterPath?: string;
+  maskProfile?: string;
+  elapsedMs?: number;
+  captureReason?: string;
   before?: string;
   after?: string;
   sourceState?: string;
@@ -20,6 +26,8 @@ export type Evidence = {
 const digest = (v?: string) => (typeof v === 'string' && /^[a-f0-9]{64}$/.test(v) ? v : null);
 const errors = new Set([
   'action',
+  'console-error',
+  'network-error',
   'missing',
   'blocked',
   'denied',
@@ -35,6 +43,10 @@ const errors = new Set([
   'unstable',
   'expired',
 ]);
+
+export function safeLocalErrors(codes: string[]) {
+  return codes.map((code) => errors.has(code) ? code : 'action');
+}
 
 @Injectable()
 export class Events {
@@ -94,8 +106,7 @@ export class Events {
           : {}),
       };
     }
-    const before = await this.artifacts.stage(tx, run.id, frame?.before);
-    const after = await this.artifacts.stage(tx, run.id, frame?.after);
+    const { before, after, captureReason } = await this.artifacts.stagePair(tx, run, frame, outcome);
     if (attempt?.diagnosis && after) {
       attempt.diagnosis.evidenceRef = after;
       if (b.request) b.request.evidenceRefs = [after];
@@ -120,9 +131,11 @@ export class Events {
       sourceState: digest(frame?.sourceState),
       resultState: digest(frame?.resultState),
       before,
-      after: after ?? attempt?.diagnosis?.evidenceRef ?? null,
+      after: run.state.options.browser === 'local' ? after : after ?? attempt?.diagnosis?.evidenceRef ?? null,
+      captureReason,
+      elapsedMs: frame?.elapsedMs,
       geometry,
-      errors: attempt?.observation?.errors.map((e) => (errors.has(e) ? e : 'action')) ?? [],
+      errors: safeLocalErrors(attempt?.observation?.errors ?? []),
       outcome,
       status: b.status,
       evaluation: attempt?.evaluation,
@@ -131,6 +144,7 @@ export class Events {
       at: Date.now(),
     };
     await tx.save(RunEvent, { runId: run.id, seq, attemptId: randomUUID(), data });
+    return { before, after, captureReason };
   }
   private async owner(tx: EntityManager, projectId: string, userId: string, id: string) {
     await this.access.assertProjectAccess(userId, projectId);
