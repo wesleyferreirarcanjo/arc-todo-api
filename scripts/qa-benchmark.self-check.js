@@ -74,16 +74,17 @@ const cases = [1440, 390].flatMap((width) =>
 
 // Synthetic transport. Deliberately flag valid checkout and miss hidden text.
 Object.assign(process.env, {
-  QA_CLEF_ACCOUNT_ID: 'a'.repeat(32),
-  QA_CLEF_TOKEN: 'test',
+  QA_CLEF_FREE_ACCOUNTS: JSON.stringify([{ accountId: 'a'.repeat(32), token: 'test' }]),
   QA_CLEF_MODEL: 'clef-flash',
   QA_CLEF_LOW: '0.4',
   QA_CLEF_HIGH: '0.7',
 });
 let calls = 0;
-global.fetch = async (_, options) => {
+const eligibility = require('../dist/qa-runs/clef-eligibility');
+eligibility.approved = () => true;
+eligibility.dispatch = async (_, modelId, body) => {
   calls++;
-  const { model, questions, state } = JSON.parse(options.body);
+  const { model, questions, state } = JSON.parse(body);
   const { flag } = cases.find((c) => c.input.state === state.state);
   const answers = {};
   for (const [key, { type }] of Object.entries(questions))

@@ -682,6 +682,7 @@ export class Runner {
           screen,
           step,
           reference,
+          this.db,
         );
       }
       if (
