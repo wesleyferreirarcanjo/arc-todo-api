@@ -29,6 +29,7 @@ import { DevicesModule } from './devices/devices.module';
 import { MetricsModule } from './metrics/metrics.module';
 import { ObserverModule } from './observer/observer.module';
 import { ScopeResolverModule } from './scope-resolver/scope-resolver.module';
+import { QaRunsModule } from './qa-runs/qa-runs.module';
 import { SeoModule } from './seo/seo.module';
 import { StorageModule } from './storage/storage.module';
 import { TasksModule } from './tasks/tasks.module';
@@ -62,6 +63,7 @@ import { UsersModule } from './users/users.module';
     VideosModule,
     NameSessionsModule,
     ProductModule,
+    QaRunsModule,
     SeoModule,
     McpToolsModule,
     ChatbotSettingsModule,
