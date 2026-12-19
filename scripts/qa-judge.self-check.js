@@ -156,6 +156,7 @@ async function check() {
     if (plan === 'offline') throw new Error('provider unavailable');
     if (url.endsWith('/verify')) return Response.json({ success: true, result: { status: 'active' } });
     assert(url.endsWith('/subscriptions'));
+    if (plan === 'forbidden') return new Response(null, { status: 403 });
     return Response.json({
       success: true, result: plan === 'missing' ? [] : [{
         rate_plan: { id: plan, public_name: 'Workers Free' }, state: 'Provisioned', price: 0,
@@ -166,6 +167,11 @@ async function check() {
     assert.equal((await evaluate()).status, 'unavailable');
     assert.equal(calls, 0);
   }
+  plan = 'forbidden';
+  assert.equal((await evaluate()).status, 'unavailable');
+  assert.equal(store.until, Infinity);
+  assert.equal(calls, 0);
+  store.until = 0;
   plan = 'free';
   assert.equal((await advance('passed', [])).stepId, 'end');
   assert.equal((await advance('failed', ['text'])).status, 'failed');
@@ -173,6 +179,11 @@ async function check() {
   const before = checks;
   assert.equal((await evaluate()).band, 'low');
   assert.equal((await evaluate()).cached, true);
+  delete process.env.QA_CLEF_FREE_ACCOUNTS;
+  assert.equal((await evaluate()).status, 'unavailable', 'rollback disables cached results');
+  process.env.QA_CLEF_FREE_ACCOUNTS = '';
+  assert.equal((await judge(png, 'c'.repeat(64), screen, step, undefined, store)).status, 'unavailable');
+  process.env.QA_CLEF_FREE_ACCOUNTS = JSON.stringify(pool);
   assert.equal(checks, before);
   assert.equal(calls, 1);
   screen.version++;

@@ -82,6 +82,16 @@ Secrets are stored in Coolify only. Do not commit real values.
 | `VAPID_PRIVATE_KEY` | Web Push VAPID private key *(redacted — Coolify secret; never expose to web)* |
 | `VAPID_SUBJECT` | VAPID contact URI, e.g. `mailto:wesleyferreirarcanjo@gmail.com` |
 
+## Optional Clef checkpoints
+
+Leave `QA_CLEF_FREE_ACCOUNTS` unset until release approval, encrypted transfer and free-only eligibility are all confirmed. The API ignores legacy `QA_CLEF_ACCOUNT_ID` and `QA_CLEF_TOKEN`. Remove both before rollout so reverting the image cannot restore a fallback.
+
+1. Before installation and each renewal, verify only approved slots 2, 3 and 6. Exclude slot 1. Check active access, actual expiry, the current provider cutoff and remaining free allowance. Require the API's subscription proof (one provisioned, zero-price Workers Free subscription). A 403, unknown limits, exhaustion or a paid plan blocks use. Obtain approved replacements securely before expiry or disable. Disable before any plan change.
+2. Source credentials only from the protected local loader (`%LOCALAPPDATA%/ArcTodo/Clef/Use-ArcClef.ps1`). Transfer a single eligible entry as a JSON array of `{accountId, token}` directly from memory through an approved encrypted channel into a private API runtime secret. Never print values or put them in arguments, files, chat, logs, build variables or client configuration. Stop if the channel cannot protect the entire transfer. Set API runtime `QA_CLEF_MODEL=clef-flash` and `QA_CLEF_VERSION=1` for the initial release. Increment the version on model changes.
+3. On authorized release, check Coolify deployment health and `GET /health`. Verify each eligible slot separately on a fresh API process with one masked opt-in checkpoint within allowance. Repeat identical input on that process and confirm a cache hit with zero additional inference calls. Run with Clef off and confirm deterministic behavior and zero provider calls. Record only health, sanitized slot eligibility and counts. The API uses the first entry only. Never rotate to extend quota, force exhaustion or clear a persistent block to retry.
+
+**Rollback:** Remove the pool, both legacy credentials and the model/version settings from every API runtime through the same protected channel. Redeploy all replicas, confirm health and check an uncached opt-in checkpoint returns unavailable with zero provider calls. Repeat the offline check. Leave disabled if any gate fails.
+
 ## Deploy order
 
 1. Ensure `arc-todo-postgres-pgvector` is `running:healthy`.
