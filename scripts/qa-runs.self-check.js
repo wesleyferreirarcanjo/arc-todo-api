@@ -2,6 +2,17 @@ const assert = require('node:assert/strict');
 const { Runner } = require('../dist/qa-runs/runner');
 
 async function check() {
+  const { QaRunsController } = require('../dist/qa-runs/qa-runs.controller');
+  const { Schedules } = require('../dist/qa-runs/schedules');
+  const scheduleAccess = { assertProjectAccess: async () => {}, assertAdmin: async () => {} };
+  const id = crypto.randomUUID();
+  const service = new Schedules({ query: async (_, args) => {
+    assert.deepEqual(args, ['project', 'other', id, false]);
+    return [[], 0];
+  } }, null, scheduleAccess);
+  const controller = new QaRunsController(null, null, null, null, service);
+  await assert.rejects(controller.updateSchedule('project', { user: { id: 'other' } }, id,
+    { enabled: false }), { status: 404 });
   const rows = [];
   const manager = {
     query: async () => [],

@@ -96,11 +96,28 @@ export class Schedules {
     }
   }
 
+  async overview(projectId: string, ownerId: string, environmentRef?: string) {
+    const schedules = await this.list(projectId, ownerId);
+    const admin = await this.access.isAdmin(ownerId);
+    let origin: string | undefined;
+    if (admin && environmentRef) {
+      try {
+        const env = await this.environments.resolve(projectId, ownerId, environmentRef);
+        if (env.kind === 'test' && env.deployedBuild?.trim()) origin = env.origins[0];
+      } catch (error) {
+        if (!(error instanceof NotFoundException)) throw error;
+      }
+    }
+    return { schedules, admin, enabled: enabled(), origin };
+  }
+
   async list(projectId: string, ownerId: string, id?: string) {
     await this.access.assertProjectAccess(ownerId, projectId);
-    const rows: (Row & {lastDueAt: Date | null; runIds: string[]; reason: string | null; active: boolean})[] =
+    const rows: (Row & {lastDueAt: Date | null; outcomes: string[]; runIds: string[]; reason: string | null; active: boolean})[] =
       await this.db.query(`SELECT ${columns}, o.due_at AS "lastDueAt",o.reason,
         COALESCE(o.run_ids,'{}') AS "runIds",
+        ARRAY(SELECT DISTINCT b->>'status' FROM qa_runs r,
+          jsonb_array_elements(r.state->'branches') b WHERE r.id=ANY(o.run_ids)) AS outcomes,
         EXISTS (SELECT FROM qa_runs r WHERE r.id=ANY(o.run_ids) AND r.active) AS active
         FROM qa_schedules s LEFT JOIN LATERAL (
           SELECT * FROM qa_schedule_occurrences WHERE schedule_id=s.id ORDER BY due_at DESC LIMIT 1

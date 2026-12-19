@@ -1,3 +1,4 @@
+import { Schedules } from './schedules';
 import type { Reply } from './exceptions';
 import { Command, View } from './control';
 import {
@@ -12,6 +13,7 @@ import {
   DefaultValuePipe,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
   Req,
   UnauthorizedException,
@@ -37,7 +39,37 @@ export class QaRunsController {
     private events: Events,
     private decisions: Decisions,
     private reporting: Reporting,
+    private schedules: Schedules,
   ) {}
+
+  @Get('schedules')
+  @Header('Cache-Control', 'private, no-store')
+  listSchedules(
+    @Param('projectId', ParseUUIDPipe) project: string,
+    @Req() req: User,
+    @Query('environmentRef', new ParseUUIDPipe({ optional: true })) environment?: string,
+  ) {
+    return this.schedules.overview(project, req.user.id, environment);
+  }
+
+  @Post('schedules')
+  createSchedule(
+    @Param('projectId', ParseUUIDPipe) project: string,
+    @Req() req: User,
+    @Body() input: unknown,
+  ) {
+    return this.schedules.create(project, req.user.id, input);
+  }
+
+  @Patch('schedules/:id')
+  updateSchedule(
+    @Param('projectId', ParseUUIDPipe) project: string,
+    @Req() req: User,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() input: unknown,
+  ) {
+    return this.schedules.update(project, req.user.id, id, input);
+  }
 
   @Get(':id/readiness')
   @Header('Cache-Control', 'private, no-store')
