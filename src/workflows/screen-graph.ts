@@ -5,6 +5,7 @@ import { combine, coverage, Coverage, Visit } from './coverage';
 export interface State {
   id: string;
   screenId: string;
+  members: { workflowId: string; screenId: string; stepIds: string[] }[];
   title: string;
   coverage: Coverage;
   stepIds: string[];
@@ -15,6 +16,7 @@ export interface State {
   approvedPage?: string;
 }
 type Edge = {
+  workflowIds: string[];
   from: string;
   to: string;
   label: string;
@@ -64,14 +66,13 @@ export function buildGraph(
       const step = authored.get(stepId)!;
       const screen = screens.get(step.screenId)!;
       const key = createHash('sha256')
-        .update(
-          JSON.stringify([projectId, screen.id, screen.version, signature]),
-        )
+        .update(JSON.stringify([projectId, screen.description, signature]))
         .digest('hex');
       if (!states.has(key))
         states.set(key, {
           id: key,
           screenId: screen.id,
+          members: [],
           title: screen.description,
           coverage: 'untested',
           stepIds: [],
@@ -80,6 +81,12 @@ export function buildGraph(
           visits: [],
         });
       const node = states.get(key)!;
+      let member = node.members.find((m) => m.workflowId === workflowId);
+      if (!member) {
+        member = { workflowId, screenId: screen.id, stepIds: [] };
+        node.members.push(member);
+      }
+      if (!member.stepIds.includes(stepId)) member.stepIds.push(stepId);
       if (!node.stepIds.includes(stepId)) node.stepIds.push(stepId);
       const action = step.action + ' ' + step.target;
       if (!node.actions.includes(action)) node.actions.push(action);
@@ -96,7 +103,9 @@ export function buildGraph(
         label: v.action,
         count: 0,
         authored: false,
+        workflowIds: [],
       };
+      if (!edge.workflowIds.includes(workflowId)) edge.workflowIds.push(workflowId);
       edge.count++;
       if (coverage(v) === 'failed') edge.error = v.outcome;
       edges.set(key, edge);
@@ -144,14 +153,21 @@ export function buildGraph(
         coverage: totals.get(step.id) ?? 'untested',
       });
     }
-    for (const e of draft.edges)
-      edges.set(JSON.stringify([id, e.from, e.to, e.condition]), {
-        from: first.get(e.from)!,
-        to: first.get(e.to)!,
+    for (const e of draft.edges) {
+      const from = first.get(e.from)!;
+      const to = first.get(e.to)!;
+      const key = JSON.stringify([from, to, e.condition]);
+      const edge = edges.get(key) ?? {
+        from,
+        to,
         label: e.condition,
         count: 0,
         authored: true,
-      });
+        workflowIds: [],
+      };
+      if (!edge.workflowIds.includes(workflowId)) edge.workflowIds.push(workflowId);
+      edges.set(key, edge);
+    }
     groups.push({
       workflowId,
       revision,
