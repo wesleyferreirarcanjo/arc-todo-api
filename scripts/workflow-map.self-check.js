@@ -60,6 +60,10 @@ assert(
   graph.edges.some((e) => e.authored && e.label === 'declined' && !e.count),
 );
 assert.equal(graph.steps.find((s) => s.stepId === 'C').coverage, 'untested');
+// A negative control that failed as pinned is healthy, one that passed is not.
+for (const [verdict, status, expected] of [['matched', 'failed', 'fresh'], ['wrong-failure', 'failed', 'failed'], ['unexpected-pass', 'passed', 'failed']])
+  assert.equal(buildGraph('p', [rev], [{ ...visits[0], verdict, status, outcome: status }], 'b')
+    .steps.find((s) => s.stepId === 'A').coverage, expected);
 assert.equal(
   buildGraph('p', [rev], visits, 'new').steps[0].coverage,
   'changed',

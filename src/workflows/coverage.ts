@@ -20,6 +20,7 @@ export interface Visit {
   action: string;
   outcome: string;
   status: string;
+  verdict?: string;
   errors: string[];
 }
 
@@ -35,7 +36,9 @@ export function coverage(v: Visit, build?: string): Coverage {
     )
   )
     return 'blocked';
+  if (v.verdict === 'matched') return v.before || v.after ? 'fresh' : 'unknown';
   if (
+    v.verdict === 'unexpected-pass' ||
     v.status === 'failed' ||
     ['failed', 'retry', 'no-progress'].includes(v.outcome)
   )

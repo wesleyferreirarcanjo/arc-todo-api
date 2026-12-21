@@ -42,8 +42,9 @@ const draft = (journey) => ({
 async function check(db) {
   const project = randomUUID(),
     other = randomUUID(),
+    negative = randomUUID(),
     user = randomUUID();
-  await db.query('INSERT INTO projects VALUES ($1), ($2)', [project, other]);
+  await db.query('INSERT INTO projects VALUES ($1), ($2), ($3)', [project, other, negative]);
   await db.query('INSERT INTO users (id) VALUES ($1)', [user]);
   // Legacy single-project rows, written before the link migration runs.
   async function add(p, id, draft) {
@@ -55,10 +56,10 @@ async function check(db) {
     );
     return revision;
   }
-  async function addRun(revision, by, at, active, statuses) {
+  async function addRun(revision, by, at, active, statuses, p = project) {
     await db.query('INSERT INTO qa_runs VALUES ($1,$2,$3,$4,$5,$6)', [
-      randomUUID(), project, by, active,
-      { revision: { id: revision }, branches: statuses.map((status) => ({ status })) },
+      randomUUID(), p, by, active,
+      { revision: { id: revision }, branches: statuses.map((s) => (typeof s === 'string' ? { status: s } : s)) },
       new Date(Date.UTC(2026, 0, 1, 0, at)),
     ]);
   }
@@ -79,6 +80,11 @@ async function check(db) {
     } else if (i % 10 === 1) await addRun(revision, randomUUID(), 0, false, ['passed']);
   }
   await add(other, randomUUID(), { journey: 'Guest checkout 0', module: 'Cart' });
+  // Negative controls live in their own project so the counts above stay fixed.
+  for (const [verdict, status] of [['matched', 'failed'], ['wrong-failure', 'failed'], ['unexpected-pass', 'passed'], ['inconclusive', 'uncertain']]) {
+    const revision = await add(negative, randomUUID(), { journey: verdict, module: 'Controls' });
+    await addRun(revision, user, 0, false, [{ status, verdict }], negative);
+  }
   const shell = randomUUID(),
     granted = randomUUID();
   await db.query('INSERT INTO workflows VALUES ($1,$2,0,NULL), ($3,$2,0,NULL)', [shell, project, granted]);
@@ -89,9 +95,9 @@ async function check(db) {
   await new WorkflowProjectLinks1790902118000().up(db);
   const total = async (table) => (await db.query(`SELECT count(*)::int AS n FROM ${table}`))[0].n;
   // Backfill keeps every authored workflow and its project; only the unreferenced shell goes.
-  assert.equal(await total('workflows'), 1284 + 2);
-  assert.equal(await total('workflow_projects'), 1284 + 2);
-  assert.equal(await total('workflow_revisions'), 1284 + 1);
+  assert.equal(await total('workflows'), 1284 + 6);
+  assert.equal(await total('workflow_projects'), 1284 + 6);
+  assert.equal(await total('workflow_revisions'), 1284 + 5);
   assert.equal((await db.query('SELECT 1 FROM workflows WHERE id=$1', [shell])).length, 0);
   assert.deepEqual(await db.query(EMPTY_SHELLS), []);
 
@@ -107,6 +113,11 @@ async function check(db) {
   };
   const revisions = new WorkflowRevisions(db, access);
   const service = new WorkflowsService(db, access, revisions);
+  const verdicts = await service.listWorkflows(negative, '', '', undefined, 10, user);
+  assert.deepEqual(
+    Object.fromEntries(verdicts.summaries.map((row) => [row.name, row.lastResult])),
+    { matched: 'passed', 'wrong-failure': 'failed', 'unexpected-pass': 'failed', inconclusive: 'blocked' },
+  );
   let cursor;
   do {
     const page = await service.listWorkflows(

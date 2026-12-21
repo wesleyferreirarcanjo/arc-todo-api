@@ -64,7 +64,10 @@ const library = (result: string) => `WITH library AS (
    WHEN s @> '["failed"]' THEN 'failed'
    WHEN jsonb_array_length(s) > 0 AND NOT s @? '$[*] ? (@ != "passed")' THEN 'passed'
    ELSE 'blocked' END AS result
-  FROM (SELECT q.id, q.active, jsonb_path_query_array(q.state,'$.branches[*].status') AS s
+  -- A negative control passes only when it fails exactly as pinned.
+  FROM (SELECT q.id, q.active, (SELECT coalesce(jsonb_agg(CASE b->>'verdict'
+    WHEN 'matched' THEN 'passed' WHEN 'unexpected-pass' THEN 'failed' ELSE b->>'status' END), '[]')
+    FROM jsonb_array_elements(q.state->'branches') b) AS s
    FROM qa_runs q WHERE q.project_id=$1 AND q.user_id=$3
    AND q.state->'revision'->>'id'=CAST(r.id AS TEXT)
    ORDER BY q.created_at DESC, q.id DESC LIMIT 1) latest
