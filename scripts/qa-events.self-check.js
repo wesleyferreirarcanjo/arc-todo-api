@@ -7,6 +7,7 @@ const { Artifacts } = require('../dist/qa-runs/artifacts');
 
 async function check() {
   await productionCapture();
+  testCapture();
   await localEvidence();
   if (process.env.QA_EVIDENCE_TEST_URL) await quotas();
   const state = { branches: [], options: {}, environment: {}, lastSeq: 0 };
@@ -165,6 +166,23 @@ async function productionCapture() {
     if (previous === undefined) delete process.env.QA_PRODUCTION_CAPTURE;
     else process.env.QA_PRODUCTION_CAPTURE = previous;
   }
+}
+
+function testCapture() {
+  const { approveCapture } = require('../dist/qa-runs/local-evidence');
+  const origin = 'https://test.example';
+  const env = { kind: 'test', id: 'env', projectId: 'p', deployedBuild: 'v1', origins: [origin],
+    grants: [{ workflowId: 'wf', accountId: 'guest', origin, operations: ['navigate', 'submit'],
+      reviewedPages: [{ path: '/', mask: [] }] }] };
+  const run = { userId: 'owner', projectId: 'p', state: { environment: env,
+    revision: { id: 'r', workflowId: 'wf', projectId: 'p' }, options: { browser: 'local' } } };
+  const allowed = (action, operation) => !!approveCapture(run,
+    { persona: 'guest', lease: { worker: 'local:browser:7' }, attempts: [{ stepId: 's', action }] }, env,
+    { operation, observation: { origin, tabId: '7', target: 's' } }, 'allow');
+  for (const action of ['assert', 'pass'])
+    assert.deepEqual([allowed(action, 'navigate'), allowed(action, 'submit')], [true, true]);
+  assert.deepEqual([allowed('click', 'navigate'), allowed('click', 'submit')], [false, true]);
+  assert.deepEqual([allowed('navigate', 'navigate'), allowed('navigate', 'submit')], [true, false]);
 }
 
 async function localEvidence() {

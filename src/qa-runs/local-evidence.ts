@@ -77,10 +77,13 @@ export function approveCapture(
   delete lease.capture;
   const { origin, tabId, target } = body.observation;
   const attempt = branch.attempts.at(-1);
-  const passive = env.kind === 'production' && ['assert', 'pass'].includes(attempt?.action ?? '');
+  const passive = ['assert', 'pass'].includes(attempt?.action ?? '');
+  // Authored workflows send a check as navigate. Recorded test workflows still send submit.
+  const expected = attempt?.action === 'navigate' || passive ? ['navigate'] : ['submit'];
+  if (passive && env.kind === 'test') expected.push('submit');
   if (decision !== 'allow' || attempt?.action === 'reset' || target !== attempt?.stepId ||
       !/^local:.+:(\d+)$/.test(lease.worker) || !lease.worker.endsWith(':' + tabId) ||
-      body.operation !== (attempt.action === 'navigate' || passive ? 'navigate' : 'submit')) return;
+      !expected.includes(body.operation)) return;
   const reviewedPages = reviewed(run, branch, env, origin, body.operation);
   if (!reviewedPages.length) return;
   lease.capture = { origin, operation: body.operation };
