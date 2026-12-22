@@ -51,7 +51,7 @@ async function normalizePng(image?: string) {
       return Buffer.concat([bytes.subarray(0, 33), chunk, bytes.subarray(start)]);
     }
     if (type === 'IDAT') chunks.push(bytes.subarray(start + 8, end));
-    else if (start !== 8 && !['sRGB', 'gAMA', 'cHRM', 'pHYs'].includes(type)) return false;
+    else if (start !== 8 && !['sRGB', 'gAMA', 'cHRM', 'iCCP', 'pHYs'].includes(type)) return false;
     start = end + 4;
   }
   return false;

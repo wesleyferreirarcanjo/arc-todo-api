@@ -123,6 +123,15 @@ async function productionCapture() {
     const artifacts = new Artifacts(null, { isR2Configured: () => false });
     const tx = { query: () => [{ mode: 'all', retention_days: 30, max_bytes: 1000 }] };
     assert.equal((await artifacts.stagePair(tx, run, frame, 'passed')).captureReason, 'unavailable');
+    // Chrome adds an iCCP block when the test window is on a monitor with its own colour profile.
+    const profiled = (image) => {
+      const bytes = Buffer.from(image, 'base64');
+      const chunk = Buffer.concat([Buffer.from([0, 0, 0, 3]), Buffer.from('iCCPicc'), Buffer.alloc(4)]);
+      chunk.writeUInt32BE(require('node:zlib').crc32(chunk.subarray(4, -4)), chunk.length - 4);
+      return Buffer.concat([bytes.subarray(0, 33), chunk, bytes.subarray(33)]).toString('base64');
+    };
+    const colour = localEvidence(run, branch, env, { evidence: { ...evidence, before: profiled(before), after: profiled(after) } });
+    assert.equal((await artifacts.stagePair(tx, run, colour, 'passed')).captureReason, 'unavailable');
     assert.equal((await artifacts.stagePair(tx, run, evidence, 'passed')).captureReason, 'production');
     assert.equal(approveCapture(run, branch, env, body, 'challenge'), undefined);
     assert.ok(grant());
