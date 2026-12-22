@@ -4,27 +4,44 @@ import type { Authorization, Branch, Observation } from './run-state';
 import type { Evidence } from './events';
 
 const maskProfile = 'local-v1';
+const everyPath = '/*';
+type ReviewedPage = { path: string; mask: string[]; skip?: string[] };
+
+function covers(page: ReviewedPage, origin: string, path?: string) {
+  if (page.path !== everyPath) return page.path === path;
+  if (!path?.startsWith('/') || !URL.canParse(path, origin)) return false;
+  const url = new URL(path, origin);
+  return url.href === origin + path &&
+    !url.pathname.toLowerCase().split('/').some((part) => page.skip!.includes(part));
+}
 // A client cannot supply this marker in a JSON observation.
 const verified = new WeakSet<Evidence>();
 export function verifiedProductionFrame(frame: Evidence) {
   return verified.has(frame);
 }
 
-function productionPages(run: QaRun, origin: string): { path: string; mask: string[] }[] {
+function productionPages(run: QaRun, origin: string): ReviewedPage[] {
   const raw = process.env.QA_PRODUCTION_CAPTURE;
   const { environment, revision, options } = run.state;
   if (!raw || !revision || options.browser !== 'local' || !origin.startsWith('https://')) return [];
   let config;
+  let every;
   try {
     config = JSON.parse(raw);
+    every = JSON.parse(process.env.QA_PRODUCTION_CAPTURE_PAGES || 'null');
   } catch {
-    console.error('Invalid QA_PRODUCTION_CAPTURE JSON, production capture disabled');
+    console.error('Invalid QA_PRODUCTION_CAPTURE or QA_PRODUCTION_CAPTURE_PAGES JSON, production capture disabled');
     return [];
   }
   if (config?.userId !== run.userId || config.environmentId !== environment.id || config.origin !== origin)
     return [];
   const pages = config.revisions?.[revision.id];
-  return Array.isArray(pages) ? pages.filter(p => Array.isArray(p?.mask) && p.mask.length) : [];
+  if (Array.isArray(pages))
+    return pages.filter(p => p?.path !== everyPath && Array.isArray(p?.mask) && p.mask.length);
+  // Any authored workflow, except pages with a skipped word in their address.
+  const { mask = [], skip } = every ?? {};
+  return Array.isArray(mask) && Array.isArray(skip) && skip.length &&
+    skip.every(s => typeof s === 'string' && /^[a-z0-9-]+$/.test(s)) ? [{ path: everyPath, mask, skip }] : [];
 }
 const omissions = new Set([
   'off', 'failures-only', 'unavailable', 'interrupted', 'masking-failed',
@@ -35,21 +52,22 @@ function reviewed(run: QaRun, branch: Branch, env: QaEnvironment, origin: string
   const { revision, environment } = run.state;
   if (!revision || revision.projectId !== run.projectId || env.id !== environment.id ||
       env.deployedBuild !== environment.deployedBuild) return [];
-  const pages = (source: QaEnvironment) => {
+  const pages = (source: QaEnvironment): ReviewedPage[] => {
     if (source.kind !== environment.kind || source.projectId !== run.projectId ||
         !source.origins.includes(origin)) return [];
     const grant = source.grants.find((g) => g.workflowId === revision.workflowId &&
       g.accountId === branch.persona && g.origin === origin && g.operations.includes(operation));
     if (source.kind === 'production' && grant) return productionPages(run, origin);
-    return source.kind === 'test' && Array.isArray(grant?.reviewedPages) ? grant.reviewedPages : [];
+    return source.kind === 'test' && Array.isArray(grant?.reviewedPages)
+      ? grant.reviewedPages.filter((p) => p?.path !== everyPath) : [];
   };
   const live = pages(env);
   return pages(environment).filter((page) =>
     typeof page?.path === 'string' && page.path.startsWith('/') &&
     URL.canParse(page.path, origin) && new URL(page.path, origin).href === origin + page.path &&
     Array.isArray(page.mask) && page.mask.every((s) => typeof s === 'string' && s.trim()) &&
-    live.some((p) => p?.path === page.path && JSON.stringify(p.mask) === JSON.stringify(page.mask)),
-  ).map(({ path, mask }) => ({ path, mask }));
+    live.some((p) => p?.path === page.path && JSON.stringify([p.mask, p.skip]) === JSON.stringify([page.mask, page.skip])),
+  ).map(({ path, mask, skip }) => ({ path, mask, ...(skip && { skip }) }));
 }
 
 export function approveCapture(
@@ -90,7 +108,7 @@ export function localEvidence(
       ? frame.captureReason : 'unavailable' };
   const pages = reviewed(run, branch, env, grant.origin, grant.operation);
   if (frame.origin !== grant.origin || frame.maskProfile !== maskProfile ||
-      ![frame.beforePath, frame.afterPath].every((path) => pages.some((p) => p.path === path)))
+      ![frame.beforePath, frame.afterPath].every((path) => pages.some((p) => covers(p, grant.origin, path))))
     return { ...base, captureReason: 'unapproved' };
   const pair = { ...base, before: frame.before, after: frame.after };
   if (env.kind === 'production') verified.add(pair);

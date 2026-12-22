@@ -137,9 +137,31 @@ async function productionCapture() {
     assert.equal(grant(), undefined);
     revision.id = 'approved';
     assert.ok(grant());
+    const every = { mask: [], skip: ['settings'] };
+    const config = { userId: 'owner', environmentId: 'env', origin };
+    process.env.QA_PRODUCTION_CAPTURE_PAGES = JSON.stringify(every);
+    process.env.QA_PRODUCTION_CAPTURE = JSON.stringify(config);
+    revision.id = 'unlisted';
+    assert.deepEqual(grant()?.reviewedPages, [{ path: '/*', ...every }]);
+    const at = (afterPath) => localEvidence(run, branch, env, { evidence: { ...evidence, afterPath } });
+    assert.equal(at('/organizations/1?tab=map').after, after);
+    for (const path of ['/settings', '/projects/1/Settings/tokens', '//other.org/', undefined])
+      assert.equal(at(path).captureReason, 'unapproved');
+    run.userId = 'other';
+    assert.equal(grant(), undefined);
+    run.userId = 'owner';
+    process.env.QA_PRODUCTION_CAPTURE = JSON.stringify({ ...config, revisions: { unlisted: pages } });
+    assert.deepEqual(grant()?.reviewedPages, pages);
+    process.env.QA_PRODUCTION_CAPTURE = JSON.stringify(config);
+    process.env.QA_PRODUCTION_CAPTURE_PAGES = JSON.stringify({ mask: [] });
+    assert.equal(grant(), undefined);
+    delete process.env.QA_PRODUCTION_CAPTURE_PAGES;
+    assert.equal(grant(), undefined);
+    revision.id = 'approved';
     delete process.env.QA_PRODUCTION_CAPTURE;
     assert.ok(localEvidence(run, branch, env, { evidence }).captureReason);
   } finally {
+    delete process.env.QA_PRODUCTION_CAPTURE_PAGES;
     if (previous === undefined) delete process.env.QA_PRODUCTION_CAPTURE;
     else process.env.QA_PRODUCTION_CAPTURE = previous;
   }
