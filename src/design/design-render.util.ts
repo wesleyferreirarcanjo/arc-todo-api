@@ -5,7 +5,7 @@ const isObj = (v: unknown): v is Obj =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** Bumped whenever the web renderer or capture changes pixels, so cached images are not reused. */
-export const DESIGN_RENDERER_VERSION = '1';
+export const DESIGN_RENDERER_VERSION = '2';
 export const DESIGN_RENDER_MAX_W = 4096;
 export const DESIGN_RENDER_MAX_H = 8192;
 
@@ -27,13 +27,19 @@ export const sha = (s: string) =>
 export function collectRefs(
   root: unknown,
   components: Map<string, { tree: unknown }>,
-): { componentIds: string[]; assetIds: string[]; missingComponentIds: string[] } {
+): { componentIds: string[]; assetIds: string[]; fontFamilies: string[]; missingComponentIds: string[] } {
+  const fonts = new Set<string>();
   const comps = new Set<string>();
   const assets = new Set<string>();
   const missing = new Set<string>();
   const visit = (n: unknown) => {
     if (!isObj(n)) return;
     if (isObj(n.image) && typeof n.image.assetId === 'string') assets.add(n.image.assetId);
+    if (isObj(n.text)) {
+      const runs = Array.isArray(n.text.runs) ? n.text.runs : [];
+      for (const t of [n.text, ...runs]) if (isObj(t) && typeof t.fontFamily === 'string') fonts.add(t.fontFamily);
+    }
+    if (Array.isArray(n.variants)) for (const v of n.variants) if (isObj(v) && isObj(v.changes)) Object.values(v.changes).forEach(visit);
     if (typeof n.componentId === 'string' && !comps.has(n.componentId)) {
       comps.add(n.componentId);
       const c = components.get(n.componentId);
@@ -47,6 +53,7 @@ export function collectRefs(
   return {
     componentIds: [...comps].filter((id) => !missing.has(id)),
     assetIds: [...assets],
+    fontFamilies: [...fonts],
     missingComponentIds: [...missing],
   };
 }
@@ -211,6 +218,8 @@ if (require.main === module) {
   );
   assert(refs.componentIds.sort().join() === 'BTN,CARD', 'transitive components');
   assert(refs.assetIds.join() === 'a1', 'assets inside components');
+  const fonts = collectRefs({ text: { fontFamily: 'A', runs: [{ text: 'x', fontFamily: 'B' }] }, variants: [{ changes: { k: { text: { fontFamily: 'C' } } } }] }, comps);
+  assert(fonts.fontFamilies.join() === 'A,B,C', 'fonts in text, runs and variants');
   assert(refs.missingComponentIds.join() === 'GONE', 'missing main');
 
   const t0 = new Date('2026-01-01T00:00:00Z');

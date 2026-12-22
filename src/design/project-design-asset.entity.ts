@@ -7,6 +7,7 @@ import {
   PrimaryGeneratedColumn,
 } from 'typeorm';
 import { User } from '../users/user.entity';
+import { DesignFontFace } from './design-paint.util';
 import { ProjectDesign } from './project-design.entity';
 
 @Entity('project_design_assets')
@@ -35,6 +36,10 @@ export class ProjectDesignAsset {
 
   @Column({ type: 'int', nullable: true })
   height: number | null;
+
+  /** Set on font files only; null for pictures. */
+  @Column({ type: 'jsonb', nullable: true })
+  font: DesignFontFace | null;
 
   @Column({ name: 'created_by', type: 'uuid', nullable: true })
   createdBy: string | null;

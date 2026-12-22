@@ -7,7 +7,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Response } from 'express';
-import { DataSource, EntityManager, In, IsNull, Repository } from 'typeorm';
+import { DataSource, EntityManager, In, IsNull, Not, Repository } from 'typeorm';
 import { appError } from '../errors/app-errors';
 import { ProjectsService } from '../projects/projects.service';
 import { MinioStorageService } from '../storage/minio-storage.service';
@@ -21,6 +21,7 @@ import {
   splitComponentName,
   validateDesignDoc,
 } from './design-doc.util';
+import { detectFont, fontFace, MAX_FONT_BYTES, MAX_FONTS, sameFace } from './design-paint.util';
 import { DesignOrganizationService } from './design-organization.service';
 import { DesignOrganizationDto, DesignPageQuery } from './dto/design-organization.dto';
 import { applyDesignOps } from './design-ops.util';
@@ -30,6 +31,7 @@ import {
   MarkDesignPageSeenDto,
   SetDesignReviewStatusDto,
   UploadBase64Dto,
+  UploadDesignFontDto,
 } from './dto/design-extras.dto';
 import { CreateDesignPageDto } from './dto/create-design-page.dto';
 import { SaveDesignDocDto } from './dto/save-design-doc.dto';
@@ -56,6 +58,8 @@ const designOut = (d: ProjectDesign) => ({
   updated_at: d.updatedAt,
 });
 
+const fontOut = (a: ProjectDesignAsset) => ({ id: a.id, mime: a.mime, ...a.font! });
+
 const componentOut = (c: ProjectDesignComponent) => ({
   id: c.id,
   name: c.name,
@@ -72,6 +76,15 @@ const requireName = (value: string, label: string): string => {
   if (!trimmed) throw new BadRequestException(`${label} is required`);
   return trimmed;
 };
+
+function decodeBase64(value: string, max: number, tooLarge: string): Buffer {
+  const data = value.replace(/^data:[^;]+;base64,/, '');
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(data) || data.length % 4 === 1) {
+    throw new BadRequestException('data_base64 is not valid base64.');
+  }
+  if (Math.floor((data.length * 3) / 4) > max) throw new BadRequestException(tooLarge);
+  return Buffer.from(data, 'base64');
+}
 
 @Injectable()
 export class DesignService {
@@ -121,7 +134,7 @@ export class DesignService {
   async get(userId: string, orgId: string, projectId: string) {
     await this.projectsService.findOne(userId, orgId, projectId);
     const design = await this.designRepo.findOne({ where: { projectId } });
-    return design ? designOut(design) : null;
+    return design ? { ...designOut(design), fonts: (await this.fontRows(design.id)).map(fontOut) } : null;
   }
 
   async upsert(
@@ -449,14 +462,7 @@ export class DesignService {
     projectId: string,
     dto: UploadBase64Dto,
   ) {
-    const data = dto.data_base64.replace(/^data:[^;]+;base64,/, '');
-    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(data) || data.length % 4 === 1) {
-      throw new BadRequestException('data_base64 is not valid base64.');
-    }
-    if (Math.floor((data.length * 3) / 4) > MAX_IMAGE_BYTES) {
-      throw new BadRequestException('Images must be 20 MB or smaller.');
-    }
-    const buffer = Buffer.from(data, 'base64');
+    const buffer = decodeBase64(dto.data_base64, MAX_IMAGE_BYTES, 'Images must be 20 MB or smaller.');
     return this.uploadAsset(userId, orgId, projectId, {
       buffer,
       size: buffer.length,
@@ -594,23 +600,39 @@ export class DesignService {
         'Only PNG, JPEG, WebP or GIF images can be added.',
       );
     }
+    const asset = await this.storeAsset(design.id, userId, file.buffer, info);
+    return {
+      id: asset.id,
+      mime: asset.mime,
+      width: asset.width,
+      height: asset.height,
+    };
+  }
+
+  private storeAsset(
+    designId: string,
+    userId: string,
+    buffer: Buffer,
+    info: Pick<ProjectDesignAsset, 'mime' | 'width' | 'height'> & Partial<Pick<ProjectDesignAsset, 'font'>>,
+  ): Promise<ProjectDesignAsset> {
     const id = randomUUID();
-    const objectKey = `designs/${design.id}/${id}`;
-    const asset = await this.storage.withR2Space(file.size, async (bucket, tx) => {
-      await this.storage.putObject(objectKey, file.buffer, info.mime, bucket).catch(() => {
+    const objectKey = `designs/${designId}/${id}`;
+    return this.storage.withR2Space(buffer.length, async (bucket, tx) => {
+      await this.storage.putObject(objectKey, buffer, info.mime, bucket).catch(() => {
         throw appError('FILE_STORAGE_UNAVAILABLE');
       });
       try {
         return await tx.save(
           this.assetRepo.create({
             id,
-            designId: design.id,
+            designId,
             objectKey,
             bucket,
             mime: info.mime,
-            sizeBytes: file.size,
+            sizeBytes: buffer.length,
             width: info.width,
             height: info.height,
+            font: info.font ?? null,
             createdBy: userId,
           }),
         );
@@ -619,12 +641,25 @@ export class DesignService {
         throw error;
       }
     });
-    return {
-      id: asset.id,
-      mime: asset.mime,
-      width: asset.width,
-      height: asset.height,
-    };
+  }
+
+  private fontRows(designId: string): Promise<ProjectDesignAsset[]> {
+    return this.assetRepo.find({ where: { designId, font: Not(IsNull()) }, order: { createdAt: 'ASC' } });
+  }
+
+  /** BR-DESIGN-23: a font belongs to one design; sending the same face again returns the stored one. */
+  async uploadFont(userId: string, orgId: string, projectId: string, dto: UploadDesignFontDto) {
+    const design = await this.requireDesign(userId, orgId, projectId);
+    const face = fontFace({ ...dto });
+    if (typeof face === 'string') throw new BadRequestException(face);
+    const buffer = decodeBase64(dto.data_base64, MAX_FONT_BYTES, 'Fonts must be 5 MB or smaller.');
+    const mime = detectFont(buffer);
+    if (!mime) throw new BadRequestException('Only WOFF2, WOFF, TTF or OTF fonts can be added.');
+    const rows = await this.fontRows(design.id);
+    const known = rows.find((r) => sameFace(r.font!, face));
+    if (known) return fontOut(known);
+    if (rows.length >= MAX_FONTS) throw new BadRequestException(`A design holds up to ${MAX_FONTS} font files.`);
+    return fontOut(await this.storeAsset(design.id, userId, buffer, { mime, width: null, height: null, font: face }));
   }
 
   async streamAsset(

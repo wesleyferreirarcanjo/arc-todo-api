@@ -34,6 +34,7 @@ import {
   RestoreDesignVersionDto,
   SetDesignReviewStatusDto,
   UploadBase64Dto,
+  UploadDesignFontDto,
 } from './dto/design-extras.dto';
 import { CreateDesignPageDto } from './dto/create-design-page.dto';
 import { InspectDesignDto } from './dto/inspect-design.dto';
@@ -260,6 +261,16 @@ export class DesignController {
     @Req() req: AuthRequest,
   ) {
     return this.service.uploadAssetBase64(req.user.id, orgId, projectId, dto);
+  }
+
+  @Post('fonts')
+  uploadFont(
+    @Param('orgId') orgId: string,
+    @Param('projectId') projectId: string,
+    @Body() dto: UploadDesignFontDto,
+    @Req() req: AuthRequest,
+  ) {
+    return this.service.uploadFont(req.user.id, orgId, projectId, dto);
   }
 
   @Get('comments')

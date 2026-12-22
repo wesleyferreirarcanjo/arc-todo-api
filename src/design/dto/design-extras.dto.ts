@@ -71,6 +71,28 @@ export class UploadBase64Dto {
   data_base64: string;
 }
 
+export class UploadDesignFontDto {
+  @IsString()
+  family: string;
+
+  /** One weight, or the range of a variable font: `100 900`. */
+  @IsOptional()
+  @IsString()
+  weight?: string;
+
+  @IsOptional()
+  @IsString()
+  style?: string;
+
+  @IsOptional()
+  @IsString()
+  unicode_range?: string;
+
+  @IsString()
+  @MinLength(4)
+  data_base64: string;
+}
+
 export class CreateDesignCommentDto {
   @IsUUID()
   page_id: string;

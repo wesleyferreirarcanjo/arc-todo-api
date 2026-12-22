@@ -6083,6 +6083,81 @@
     "type": "object",
     "additionalProperties": false
   },
+  "upload_design_font": {
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Optional Arc Todo JWT when the HTTP connector drops Authorization (Grok/cloud). Same value as the arc_todo_token secret; Bearer prefix optional. Omit when mcp.json already sends Authorization.",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "description": "Organization UUID",
+        "title": "Organization Id",
+        "type": "string"
+      },
+      "project_id": {
+        "description": "Project UUID",
+        "title": "Project Id",
+        "type": "string"
+      },
+      "family": {
+        "description": "CSS font family name, e.g. Fraunces",
+        "title": "Family",
+        "type": "string"
+      },
+      "weight": {
+        "default": "400",
+        "description": "One weight, or a variable font's range, e.g. 100 900",
+        "title": "Weight",
+        "type": "string"
+      },
+      "style": {
+        "default": "normal",
+        "description": "Font style",
+        "enum": [
+          "normal",
+          "italic"
+        ],
+        "title": "Style",
+        "type": "string"
+      },
+      "unicode_range": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "CSS unicode-range when the file covers part of the alphabet",
+        "title": "Unicode Range"
+      },
+      "data_base64": {
+        "description": "Font file bytes, base64 encoded (about 1.4 MB max)",
+        "title": "Data Base64",
+        "type": "string"
+      }
+    },
+    "required": [
+      "organization_id",
+      "project_id",
+      "family",
+      "data_base64"
+    ],
+    "title": "UploadDesignFontInput",
+    "type": "object",
+    "additionalProperties": false
+  },
   "list_design_comments": {
     "properties": {
       "arc_todo_token": {

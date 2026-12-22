@@ -9,7 +9,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import type { Browser } from 'puppeteer-core';
-import { In, Repository } from 'typeorm';
+import { In, IsNull, Not, Repository } from 'typeorm';
 import { resolveChromePath } from '../seo/seo-lighthouse.service';
 import { MinioStorageService } from '../storage/minio-storage.service';
 import {
@@ -27,6 +27,7 @@ import {
 } from './design-render.util';
 import { DesignService } from './design.service';
 import { InspectDesignDto } from './dto/inspect-design.dto';
+import { DesignFontFace } from './design-paint.util';
 import { ProjectDesignAsset } from './project-design-asset.entity';
 import { ProjectDesignComponent } from './project-design-component.entity';
 
@@ -57,6 +58,8 @@ const SLIDE_SCALE = 2;
 const PDF_FOOTER =
   '<div style="width:100%;font-size:9px;color:#666;text-align:right;padding:0 10mm">' +
   '<span class="pageNumber"></span> / <span class="totalPages"></span></div>';
+
+const label = (a: ProjectDesignAsset) => (a.font ? `Font ${a.font.family}` : `Image ${a.id}`);
 
 const componentJob = (c: ProjectDesignComponent) => ({
   id: c.id,
@@ -148,7 +151,9 @@ export class DesignRenderService implements OnModuleDestroy {
     // Mains on this page win over stored snapshots, so their own trees count as dependencies too.
     const refs = collectRefs({ children: [board, ...nodes.filter((n) => n.mainComponentId)] }, byId);
     const used = refs.componentIds.map((id) => byId.get(id)!);
-    const revision = boardRevision(page.version, used);
+    // A font added later changes the drawing without changing the page.
+    const fontRows = await this.fontRows(d.id, refs.fontFamilies);
+    const revision = boardRevision(page.version, [...used, ...fontRows.map((f) => ({ id: f.id, updatedAt: f.createdAt }))]);
     const state = dto.state ? { kind: dto.state.kind, nodeId: dto.state.node_id } : undefined;
     const request = {
       board: dto.board_id,
@@ -172,7 +177,7 @@ export class DesignRenderService implements OnModuleDestroy {
     let hit = this.renders.get(key);
     const cached = !!hit;
     if (!hit) {
-      const assets = await this.loadAssets(d.id, refs.assetIds);
+      const assets = await this.loadAssets(d.id, refs.assetIds, refs.fontFamilies);
       hit = await this.render(
         {
           doc: { schema: 1, nodes },
@@ -182,6 +187,7 @@ export class DesignRenderService implements OnModuleDestroy {
           variant: dto.variant,
           state,
           assets: assets.data,
+          fonts: assets.fonts,
           nodeIds: dto.node_ids,
         },
         wantImage ? { region, since: dto.since } : null,
@@ -238,13 +244,14 @@ export class DesignRenderService implements OnModuleDestroy {
     const all = await this.componentRepo.find({ where: { designId } });
     const byId = new Map(all.map((c) => [c.id, c]));
     const refs = collectRefs({ children: [board, ...nodes.filter((n) => n.mainComponentId)] }, byId);
-    const assets = await this.loadAssets(designId, refs.assetIds);
+    const assets = await this.loadAssets(designId, refs.assetIds, refs.fontFamilies);
     const hit = await this.render(
       {
         doc: { schema: 1, nodes },
         components: refs.componentIds.map((id) => componentJob(byId.get(id)!)),
         boardId,
         assets: assets.data,
+        fonts: assets.fonts,
       },
       {},
       `present|${designId}`,
@@ -290,15 +297,24 @@ export class DesignRenderService implements OnModuleDestroy {
     }
   }
 
-  private async loadAssets(designId: string, ids: string[]) {
+  private async fontRows(designId: string, families: string[]): Promise<ProjectDesignAsset[]> {
+    if (!families.length) return [];
+    const rows = await this.assetRepo.find({ where: { designId, font: Not(IsNull()) } });
+    return rows.filter((r) => families.includes(r.font!.family));
+  }
+
+  private async loadAssets(designId: string, ids: string[], families: string[]) {
     const data: Record<string, string> = {};
+    const fonts: (DesignFontFace & { src: string })[] = [];
     const notes: string[] = [];
-    if (!ids.length) return { data, notes };
-    const rows = await this.assetRepo.find({ where: { designId, id: In(ids) } });
+    // Fonts first: a missing picture leaves one gap, a missing font moves every line.
+    const fontRows = await this.fontRows(designId, families);
+    const pictures = ids.length ? await this.assetRepo.find({ where: { designId, id: In(ids) } }) : [];
+    const rows = [...fontRows, ...pictures];
     let total = 0;
     for (const row of rows) {
       if (total + row.sizeBytes > MAX_ASSET_BYTES) {
-        notes.push(`Image ${row.id} was left out: the board's images exceed 32 MB.`);
+        notes.push(`${label(row)} was left out: the board's images and fonts exceed 32 MB.`);
         continue;
       }
       try {
@@ -307,14 +323,16 @@ export class DesignRenderService implements OnModuleDestroy {
         for await (const chunk of stream) chunks.push(chunk as Buffer);
         const buf = Buffer.concat(chunks);
         total += buf.length;
-        data[row.id] = `data:${row.mime};base64,${buf.toString('base64')}`;
+        const src = `data:${row.mime};base64,${buf.toString('base64')}`;
+        if (row.font) fonts.push({ ...row.font, src });
+        else data[row.id] = src;
       } catch (error) {
         this.logger.warn(`Design asset ${row.id} unavailable: ${(error as Error).message}`);
-        notes.push(`Image ${row.id} could not be loaded from storage.`);
+        notes.push(`${label(row)} could not be loaded from storage.`);
       }
     }
     for (const id of ids) if (!rows.some((r) => r.id === id)) notes.push(`Image ${id} is not in this design.`);
-    return { data, notes };
+    return { data, fonts, notes };
   }
 
   private launch(): Promise<Browser> {

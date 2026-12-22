@@ -1062,7 +1062,7 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     group: 'design',
     displayName: 'Get design page',
     description:
-      'Fetch one page with its element tree (doc) and current version. Node contract: a page doc is {schema:1, nodes:[...]}. Every node needs id, type (board, rect, ellipse, text, image, group), name, x, y, w, h, rotation, opacity (0-1), visible, locked, fill ({color:#RRGGBB, opacity}|null), stroke ({color, width, style:solid|dashed}|null) and radius; on add the server fills missing base fields and ids. Only board and group hold children. Text needs text:{content, fontFamily, fontSize, fontWeight, lineHeight, letterSpacing, align, color, autoSize}; image needs image:{assetId, fit}. Writes need the page\'s current version and are rejected as a conflict if a person saved newer; a bad layer changes nothing.',
+      'Fetch one page with its element tree (doc) and current version. Node contract: a page doc is {schema:1, nodes:[...]}. Every node needs id, type (board, rect, ellipse, text, image, group), name, x, y, w, h, rotation, opacity (0-1), visible, locked, fill ({color:#RRGGBB, opacity}|null), stroke ({color, width, style:solid|dashed}|null) and radius; on add the server fills missing base fields and ids. Only board and group hold children. Text needs text:{content, fontFamily, fontSize, fontWeight, lineHeight, letterSpacing, align, color, autoSize}; image needs image:{assetId, fit, position?}. Optional paint: gradient, boxShadow, blend (mix-blend-mode), filter, backdropFilter, clipPath, matrix [a,b,c,d], isolate. Optional text: italic, decoration {line, color?, style?, thickness?, offset?}, shadow, outline, features, variation, align justify, and runs [{text, ...style}] whose text joined equals content and restyles its parts. Update a field to null to clear it. Fonts: Figtree, Newsreader, System UI, Serif, Monospace, or any family added with upload_design_font. Writes need the page\'s current version and are rejected as a conflict if a person saved newer; a bad layer changes nothing.',
     defaultEnabled: true,
     sortOrder: 203,
   },
@@ -1089,7 +1089,7 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     group: 'design',
     displayName: 'Apply design operations',
     description:
-      'Add, update, move or delete layers on a page in one all-or-nothing batch; returns the new version and created layer ids. Node contract: a page doc is {schema:1, nodes:[...]}. Every node needs id, type (board, rect, ellipse, text, image, group), name, x, y, w, h, rotation, opacity (0-1), visible, locked, fill ({color:#RRGGBB, opacity}|null), stroke ({color, width, style:solid|dashed}|null) and radius; on add the server fills missing base fields and ids. Only board and group hold children. Text needs text:{content, fontFamily, fontSize, fontWeight, lineHeight, letterSpacing, align, color, autoSize}; image needs image:{assetId, fit}. Writes need the page\'s current version and are rejected as a conflict if a person saved newer; a bad layer changes nothing.',
+      'Add, update, move or delete layers on a page in one all-or-nothing batch; returns the new version and created layer ids. Node contract: a page doc is {schema:1, nodes:[...]}. Every node needs id, type (board, rect, ellipse, text, image, group), name, x, y, w, h, rotation, opacity (0-1), visible, locked, fill ({color:#RRGGBB, opacity}|null), stroke ({color, width, style:solid|dashed}|null) and radius; on add the server fills missing base fields and ids. Only board and group hold children. Text needs text:{content, fontFamily, fontSize, fontWeight, lineHeight, letterSpacing, align, color, autoSize}; image needs image:{assetId, fit, position?}. Optional paint: gradient, boxShadow, blend (mix-blend-mode), filter, backdropFilter, clipPath, matrix [a,b,c,d], isolate. Optional text: italic, decoration {line, color?, style?, thickness?, offset?}, shadow, outline, features, variation, align justify, and runs [{text, ...style}] whose text joined equals content and restyles its parts. Update a field to null to clear it. Fonts: Figtree, Newsreader, System UI, Serif, Monospace, or any family added with upload_design_font. Writes need the page\'s current version and are rejected as a conflict if a person saved newer; a bad layer changes nothing.',
     defaultEnabled: true,
     sortOrder: 206,
   },
@@ -1108,6 +1108,15 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     displayName: 'Upload design image',
     description:
       'Upload a PNG, JPEG, WebP or GIF (base64, 20 MB max); returns the asset id to use as image.assetId in an image layer.',
+    defaultEnabled: true,
+    sortOrder: 208,
+  },
+  {
+    key: 'upload_design_font',
+    group: 'design',
+    displayName: 'Upload design font',
+    description:
+      'Upload one font file of the project (WOFF2, WOFF, TTF or OTF, base64, about 1.4 MB max) so text layers can use its family name as fontFamily. Send each weight, style or alphabet file once; an identical face is reused.',
     defaultEnabled: true,
     sortOrder: 208,
   },
@@ -1215,7 +1224,7 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     group: 'design',
     displayName: 'Propose design change',
     description:
-      'Send a temporary proposal to the paired designer. It is validated against the current page but never saved; the designer previews, compares and accepts it. A stale base_version is a conflict. Node contract: a page doc is {schema:1, nodes:[...]}. Every node needs id, type (board, rect, ellipse, text, image, group), name, x, y, w, h, rotation, opacity (0-1), visible, locked, fill ({color:#RRGGBB, opacity}|null), stroke ({color, width, style:solid|dashed}|null) and radius; on add the server fills missing base fields and ids. Only board and group hold children. Text needs text:{content, fontFamily, fontSize, fontWeight, lineHeight, letterSpacing, align, color, autoSize}; image needs image:{assetId, fit}. Writes need the page\'s current version and are rejected as a conflict if a person saved newer; a bad layer changes nothing.',
+      'Send a temporary proposal to the paired designer. It is validated against the current page but never saved; the designer previews, compares and accepts it. A stale base_version is a conflict. Node contract: a page doc is {schema:1, nodes:[...]}. Every node needs id, type (board, rect, ellipse, text, image, group), name, x, y, w, h, rotation, opacity (0-1), visible, locked, fill ({color:#RRGGBB, opacity}|null), stroke ({color, width, style:solid|dashed}|null) and radius; on add the server fills missing base fields and ids. Only board and group hold children. Text needs text:{content, fontFamily, fontSize, fontWeight, lineHeight, letterSpacing, align, color, autoSize}; image needs image:{assetId, fit, position?}. Optional paint: gradient, boxShadow, blend (mix-blend-mode), filter, backdropFilter, clipPath, matrix [a,b,c,d], isolate. Optional text: italic, decoration {line, color?, style?, thickness?, offset?}, shadow, outline, features, variation, align justify, and runs [{text, ...style}] whose text joined equals content and restyles its parts. Update a field to null to clear it. Fonts: Figtree, Newsreader, System UI, Serif, Monospace, or any family added with upload_design_font. Writes need the page\'s current version and are rejected as a conflict if a person saved newer; a bad layer changes nothing.',
     defaultEnabled: true,
     sortOrder: 220,
   },

@@ -1,3 +1,5 @@
+import { checkEffects, checkRichText, imagePositionOk } from './design-paint.util';
+
 export const DESIGN_MAX_NODES = 5000;
 export const DESIGN_MAX_DEPTH = 20;
 export const DESIGN_MAX_DOC_BYTES = 5 * 1024 * 1024;
@@ -233,6 +235,8 @@ function checkNode(n: unknown, depth: number, state: { count: number }): string 
   }
   if (typeof n.visible !== 'boolean') return `${at} has an invalid visible flag.`;
   if (typeof n.locked !== 'boolean') return `${at} has an invalid locked flag.`;
+  const effects = checkEffects(n, at);
+  if (effects) return effects;
 
   if (n.fill !== null && n.fill !== undefined) {
     const f = n.fill;
@@ -324,7 +328,7 @@ function checkNode(n: unknown, depth: number, state: { count: number }): string 
     }
     if (!isNum(t.lineHeight) || t.lineHeight <= 0) return `${at} has an invalid line height.`;
     if (!isNum(t.letterSpacing)) return `${at} has an invalid letter spacing.`;
-    if (!['left', 'center', 'right'].includes(t.align as string)) {
+    if (!['left', 'center', 'right', 'justify'].includes(t.align as string)) {
       return `${at} has an invalid text alignment.`;
     }
     if (typeof t.color !== 'string' || !HEX_RE.test(t.color)) {
@@ -333,6 +337,8 @@ function checkNode(n: unknown, depth: number, state: { count: number }): string 
     if (!['width', 'height', 'fixed'].includes(t.autoSize as string)) {
       return `${at} has an invalid text size mode.`;
     }
+    const rich = checkRichText(t, at);
+    if (rich) return rich;
   } else if (n.text !== undefined) {
     return `${at} cannot have text settings.`;
   }
@@ -345,6 +351,7 @@ function checkNode(n: unknown, depth: number, state: { count: number }): string 
     if (!['fill', 'contain', 'cover'].includes(im.fit as string)) {
       return `${at} has an invalid image fit.`;
     }
+    if (!imagePositionOk(im.position)) return `${at} has an invalid image position. Use 50% 50%.`;
   } else if (n.image !== undefined) {
     return `${at} cannot have image settings.`;
   }
@@ -607,6 +614,8 @@ if (require.main === module) {
     msg({ schema: 1, nodes: [base('r', 'rect', { fill: { color: 'red', opacity: 1 } })] }).includes('color'),
     'fill color',
   );
+  assert(msg({ schema: 1, nodes: [base('r', 'rect', { blend: 'url(x)' })] }).includes('blend'), 'effects are checked');
+  assert(msg({ schema: 1, nodes: [base('t', 'text', { text: { ...text, runs: [{ text: 1 }] } })] }).includes('run'), 'runs are checked');
   const many = Array.from({ length: 5001 }, (_, i) => base(`n${i}`, 'rect'));
   assert(msg({ schema: 1, nodes: many }).includes('5000'), 'node count');
   let deep: Obj = base('d0', 'group', { children: [] });
