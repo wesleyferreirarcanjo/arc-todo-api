@@ -1229,6 +1229,24 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     sortOrder: 221,
   },
   {
+    key: 'get_design_organization',
+    group: 'design',
+    displayName: 'Get design organization',
+    description:
+      'List project Design folders (id, parent_id, name, sort_order) and tags (id, name, color).',
+    defaultEnabled: true,
+    sortOrder: 222,
+  },
+  {
+    key: 'update_design_organization',
+    group: 'design',
+    displayName: 'Update design organization',
+    description:
+      'Create a folder with name and optional parent_id. Rename, move or delete by folder_id. Move with parent_id (null for root) and optional before_folder_id. Deletion promotes contents. Create tags with name and #RRGGBB color, update or delete by tag_id. organize_pages takes page_ids and changes only supplied folder_id (null for root), before_page_id (null to append), or tag/task additions and removals. Returns folders, tags and pages.',
+    defaultEnabled: true,
+    sortOrder: 223,
+  },
+  {
     key: 'list_project_product_maps',
     group: 'product',
     displayName: 'List project Product maps',
