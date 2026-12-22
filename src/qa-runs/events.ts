@@ -226,8 +226,9 @@ export class Events {
     };
   }
 
+  // Check project access before opening the transaction. Checking inside it needs a second
+  // connection, and enough requests at once then block the whole pool.
   private async owner(tx: EntityManager, projectId: string, userId: string, id: string) {
-    await this.access.assertProjectAccess(userId, projectId);
     const run = await tx.findOne(QaRun, {
       where: { id, projectId, userId },
       lock: { mode: 'pessimistic_read' },
@@ -268,9 +269,10 @@ export class Events {
     if (!Number.isSafeInteger(seq) || seq < 1 || seq > 2147483647 ||
         !Number.isSafeInteger(expected) || expected < 0)
       throw new BadRequestException();
+    await this.access.assertProjectAccess(user, project);
+    await this.access.assertAdmin(user);
     return this.db.transaction(async (tx) => {
       await this.owner(tx, project, user, id);
-      await this.access.assertAdmin(user);
       const event = await tx.findOneBy(RunEvent, { runId: id, seq });
       const layout = event?.data.layout as { key: string; digest: string; findings: unknown[];
         baselineRevision: number } | undefined;
@@ -335,6 +337,7 @@ export class Events {
   async read(projectId: string, userId: string, id: string, after?: number) {
     if (after !== undefined && (!Number.isSafeInteger(after) || after < 0))
       throw new BadRequestException();
+    await this.access.assertProjectAccess(userId, projectId);
     return this.db.transaction(async (tx) => {
       const { state, createdAt, active } = await this.owner(tx, projectId, userId, id);
       const lastSeq = state.lastSeq ?? 0;
@@ -425,6 +428,7 @@ export class Events {
           reviewStatus: 'pending',
         }))];
     }
+    await this.access.assertProjectAccess(userId, projectId);
     await this.db.transaction((tx) => this.owner(tx, projectId, userId, id));
     if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(ref)) throw new NotFoundException();
     return this.artifacts.get(id, ref);

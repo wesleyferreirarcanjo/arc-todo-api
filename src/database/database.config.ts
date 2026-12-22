@@ -150,6 +150,8 @@ export function getDatabaseConfig(
     synchronize,
     migrations: [__dirname + '/../migrations/*.js'],
     migrationsRun,
+    // Without a limit, requests that block each other over connections wait forever.
+    connectTimeoutMS: 10000,
   };
 }
 

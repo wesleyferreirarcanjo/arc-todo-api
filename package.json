@@ -52,6 +52,7 @@
     "test:video-edit-state": "npm run build && node dist/videos/video-edit-state.util.js",
     "test:mcp-tools": "npm run build && node dist/mcp-tools/mcp-tools-bulk.util.js",
     "test:product": "npm run build && node dist/product/product-record.util.js",
+    "test:qa-events-connections": "npm run build && node dist/qa-runs/events-connections.check.js",
     "test:project-purge": "npm run build && node dist/projects/project-storage-purge.js"
   },
   "dependencies": {
