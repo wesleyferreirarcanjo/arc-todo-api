@@ -22,6 +22,16 @@ export interface BuiltSlide {
   source_page_version: number;
 }
 
+export function presentationPrefix(designId: string, id: string): string {
+  return `designs/${designId}/presentations/${id}`;
+}
+
+/** Object keys of a built deck: the PDF plus one PNG per slide. */
+export function presentationKeys(designId: string, id: string, slideCount: number): string[] {
+  const prefix = presentationPrefix(designId, id);
+  return [`${prefix}/deck.pdf`, ...Array.from({ length: slideCount }, (_, i) => `${prefix}/slide-${i + 1}.png`)];
+}
+
 /** The widest top-level board on a page, the default slide pick; null when the page has none. */
 export function defaultBoardId(boards: { id: string; w: number }[]): string | null {
   let best: { id: string; w: number } | null = null;

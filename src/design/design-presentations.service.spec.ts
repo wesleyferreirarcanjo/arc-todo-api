@@ -22,7 +22,7 @@ async function run() {
       v && typeof v === 'object' && '_value' in v ? (v as { _value: unknown[] })._value.includes(r[k]) : r[k] === v,
     );
   const repo = {
-    create: (x: object) => ({ id: 'a0000000-0000-4000-8000-00000000000a', builtAt: null, builtSlides: null, ...x }),
+    create: (x: object) => ({ id: 'a0000000-0000-4000-8000-00000000000a', builtAt: null, builtSlides: null, bucket: null, sizeBytes: '0', ...x }),
     save: async (x: ProjectDesignPresentation) => {
       if (!rows.includes(x)) rows.push(x);
       return x;
@@ -48,9 +48,20 @@ async function run() {
     pdfFromHtml: async (h: string) => ((html = h), Buffer.from('%PDF')),
   } as unknown as DesignRenderService;
   const written = new Set<string>();
+  const quota: [number, number][] = [];
+  let failOn = '';
   const storage = {
-    putObject: async (key: string) => void written.add(key),
-    deleteObjects: async (keys: string[]) => keys.forEach((k) => written.delete(k)),
+    getR2Bucket: () => 'r2',
+    withR2Space: async (bytes: number, write: (bucket: string, tx: object) => Promise<void>, replaced: number) => {
+      quota.push([bytes, replaced]);
+      return write('r2', { save: async () => undefined });
+    },
+    putObject: async (key: string, _b: Buffer, _t: string, bucket?: string) => {
+      if (failOn && key.endsWith(failOn)) throw new Error('down');
+      written.add(`${bucket ?? 'minio'}:${key}`);
+    },
+    deleteObjects: async (refs: { objectKey: string; bucket?: string }[]) =>
+      refs.forEach((r) => written.delete(`${r.bucket ?? 'minio'}:${r.objectKey}`)),
   } as unknown as MinioStorageService;
 
   const svc = new DesignPresentationsService(repo, pageRepo, design, render, storage);
@@ -70,7 +81,14 @@ async function run() {
   assert.equal(built.slide_count, 2);
   assert.deepEqual(built.warnings, ['Slide 3 was removed from the design.']);
   const prefix = `designs/${D}/presentations/${id}`;
-  assert.deepEqual([...written].sort(), [`${prefix}/deck.pdf`, `${prefix}/slide-1.png`, `${prefix}/slide-2.png`]);
+  assert.deepEqual([...written].sort(), [
+    `r2:${prefix}/deck.pdf`,
+    `r2:${prefix}/slide-1.png`,
+    `r2:${prefix}/slide-2.png`,
+  ]);
+  const size = Buffer.from('%PDFwidephone').length;
+  assert.deepEqual(quota, [[size, 0]]);
+  assert.equal(rows[0].sizeBytes, String(size));
   assert.ok(html.includes('&#60;b&#62;x&#60;/b&#62;'), 'captions are escaped in the PDF');
 
   // Drop the removed slide: the deck now matches its build.
@@ -82,6 +100,21 @@ async function run() {
   ]);
   pages[0].version = 2;
   assert.equal((await svc.get('u', 'o', 'p', id)).stale, true, 'a page version bump makes the deck stale');
+
+  // A failed rebuild keeps the files the last build points at; a good one counts them as replaced.
+  failOn = 'deck.pdf';
+  await assert.rejects(svc.build('u', 'o', 'p', id));
+  assert.equal(written.size, 3);
+  failOn = '';
+  // A deck built before the move leaves MinIO when it is rebuilt.
+  rows[0].bucket = null;
+  for (const k of [...written]) written.add(k.replace('r2:', 'minio:'));
+  await svc.build('u', 'o', 'p', id);
+  assert.ok([...written].every((k) => k.startsWith('r2:')) && written.size === 3);
+  await svc.update('u', 'o', 'p', id, { slides: updated.slides.slice(0, 1) });
+  await svc.build('u', 'o', 'p', id);
+  assert.deepEqual(quota.at(-1), [Buffer.from('%PDFwide').length, size]);
+  assert.deepEqual([...written].sort(), [`r2:${prefix}/deck.pdf`, `r2:${prefix}/slide-1.png`]);
 
   await svc.remove('u', 'o', 'p', id);
   assert.equal(written.size, 0, 'files are gone after delete');

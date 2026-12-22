@@ -32,6 +32,14 @@ export class ProjectDesignPresentation {
   @Column({ name: 'built_slides', type: 'jsonb', nullable: true })
   builtSlides: BuiltSlide[] | null;
 
+  /** Object-store bucket of the built files. Null means the MinIO bucket. */
+  @Column({ type: 'text', nullable: true })
+  bucket: string | null;
+
+  /** Total size of the built files, counted toward the R2 cap. */
+  @Column({ name: 'size_bytes', type: 'bigint', default: 0 })
+  sizeBytes: string;
+
   @Column({ name: 'created_by', type: 'uuid', nullable: true })
   createdBy: string | null;
 

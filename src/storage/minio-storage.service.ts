@@ -3,7 +3,8 @@ import { ConfigService } from '@nestjs/config';
 import * as Minio from 'minio';
 import { Readable } from 'stream';
 import { DataSource, EntityManager } from 'typeorm';
-import { R2_BUCKET_DEFAULT } from './media-quota.util';
+import { appError } from '../errors/app-errors';
+import { mediaFits, R2_BUCKET_DEFAULT } from './media-quota.util';
 
 export interface StoredObjectStat {
   size: number;
@@ -25,6 +26,7 @@ export class MinioStorageService implements OnModuleInit {
   private r2Client: Minio.Client | null = null;
   private bucket!: string;
   private r2Bucket = R2_BUCKET_DEFAULT;
+  private r2Writes: Promise<unknown> = Promise.resolve();
 
   constructor(
     private readonly configService: ConfigService,
@@ -86,9 +88,14 @@ export class MinioStorageService implements OnModuleInit {
     bucket?: string,
   ): Promise<void> {
     const { client, name } = this.clientFor(bucket);
-    await client.putObject(name, objectKey, buffer, buffer.length, {
-      'Content-Type': contentType,
-    });
+    try {
+      await client.putObject(name, objectKey, buffer, buffer.length, {
+        'Content-Type': contentType,
+      });
+    } catch (error) {
+      this.logger.warn(`Failed to store "${objectKey}" in "${name}": ${String(error)}`);
+      throw error;
+    }
   }
 
   async getObjectStream(
@@ -160,6 +167,32 @@ export class MinioStorageService implements OnModuleInit {
     });
   }
 
+  /**
+   * Runs a write to R2 under the shared cap (BR-TASK-23). `replacedBytes` are R2 bytes the write overwrites.
+   * The write must save through `tx`: a second connection per write lets a full pool block itself (LL-API-QA-POOL).
+   * ponytail: one write at a time per API process, so waiting uploads hold no connection; reserve bytes first if uploads get slow.
+   */
+  async withR2Space<T>(
+    incomingBytes: number,
+    write: (bucket: string, tx: EntityManager) => Promise<T>,
+    replacedBytes = 0,
+  ): Promise<T> {
+    if (!this.isR2Configured()) throw appError('FILE_STORAGE_UNAVAILABLE');
+    const run = this.r2Writes.then(() =>
+      this.dataSource.transaction(async (tx) => {
+        await this.lockMediaQuota(tx);
+        const usedBytes = await this.sumCloudflareBytes(tx);
+        if (!mediaFits(usedBytes - replacedBytes, incomingBytes)) {
+          throw appError('FILE_STORAGE_FULL');
+        }
+        return write(this.r2Bucket, tx);
+      }),
+    );
+    // The caller gets the error through `run`; the queue only needs to know the write ended.
+    this.r2Writes = run.catch(() => undefined);
+    return run;
+  }
+
   async sumCloudflareBytes(tx = this.dataSource.manager): Promise<number> {
     const evidence = await tx.query(
       `SELECT COALESCE(SUM(size_bytes), 0)::text AS total
@@ -179,7 +212,12 @@ export class MinioStorageService implements OnModuleInit {
       'SELECT COALESCE(SUM(size), 0) AS total FROM qa_evidence_blobs WHERE bucket = $1',
       [this.r2Bucket],
     );
-    return Number(evidence[0]?.total ?? 0) + Number(videos[0]?.total ?? 0) + Number(frames.total);
+    const [designs] = await tx.query(
+      `SELECT (SELECT COALESCE(SUM(size_bytes), 0) FROM project_design_assets WHERE bucket = $1)
+            + (SELECT COALESCE(SUM(size_bytes), 0) FROM project_design_presentations WHERE bucket = $1) AS total`,
+      [this.r2Bucket],
+    );
+    return Number(evidence[0]?.total ?? 0) + Number(videos[0]?.total ?? 0) + Number(frames.total) + Number(designs.total);
   }
 
   async sumServerMediaBytes(): Promise<number> {
@@ -197,7 +235,13 @@ export class MinioStorageService implements OnModuleInit {
          AND COALESCE(e.value->>'bucket', $1) IS DISTINCT FROM $2`,
       [this.bucket, this.r2Bucket],
     );
-    return Number(evidence[0]?.total ?? 0) + Number(videos[0]?.total ?? 0);
+    const [designs] = await this.dataSource.query(
+      `SELECT COALESCE(SUM(size_bytes), 0) AS total
+       FROM project_design_assets
+       WHERE bucket IS DISTINCT FROM $1`,
+      [this.r2Bucket],
+    );
+    return Number(evidence[0]?.total ?? 0) + Number(videos[0]?.total ?? 0) + Number(designs.total);
   }
 
   private async initR2Client(): Promise<void> {
@@ -214,7 +258,7 @@ export class MinioStorageService implements OnModuleInit {
 
     if (!accountId || !accessKey || !secretKey) {
       this.logger.warn(
-        'R2 is not configured; image and video uploads will be unavailable',
+        'R2 is not configured; image, video and design uploads will be unavailable',
       );
       return;
     }

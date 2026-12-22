@@ -29,6 +29,7 @@ import { TasksController } from './tasks.controller';
 import { TasksGlobalController } from './tasks-global.controller';
 import { TasksService } from './tasks.service';
 import { BugRuntimeEvidenceService } from './bug-runtime-evidence.service';
+import { ProjectDesignAsset } from '../design/project-design-asset.entity';
 import { ProjectVideo } from '../videos/project-video.entity';
 
 @Module({
@@ -40,6 +41,7 @@ import { ProjectVideo } from '../videos/project-video.entity';
       TaskEvidence,
       TaskLog,
       ProjectVideo,
+      ProjectDesignAsset,
     ]),
     OrganizationsModule,
     ProjectsModule,

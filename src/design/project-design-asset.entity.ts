@@ -20,6 +20,10 @@ export class ProjectDesignAsset {
   @Column({ name: 'object_key', type: 'text' })
   objectKey: string;
 
+  /** Object-store bucket. Null means the MinIO bucket. */
+  @Column({ type: 'text', nullable: true })
+  bucket: string | null;
+
   @Column({ type: 'text' })
   mime: string;
 

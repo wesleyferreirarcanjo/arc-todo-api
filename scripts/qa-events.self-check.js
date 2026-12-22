@@ -290,6 +290,8 @@ async function quotas() {
     await db.query(`CREATE TABLE projects(id uuid PRIMARY KEY);
       CREATE TABLE task_evidence(bucket text, size_bytes bigint);
       CREATE TABLE project_videos(files jsonb);
+      CREATE TABLE project_design_assets(bucket text, size_bytes int);
+      CREATE TABLE project_design_presentations(bucket text, size_bytes bigint);
       CREATE TABLE qa_runs(id uuid PRIMARY KEY, project_id uuid);
       CREATE TABLE qa_run_artifacts(ref uuid PRIMARY KEY,run_id uuid,pending bytea,expires timestamptz)`);
     await migration.up(db);

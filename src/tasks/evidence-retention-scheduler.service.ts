@@ -1,6 +1,7 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { IsNull, Repository } from 'typeorm';
+import { ProjectDesignAsset } from '../design/project-design-asset.entity';
 import { nextCopy } from '../storage/media-quota.util';
 import { MinioStorageService } from '../storage/minio-storage.service';
 import {
@@ -23,7 +24,7 @@ type PromoteCandidate = {
   sizeBytes: number;
   createdAt: Date;
   objectKey: string;
-  source: 'evidence' | 'video';
+  source: 'evidence' | 'video' | 'design';
   videoId?: string;
   kind?: VideoFileKind;
 };
@@ -41,6 +42,8 @@ export class EvidenceRetentionSchedulerService implements OnModuleInit {
     private readonly evidenceRepository: Repository<TaskEvidence>,
     @InjectRepository(ProjectVideo)
     private readonly videoRepository: Repository<ProjectVideo>,
+    @InjectRepository(ProjectDesignAsset)
+    private readonly designAssetRepository: Repository<ProjectDesignAsset>,
   ) {}
 
   onModuleInit(): void {
@@ -75,7 +78,7 @@ export class EvidenceRetentionSchedulerService implements OnModuleInit {
       const copied = await this.promoteFittingMinioMedia();
       if (copied > 0) {
         this.logger.log(
-          `Copied ${copied} MinIO image/video file(s) to Cloudflare`,
+          `Copied ${copied} MinIO media file(s) to Cloudflare`,
         );
       }
     } catch (error) {
@@ -178,6 +181,16 @@ export class EvidenceRetentionSchedulerService implements OnModuleInit {
       }
     }
 
+    for (const row of await this.designAssetRepository.findBy({ bucket: IsNull() })) {
+      candidates.push({
+        id: `design:${row.id}`,
+        sizeBytes: row.sizeBytes,
+        createdAt: row.createdAt,
+        objectKey: row.objectKey,
+        source: 'design',
+      });
+    }
+
     candidates.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
     return candidates;
   }
@@ -189,6 +202,12 @@ export class EvidenceRetentionSchedulerService implements OnModuleInit {
     if (candidate.source === 'evidence') {
       const id = candidate.id.slice('evidence:'.length);
       await this.evidenceRepository.update({ id }, { bucket: r2Bucket });
+      return;
+    }
+
+    if (candidate.source === 'design') {
+      const id = candidate.id.slice('design:'.length);
+      await this.designAssetRepository.update({ id }, { bucket: r2Bucket });
       return;
     }
 

@@ -8,6 +8,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Response } from 'express';
 import { DataSource, EntityManager, In, IsNull, Repository } from 'typeorm';
+import { appError } from '../errors/app-errors';
 import { ProjectsService } from '../projects/projects.service';
 import { MinioStorageService } from '../storage/minio-storage.service';
 import { User } from '../users/user.entity';
@@ -595,19 +596,29 @@ export class DesignService {
     }
     const id = randomUUID();
     const objectKey = `designs/${design.id}/${id}`;
-    await this.storage.putObject(objectKey, file.buffer, info.mime);
-    const asset = await this.assetRepo.save(
-      this.assetRepo.create({
-        id,
-        designId: design.id,
-        objectKey,
-        mime: info.mime,
-        sizeBytes: file.size,
-        width: info.width,
-        height: info.height,
-        createdBy: userId,
-      }),
-    );
+    const asset = await this.storage.withR2Space(file.size, async (bucket, tx) => {
+      await this.storage.putObject(objectKey, file.buffer, info.mime, bucket).catch(() => {
+        throw appError('FILE_STORAGE_UNAVAILABLE');
+      });
+      try {
+        return await tx.save(
+          this.assetRepo.create({
+            id,
+            designId: design.id,
+            objectKey,
+            bucket,
+            mime: info.mime,
+            sizeBytes: file.size,
+            width: info.width,
+            height: info.height,
+            createdBy: userId,
+          }),
+        );
+      } catch (error) {
+        await this.storage.deleteObjects([{ objectKey, bucket }]);
+        throw error;
+      }
+    });
     return {
       id: asset.id,
       mime: asset.mime,
@@ -629,7 +640,7 @@ export class DesignService {
       where: { id: assetId, designId: design.id },
     });
     if (!asset) throw new NotFoundException('Image not found');
-    const { stream } = await this.storage.getObjectStream(asset.objectKey);
+    const { stream } = await this.storage.getObjectStream(asset.objectKey, asset.bucket ?? undefined);
     res.setHeader('Content-Type', asset.mime);
     res.setHeader('Content-Length', String(asset.sizeBytes));
     res.setHeader('Cache-Control', 'private, max-age=3600');

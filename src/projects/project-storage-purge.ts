@@ -1,4 +1,6 @@
 
+import { presentationKeys } from '../design/design-presentation.util';
+
 export interface ProjectObjectRef {
   objectKey: string;
   bucket: string;
@@ -14,13 +16,13 @@ interface StorageLike {
   deleteObject(objectKey: string, bucket?: string): Promise<void>;
 }
 
-/** Every stored object that belongs to one project: videos, task evidence, task logs, design assets. */
+/** Every stored object that belongs to one project: videos, task evidence, task logs, design assets, built decks. */
 export async function collectProjectObjects(
   manager: QueryLike,
   projectId: string,
   defaultBucket: string,
 ): Promise<ProjectObjectRef[]> {
-  const [videos, evidence, logs, assets] = await Promise.all([
+  const [videos, evidence, logs, assets, decks] = await Promise.all([
     manager.query('SELECT files FROM project_videos WHERE project_id = $1', [projectId]),
     manager.query(
       `SELECT e.bucket, e.object_key FROM task_evidence e
@@ -33,8 +35,13 @@ export async function collectProjectObjects(
       [projectId],
     ),
     manager.query(
-      `SELECT a.object_key FROM project_design_assets a
+      `SELECT a.bucket, a.object_key FROM project_design_assets a
        JOIN project_designs d ON d.id = a.design_id WHERE d.project_id = $1`,
+      [projectId],
+    ),
+    manager.query(
+      `SELECT p.id, p.design_id, p.bucket, p.built_slides FROM project_design_presentations p
+       JOIN project_designs d ON d.id = p.design_id WHERE d.project_id = $1 AND p.built_at IS NOT NULL`,
       [projectId],
     ),
   ]);
@@ -47,11 +54,13 @@ export async function collectProjectObjects(
       }
     }
   }
-  for (const row of [...evidence, ...logs] as Array<{ bucket: string | null; object_key: string }>) {
+  for (const row of [...evidence, ...logs, ...assets] as Array<{ bucket: string | null; object_key: string }>) {
     refs.push({ objectKey: row.object_key, bucket: row.bucket || defaultBucket });
   }
-  for (const row of assets as Array<{ object_key: string }>) {
-    refs.push({ objectKey: row.object_key, bucket: defaultBucket });
+  for (const row of decks as Array<{ id: string; design_id: string; bucket: string | null; built_slides: unknown[] | null }>) {
+    for (const objectKey of presentationKeys(row.design_id, row.id, row.built_slides?.length ?? 0)) {
+      refs.push({ objectKey, bucket: row.bucket || defaultBucket });
+    }
   }
   return refs;
 }
@@ -72,7 +81,8 @@ if (require.main === module) {
       'FROM project_videos': [{ files: { recording: { objectKey: 'v1', bucket: 'b2' }, thumb: { objectKey: 'v2' } } }],
       'FROM task_evidence': [{ bucket: 'b3', object_key: 'e1' }],
       'FROM task_logs': [{ bucket: null, object_key: 'l1' }],
-      'FROM project_design_assets': [{ object_key: 'd1' }],
+      'FROM project_design_assets': [{ bucket: null, object_key: 'd1' }, { bucket: 'b4', object_key: 'd2' }],
+      'FROM project_design_presentations': [{ id: 'k', design_id: 'd', bucket: 'b4', built_slides: [{}] }],
     };
     const queried: string[] = [];
     const manager = {
@@ -96,9 +106,9 @@ if (require.main === module) {
       await purgeProjectObjects(manager, { ...storage, deleteObject: async () => { throw new Error('down'); } }, 'p1');
     } catch { threw = true; }
     const checks: Array<[string, boolean]> = [
-      ['collects all sources with buckets', got === 'b2/v1,b3/e1,main/d1,main/l1,main/v2'],
+      ['collects all sources with buckets', got === 'b2/v1,b3/e1,b4/d2,b4/designs/d/presentations/k/deck.pdf,b4/designs/d/presentations/k/slide-1.png,main/d1,main/l1,main/v2'],
       ['other project is empty', other.length === 0],
-      ['purge deletes every ref', deleted.length === 5],
+      ['purge deletes every ref', deleted.length === 8],
       ['storage failure rethrows', threw],
     ];
     const failed = checks.filter(([, ok]) => !ok);

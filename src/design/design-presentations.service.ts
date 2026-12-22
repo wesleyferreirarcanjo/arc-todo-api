@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { InjectRepository } from '@nestjs/typeorm';
 import type { Readable } from 'node:stream';
 import { In, Repository } from 'typeorm';
+import { appError } from '../errors/app-errors';
 import { MinioStorageService } from '../storage/minio-storage.service';
 import { ProjectDesignPresentation } from './design-presentation.entity';
 import {
@@ -10,6 +11,8 @@ import {
   deckHtml,
   defaultBoardId,
   isStale,
+  presentationKeys,
+  presentationPrefix,
 } from './design-presentation.util';
 import { DesignRenderService } from './design-render.service';
 import { DesignService } from './design.service';
@@ -39,10 +42,6 @@ export class DesignPresentationsService {
     private readonly render: DesignRenderService,
     private readonly storage: MinioStorageService,
   ) {}
-
-  static prefix(designId: string, id: string) {
-    return `designs/${designId}/presentations/${id}`;
-  }
 
   async list(userId: string, orgId: string, projectId: string) {
     const d = await this.design.requireDesign(userId, orgId, projectId);
@@ -120,18 +119,34 @@ export class DesignPresentationsService {
     const builtAt = new Date();
     const pdf = await this.render.pdfFromHtml(deckHtml(row.title, builtAt, rendered));
 
-    const prefix = DesignPresentationsService.prefix(d.id, row.id);
-    for (const s of rendered) await this.storage.putObject(`${prefix}/slide-${s.n}.png`, s.png, 'image/png');
-    await this.storage.putObject(`${prefix}/deck.pdf`, pdf, 'application/pdf');
-    const old = row.builtSlides?.length ?? 0;
-    if (old > rendered.length) {
-      const extra = Array.from({ length: old - rendered.length }, (_, k) => `${prefix}/slide-${rendered.length + k + 1}.png`);
-      await this.storage.deleteObjects(extra);
-    }
-
-    row.builtSlides = rendered.map(({ png: _png, ...rest }) => rest);
-    row.builtAt = builtAt;
-    await this.repo.save(row);
+    const prefix = presentationPrefix(d.id, row.id);
+    const keys = presentationKeys(d.id, row.id, rendered.length);
+    const oldKeys = row.builtSlides ? presentationKeys(d.id, row.id, row.builtSlides.length) : [];
+    const oldBucket = row.bucket;
+    const sizeBytes = rendered.reduce((sum, s) => sum + s.png.length, pdf.length);
+    const replaced = oldBucket === this.storage.getR2Bucket() ? Number(row.sizeBytes) : 0;
+    await this.storage.withR2Space(
+      sizeBytes,
+      async (bucket, tx) => {
+        try {
+          for (const s of rendered) await this.storage.putObject(`${prefix}/slide-${s.n}.png`, s.png, 'image/png', bucket);
+          await this.storage.putObject(`${prefix}/deck.pdf`, pdf, 'application/pdf', bucket);
+        } catch {
+          // A failed rebuild keeps the keys the previous build still points at.
+          const orphans = oldBucket === bucket ? keys.filter((k) => !oldKeys.includes(k)) : keys;
+          await this.storage.deleteObjects(orphans.map((objectKey) => ({ objectKey, bucket })));
+          throw appError('FILE_STORAGE_UNAVAILABLE');
+        }
+        row.builtSlides = rendered.map(({ png: _png, ...rest }) => rest);
+        row.builtAt = builtAt;
+        row.bucket = bucket;
+        row.sizeBytes = String(sizeBytes);
+        await tx.save(row);
+      },
+      replaced,
+    );
+    const stale = oldBucket === row.bucket ? oldKeys.filter((k) => !keys.includes(k)) : oldKeys;
+    await this.storage.deleteObjects(stale.map((objectKey) => ({ objectKey, bucket: oldBucket ?? undefined })));
     return { built_at: builtAt, slide_count: rendered.length, warnings };
   }
 
@@ -150,15 +165,15 @@ export class DesignPresentationsService {
     if (!row?.builtSlides || !Number.isInteger(n) || n < 1 || n > row.builtSlides.length) {
       throw new NotFoundException('Slide not found');
     }
-    const prefix = DesignPresentationsService.prefix(row.designId, row.id);
-    return (await this.storage.getObjectStream(`${prefix}/slide-${n}.png`)).stream;
+    const prefix = presentationPrefix(row.designId, row.id);
+    return (await this.storage.getObjectStream(`${prefix}/slide-${n}.png`, row.bucket ?? undefined)).stream;
   }
 
   async pdfStream(id: string): Promise<Readable> {
     const row = await this.repo.findOne({ where: { id } });
     if (!row?.builtAt) throw new NotFoundException('This presentation has not been built yet');
-    const prefix = DesignPresentationsService.prefix(row.designId, row.id);
-    return (await this.storage.getObjectStream(`${prefix}/deck.pdf`)).stream;
+    const prefix = presentationPrefix(row.designId, row.id);
+    return (await this.storage.getObjectStream(`${prefix}/deck.pdf`, row.bucket ?? undefined)).stream;
   }
 
   /** Member check for the stream routes, which then use the id-only readers above. */
@@ -167,9 +182,8 @@ export class DesignPresentationsService {
   }
 
   async deleteFiles(row: ProjectDesignPresentation) {
-    const prefix = DesignPresentationsService.prefix(row.designId, row.id);
-    const keys = [`${prefix}/deck.pdf`, ...(row.builtSlides ?? []).map((s) => `${prefix}/slide-${s.n}.png`)];
-    await this.storage.deleteObjects(keys);
+    const keys = presentationKeys(row.designId, row.id, row.builtSlides?.length ?? 0);
+    await this.storage.deleteObjects(keys.map((objectKey) => ({ objectKey, bucket: row.bucket ?? undefined })));
   }
 
   private async require(userId: string, orgId: string, projectId: string, id: string) {

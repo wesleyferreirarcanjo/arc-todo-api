@@ -302,7 +302,7 @@ export class DesignRenderService implements OnModuleDestroy {
         continue;
       }
       try {
-        const { stream } = await this.storage.getObjectStream(row.objectKey);
+        const { stream } = await this.storage.getObjectStream(row.objectKey, row.bucket ?? undefined);
         const chunks: Buffer[] = [];
         for await (const chunk of stream) chunks.push(chunk as Buffer);
         const buf = Buffer.concat(chunks);
