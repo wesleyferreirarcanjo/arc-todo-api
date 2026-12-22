@@ -121,7 +121,7 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     group: 'tasks',
     displayName: 'List tasks',
     description:
-      'List tasks with optional filters. Default include=summary. Rows omit nested project/organization objects. Pass q, limit, and parents_only for duplicate checks. organization_id/project_id UUIDs are optional: use project=ski (acronym) or a friendly task id on another call in this session.',
+      'List tasks across projects with optional filters. For one project use list_project_tasks. Use q, limit and parents_only for duplicate checks.',
     defaultEnabled: true,
     sortOrder: 20,
   },
@@ -130,7 +130,7 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     group: 'tasks',
     displayName: 'List project tasks',
     description:
-      'List tasks in one project. Leaner than list_tasks (no nested org/project). Pass project=ski (acronym) or slug; UUIDs optional. status, q, limit, and parents_only filter the board so duplicate checks do not pull every status.',
+      'List tasks in one project. Use status, q, limit and parents_only to avoid pulling the whole board.',
     defaultEnabled: true,
     sortOrder: 21,
   },
@@ -138,8 +138,7 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     key: 'get_task',
     group: 'tasks',
     displayName: 'Get task',
-    description:
-      'Fetch one task. Default include=plan (business + plan/code, no QA essay). Friendly IDs like #arc-1 do not need organization_id/project_id. include: summary | plan | qa | full.',
+    description: 'Fetch one task.',
     defaultEnabled: true,
     sortOrder: 22,
   },
@@ -148,7 +147,7 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     group: 'tasks',
     displayName: 'Create task',
     description:
-      'Create a task in a project. Pass project=ski (acronym) or skill (slug) instead of UUIDs. Optional parent_task_id creates a direct subtask.',
+      'Create a task in a project. Optional parent_task_id creates a direct subtask.',
     defaultEnabled: true,
     sortOrder: 23,
   },
@@ -157,7 +156,7 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     group: 'tasks',
     displayName: 'Move task',
     description:
-      'Change only a task board status. Prefer this over update_task for column moves. Friendly IDs like #arc-1 do not need organization_id/project_id. Response is a short ack.',
+      "Change only a task's board status. Prefer this over update_task for column moves.",
     defaultEnabled: true,
     sortOrder: 24,
   },
@@ -166,7 +165,7 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     group: 'tasks',
     displayName: 'Update task',
     description:
-      'Update task fields (title, descriptions, bug flag, checklist). Do not use this only to change status — use move_task. Default response is ack (id/title/status), not the full card.',
+      'Update task fields (title, descriptions, bug flag, checklist). To change only status use move_task.',
     defaultEnabled: true,
     sortOrder: 25,
   },
@@ -183,7 +182,7 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     group: 'tasks',
     displayName: 'List task comments',
     description:
-      'List comments on a task. Use only when is_bug is true or the user asked. Supports friendly task IDs.',
+      'List comments on a task. Use only when is_bug is true or the user asked.',
     defaultEnabled: true,
     sortOrder: 26,
   },
@@ -191,7 +190,7 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     key: 'add_task_comment',
     group: 'tasks',
     displayName: 'Add task comment',
-    description: 'Post a comment on a task. Supports friendly task IDs.',
+    description: 'Post a comment on a task.',
     defaultEnabled: true,
     sortOrder: 27,
   },
@@ -200,7 +199,7 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     group: 'tasks',
     displayName: 'List task evidence',
     description:
-      'List image/video evidence attachments on a task. Use only when is_bug is true or the user asked. Supports friendly task IDs.',
+      'List screenshot/clip evidence on a task. Console and failed HTTP are in list_task_logs. Use when is_bug is true or the user asked.',
     defaultEnabled: true,
     sortOrder: 28,
   },
@@ -209,7 +208,7 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     group: 'tasks',
     displayName: 'Download task evidence',
     description:
-      'Download one task evidence file. Images return as MCP image content for vision; non-images include base64.',
+      'Download one evidence file. Images return as viewable image content; videos return metadata only; other files include base64.',
     defaultEnabled: true,
     sortOrder: 29,
   },
@@ -218,7 +217,7 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     group: 'tasks',
     displayName: 'List task logs',
     description:
-      'List QA session log JSON files on a task. Supports friendly task IDs. Pass arc_todo_token on Grok HTTP calls.',
+      'List QA session logs on a task (console warnings/errors and failed HTTP, not screenshots). checklistItemId is set when scoped to a checklist step.',
     defaultEnabled: true,
     sortOrder: 30,
   },
@@ -227,7 +226,7 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     group: 'tasks',
     displayName: 'Download task logs',
     description:
-      'Download one QA session log as JSON text. Supports friendly task IDs. Pass arc_todo_token on Grok HTTP calls.',
+      'Download one QA session log: content.capture.events (kind console|network). Get log_id from list_task_logs. For screenshots/clips use download_task_evidence.',
     defaultEnabled: true,
     sortOrder: 31,
   },
@@ -236,7 +235,7 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     group: 'tasks',
     displayName: 'List task history',
     description:
-      'List field-change history for a task (title, description, dueDate, isBug, bugReason). Use only when is_bug is true or the user asked. Supports friendly task IDs.',
+      'List field-change history of a task (title, description, dueDate, isBug, bugReason). Use only when is_bug is true or the user asked.',
     defaultEnabled: true,
     sortOrder: 32,
   },
@@ -245,7 +244,7 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     group: 'tasks',
     displayName: 'Get task bug flag',
     description:
-      'Check whether a Grok bug-flag dossier already exists for this task. Returns { flag: null } when none. Admin analytics only; never shown on the board. Friendly IDs like #arc-296 work. Pass arc_todo_token on Grok HTTP calls.',
+      "Get a task's Grok bug-flag dossier; { flag: null } when none. Admin analytics only.",
     defaultEnabled: true,
     sortOrder: 33,
   },
@@ -254,7 +253,7 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     group: 'tasks',
     displayName: 'Create task bug flag',
     description:
-      'File a Grok bug-report dossier on a task (primary REAL_DEFECT | INSUFFICIENT_EVIDENCE; secondary regression, not_deployed, missing_evidence, missing_repro; motivo; evidence; task_score 1-10; flag_score 1-10). Stored for admin Analytics only. Friendly IDs like #arc-296. Pass arc_todo_token on Grok HTTP calls.',
+      'File a Grok bug-report dossier on a task. Stored for admin Analytics only.',
     defaultEnabled: true,
     sortOrder: 34,
   },
@@ -1053,7 +1052,7 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     group: 'design',
     displayName: 'List design pages',
     description:
-      'List the Design\'s pages (id, name, kind, version) without their content.',
+      'List page summaries: ids, version, timestamps, memberships, last agent edit and human review state. No filters = complete sync. Search covers page and folder names including descendants; ids within one filter are OR, filters combine with AND.',
     defaultEnabled: true,
     sortOrder: 202,
   },
@@ -1062,7 +1061,7 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     group: 'design',
     displayName: 'Get design page',
     description:
-      'Fetch one page with its element tree (doc) and current version. Node contract: a page doc is {schema:1, nodes:[...]}. Every node needs id, type (board, rect, ellipse, text, image, group), name, x, y, w, h, rotation, opacity (0-1), visible, locked, fill ({color:#RRGGBB, opacity}|null), stroke ({color, width, style:solid|dashed}|null) and radius; on add the server fills missing base fields and ids. Only board and group hold children. Text needs text:{content, fontFamily, fontSize, fontWeight, lineHeight, letterSpacing, align, color, autoSize}; image needs image:{assetId, fit, position?}. Optional paint: gradient, boxShadow, blend (mix-blend-mode), filter, backdropFilter, clipPath, matrix [a,b,c,d], isolate. Optional text: italic, decoration {line, color?, style?, thickness?, offset?}, shadow, outline, features, variation, align justify, and runs [{text, ...style}] whose text joined equals content and restyles its parts. Update a field to null to clear it. Fonts: Figtree, Newsreader, System UI, Serif, Monospace, or any family added with upload_design_font. Writes need the page\'s current version and are rejected as a conflict if a person saved newer; a bad layer changes nothing.',
+      "Fetch one page's full element tree (doc) and version. Large: prefer get_design_outline. Node shape is described in apply_design_ops.",
     defaultEnabled: true,
     sortOrder: 203,
   },
@@ -1206,7 +1205,7 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     group: 'design',
     displayName: 'Pair with design review',
     description:
-      'Join a designer\'s private Review session with the single-use code they show in the Design editor. Returns session_id and page. Then poll get_design_review_requests and answer with propose_design_review.',
+      "Join a designer's Review session with the single-use code from the Design editor. Covers every page of the design. Then wait with get_design_review_requests(wait=20) and answer with propose_design_review.",
     defaultEnabled: true,
     sortOrder: 218,
   },
@@ -1215,7 +1214,7 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     group: 'design',
     displayName: 'Get design review requests',
     description:
-      'Pull the designer\'s pending requests (pinned layers, notes, page version) for a paired review session. Pass after=<last seq handled>. A 410 means the designer disconnected.',
+      "Pull the designer's requests (page, version, pinned layers, notes) and events saying which proposals were accepted or rejected. Pass after=<last cursor>. wait=<1-20> holds the call until something arrives; do not poll in a loop. 410 = designer disconnected.",
     defaultEnabled: true,
     sortOrder: 219,
   },
@@ -1224,9 +1223,18 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     group: 'design',
     displayName: 'Propose design change',
     description:
-      'Send a temporary proposal to the paired designer. It is validated against the current page but never saved; the designer previews, compares and accepts it. A stale base_version is a conflict. Node contract: a page doc is {schema:1, nodes:[...]}. Every node needs id, type (board, rect, ellipse, text, image, group), name, x, y, w, h, rotation, opacity (0-1), visible, locked, fill ({color:#RRGGBB, opacity}|null), stroke ({color, width, style:solid|dashed}|null) and radius; on add the server fills missing base fields and ids. Only board and group hold children. Text needs text:{content, fontFamily, fontSize, fontWeight, lineHeight, letterSpacing, align, color, autoSize}; image needs image:{assetId, fit, position?}. Optional paint: gradient, boxShadow, blend (mix-blend-mode), filter, backdropFilter, clipPath, matrix [a,b,c,d], isolate. Optional text: italic, decoration {line, color?, style?, thickness?, offset?}, shadow, outline, features, variation, align justify, and runs [{text, ...style}] whose text joined equals content and restyles its parts. Update a field to null to clear it. Fonts: Figtree, Newsreader, System UI, Serif, Monospace, or any family added with upload_design_font. Writes need the page\'s current version and are rejected as a conflict if a person saved newer; a bad layer changes nothing.',
+      'Send a temporary proposal to the paired designer, on page_id or else the page of request_id. Validated but never saved; the designer previews and accepts it. A stale base_version is a conflict. Nodes follow the apply_design_ops contract.',
     defaultEnabled: true,
     sortOrder: 220,
+  },
+  {
+    key: 'set_design_review_status',
+    group: 'design',
+    displayName: 'Set design review status',
+    description:
+      'Tell the paired designer your state: working while you handle a request, idle when done, with an optional message such as progress or a question for them.',
+    defaultEnabled: true,
+    sortOrder: 217,
   },
   {
     key: 'disconnect_design_review',
@@ -1251,7 +1259,7 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     group: 'design',
     displayName: 'Update design organization',
     description:
-      'Create a folder with name and optional parent_id. Rename, move or delete by folder_id. Move with parent_id (null for root) and optional before_folder_id. Deletion promotes contents. Create tags with name and #RRGGBB color, update or delete by tag_id. organize_pages takes page_ids and changes only supplied folder_id (null for root), before_page_id (null to append), or tag/task additions and removals. Returns folders, tags and pages.',
+      'Manage Design folders and tags, and file pages. Deleting a folder promotes its contents. organize_pages changes only the fields you pass for page_ids. Returns folders, tags and pages.',
     defaultEnabled: true,
     sortOrder: 223,
   },
