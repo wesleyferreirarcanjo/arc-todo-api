@@ -44,12 +44,12 @@ export class CloudService {
     );
   }
 
-  proxyStatus(actor: string, source: CloudSource, serverId: string) {
+  proxyStatus(actor: string, source: CloudSource, serverId: string, inspect = false) {
     return this.call(
       actor,
       source,
       'GET',
-      `/v1/servers/${encodeURIComponent(serverId)}/proxy`,
+      `/v1/servers/${encodeURIComponent(serverId)}/proxy${inspect ? '?inspect=true' : ''}`,
     );
   }
 

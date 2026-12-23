@@ -63,6 +63,7 @@ export class CloudController {
   }
 
   @Post('servers/:id/proxy')
+  @HttpCode(202)
   installProxy(
     @Req() req: AuthRequest,
     @Param('id', ParseUUIDPipe) id: string,
@@ -74,13 +75,15 @@ export class CloudController {
   @Get('servers/:id/proxy')
   proxyStatus(
     @Req() req: AuthRequest,
+    @Query('inspect') inspect: string | undefined,
     @Param('id', ParseUUIDPipe) id: string,
     @Headers('x-arc-source') source?: string,
   ) {
-    return this.cloud.proxyStatus(req.user.id, cloudSource(source), id);
+    return this.cloud.proxyStatus(req.user.id, cloudSource(source), id, inspect === 'true');
   }
 
   @Post('servers/:id/proxy/rollback')
+  @HttpCode(202)
   rollbackProxy(
     @Req() req: AuthRequest,
     @Param('id', ParseUUIDPipe) id: string,
