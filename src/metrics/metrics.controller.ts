@@ -17,7 +17,7 @@ import { AdminGuard } from '../projects/admin.guard';
 import { AppSeriesQueryDto } from './dto/app-series.dto';
 import { CreateAgentTokenDto } from './dto/create-agent-token.dto';
 import { CreateAppTokenDto } from './dto/create-app-token.dto';
-import { MetricsWindowDto } from './dto/metrics-window.dto';
+import { MetricsWindowDto, WorkloadQuery } from './dto/metrics-window.dto';
 import { MetricsService } from './metrics.service';
 
 @Controller('metrics')
@@ -36,6 +36,11 @@ export class MetricsController {
     @Query() query: MetricsWindowDto,
   ) {
     return this.metrics.getServerResources(serverId, query.window);
+  }
+
+  @Get('servers/:serverId/workload')
+  workload(@Param('serverId', ParseUUIDPipe) id: string, @Query() q: WorkloadQuery) {
+    return this.metrics.workload(id, q.window, q.workload);
   }
 
   @Get('servers/:serverId/series')

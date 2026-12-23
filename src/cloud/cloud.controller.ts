@@ -21,6 +21,8 @@ import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AdminGuard } from '../projects/admin.guard';
 import { CloudService, type CloudSource } from './cloud.service';
 
+import { FleetService, FleetWindow } from './fleet';
+
 interface AuthRequest extends Request {
   user: { id: string; username: string };
 }
@@ -28,7 +30,27 @@ interface AuthRequest extends Request {
 @Controller('cloud')
 @UseGuards(JwtAuthGuard, AdminGuard)
 export class CloudController {
-  constructor(private readonly cloud: CloudService) {}
+  constructor(private readonly cloud: CloudService, private readonly fleet: FleetService) {}
+
+  @Get('fleet')
+  readFleet(@Req() req: AuthRequest, @Query() query: FleetWindow,
+            @Headers('x-arc-source') source?: string) {
+    return this.fleet.read(req.user.id, cloudSource(source), query.window);
+  }
+
+  @Put('servers/:id/telemetry')
+  @HttpCode(204)
+  linkServer(@Req() req: AuthRequest, @Param('id', ParseUUIDPipe) id: string,
+             @Body() body: Record<string, unknown>, @Headers('x-arc-source') source?: string) {
+    return this.cloud.bindTelemetry(req.user.id, cloudSource(source), 'servers', id, body);
+  }
+
+  @Put('apps/:id/telemetry')
+  @HttpCode(204)
+  linkApp(@Req() req: AuthRequest, @Param('id', ParseUUIDPipe) id: string,
+          @Body() body: Record<string, unknown>, @Headers('x-arc-source') source?: string) {
+    return this.cloud.bindTelemetry(req.user.id, cloudSource(source), 'apps', id, body);
+  }
 
   @Get('servers')
   listServers(@Req() req: AuthRequest, @Headers('x-arc-source') source?: string) {

@@ -30,6 +30,10 @@ const EXPLAIN_LINE_CHARS = 500;
 export class ObserverService {
   constructor(private readonly config: ConfigService) {}
 
+  fleet(ids: string[], window: string) {
+    return this.call('POST', '/v1/fleet?window=' + encodeURIComponent(window), ids);
+  }
+
   listServers() {
     return this.call('GET', '/v1/servers');
   }
@@ -151,6 +155,7 @@ export class ObserverService {
     let response: Response;
     try {
       response = await fetch(`${base}${path}`, {
+        signal: AbortSignal.timeout(10_000),
         method,
         headers: {
           Authorization: `Bearer ${token}`,
@@ -186,6 +191,10 @@ function toQueryString(query: SearchLogsDto): string {
   const params = new URLSearchParams();
   const map: Record<string, string | undefined> = {
     server: query.server,
+    workload: query.workload,
+    deployment: query.deployment,
+    beforeId: query.beforeId,
+    afterId: query.afterId,
     app: query.app,
     q: query.q,
     level: query.level,
