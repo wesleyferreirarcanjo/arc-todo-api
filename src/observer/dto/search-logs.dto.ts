@@ -1,4 +1,4 @@
-import { IsIn, IsOptional, IsString, Matches, MaxLength } from 'class-validator';
+import { IsIn, IsUUID, IsOptional, IsString, Matches, MaxLength } from 'class-validator';
 
 export const LOG_LEVELS = ['trace', 'debug', 'info', 'warn', 'error'] as const;
 
@@ -16,6 +16,23 @@ export class SearchLogsDto {
   @IsString()
   @MaxLength(120)
   app?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(256)
+  workload?: string;
+
+  @IsOptional()
+  @IsUUID()
+  deployment?: string;
+
+  @IsOptional()
+  @Matches(/^\d{1,19}$/)
+  beforeId?: string;
+
+  @IsOptional()
+  @Matches(/^\d{1,19}$/)
+  afterId?: string;
 
   /** Free-text substring filter. */
   @IsOptional()

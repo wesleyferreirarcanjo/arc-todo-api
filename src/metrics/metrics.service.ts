@@ -7,6 +7,10 @@ import type { MetricsWindow } from './dto/metrics-window.dto';
 export class MetricsService {
   constructor(private readonly config: ConfigService) {}
 
+  fleet(ids: string[], window: string) {
+    return this.call('POST', '/v1/fleet?window=' + encodeURIComponent(window), ids);
+  }
+
   listServers() {
     return this.call('GET', '/v1/servers');
   }
@@ -16,6 +20,11 @@ export class MetricsService {
       'GET',
       `/v1/servers/${encodeURIComponent(serverId)}/resources?window=${window}`,
     );
+  }
+
+  workload(id: string, window: MetricsWindow, workload: string) {
+    const params = new URLSearchParams({ window, workload });
+    return this.call('GET', '/v1/servers/' + id + '/workload?' + params);
   }
 
   getServerSeries(serverId: string, window: MetricsWindow) {
@@ -73,6 +82,7 @@ export class MetricsService {
     let response: Response;
     try {
       response = await fetch(`${base}${path}`, {
+        signal: AbortSignal.timeout(10_000),
         method,
         headers: {
           Authorization: `Bearer ${token}`,

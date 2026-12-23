@@ -9,6 +9,15 @@ export type CloudSource = 'ui' | 'mcp';
 export class CloudService {
   constructor(private readonly config: ConfigService) {}
 
+  inventory(actor: string, source: CloudSource) {
+    return this.call(actor, source, 'GET', '/v1/fleet');
+  }
+
+  bindTelemetry(actor: string, source: CloudSource, kind: 'servers' | 'apps', id: string,
+                body: Record<string, unknown>) {
+    return this.call(actor, source, 'PUT', '/v1/' + kind + '/' + id + '/telemetry', body);
+  }
+
   listServers(actor: string, source: CloudSource) {
     return this.call(actor, source, 'GET', '/v1/servers');
   }
