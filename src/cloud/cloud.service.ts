@@ -114,6 +114,10 @@ export class CloudService {
     return this.call(actor, source, 'PUT', `${this.appPath(appId)}/env`, { env });
   }
 
+  patchEnv(actor: string, source: CloudSource, appId: string, body: Record<string, unknown>) {
+    return this.call(actor, source, 'PATCH', `${this.appPath(appId)}/env`, body);
+  }
+
   getEnv(actor: string, source: CloudSource, appId: string, reveal: boolean) {
     const query = reveal ? '?reveal=true' : '';
     return this.call(actor, source, 'GET', `${this.appPath(appId)}/env${query}`);

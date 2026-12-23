@@ -169,6 +169,16 @@ export class CloudController {
     return this.cloud.setEnv(req.user.id, cloudSource(source), id, body.env ?? {});
   }
 
+  @Patch('apps/:id/env')
+  patchEnv(
+    @Req() req: AuthRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: Record<string, unknown>,
+    @Headers('x-arc-source') source?: string,
+  ) {
+    return this.cloud.patchEnv(req.user.id, cloudSource(source), id, body);
+  }
+
   @Get('apps/:id/env')
   getEnv(
     @Req() req: AuthRequest,
