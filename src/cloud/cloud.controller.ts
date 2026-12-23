@@ -121,6 +121,21 @@ export class CloudController {
     return this.cloud.listApps(req.user.id, cloudSource(source), serverId);
   }
 
+  @Post('uploads')
+  upload(@Req() req: AuthRequest, @Headers('x-arc-source') source?: string) {
+    return this.cloud.upload(req.user.id, cloudSource(source), req);
+  }
+
+  @Post('apps/:id/plan')
+  preview(
+    @Req() req: AuthRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: { ref?: string },
+    @Headers('x-arc-source') source?: string,
+  ) {
+    return this.cloud.preview(req.user.id, cloudSource(source), id, body);
+  }
+
   @Post('apps')
   createApp(
     @Req() req: AuthRequest,
@@ -297,10 +312,10 @@ export class CloudController {
   buildDeploy(
     @Req() req: AuthRequest,
     @Param('id', ParseUUIDPipe) id: string,
-    @Body() body: { ref?: string },
+    @Body() body: { ref?: string; archiveId?: string },
     @Headers('x-arc-source') source?: string,
   ) {
-    return this.cloud.buildDeploy(req.user.id, cloudSource(source), id, body?.ref);
+    return this.cloud.buildDeploy(req.user.id, cloudSource(source), id, body?.ref, body?.archiveId);
   }
 
   @Post('apps/:id/deploy-key')
