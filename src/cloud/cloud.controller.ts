@@ -312,10 +312,12 @@ export class CloudController {
   buildDeploy(
     @Req() req: AuthRequest,
     @Param('id', ParseUUIDPipe) id: string,
-    @Body() body: { ref?: string; archiveId?: string },
+    @Body() body: { ref?: string; archiveId?: string; previewKey?: string },
     @Headers('x-arc-source') source?: string,
   ) {
-    return this.cloud.buildDeploy(req.user.id, cloudSource(source), id, body?.ref, body?.archiveId);
+    return this.cloud.buildDeploy(
+      req.user.id, cloudSource(source), id, body?.ref, body?.archiveId, body?.previewKey,
+    );
   }
 
   @Post('apps/:id/deploy-key')

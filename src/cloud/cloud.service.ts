@@ -191,13 +191,20 @@ export class CloudService {
     return this.call(actor, source, 'PUT', `${this.appPath(appId)}/registry`, body);
   }
 
-  buildDeploy(actor: string, source: CloudSource, appId: string, ref?: string, archiveId?: string) {
+  buildDeploy(
+    actor: string,
+    source: CloudSource,
+    appId: string,
+    ref?: string,
+    archiveId?: string,
+    previewKey?: string,
+  ) {
     return this.call(
       actor,
       source,
       'POST',
       `${this.appPath(appId)}/build-deploy`,
-      { ref, archiveId },
+      { ref, archiveId, previewKey },
     );
   }
 
