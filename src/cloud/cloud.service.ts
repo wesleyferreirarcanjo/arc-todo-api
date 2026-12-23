@@ -98,6 +98,17 @@ export class CloudService {
     return this.call(actor, source, 'GET', `/v1/apps${query}`);
   }
 
+  upload(actor: string, source: CloudSource, request: import('express').Request) {
+    if (!request.is('application/octet-stream')) {
+      throw new HttpException('Send a ZIP or tar.gz as application/octet-stream.', 415);
+    }
+    return this.call(actor, source, 'POST', '/v1/uploads', undefined, request);
+  }
+
+  preview(actor: string, source: CloudSource, id: string, body: { ref?: string }) {
+    return this.call(actor, source, 'POST', this.appPath(id) + '/plan', body);
+  }
+
   createApp(actor: string, source: CloudSource, body: Record<string, unknown>) {
     return this.call(actor, source, 'POST', '/v1/apps', body);
   }
@@ -193,13 +204,20 @@ export class CloudService {
     return this.call(actor, source, 'PUT', `${this.appPath(appId)}/registry`, body);
   }
 
-  buildDeploy(actor: string, source: CloudSource, appId: string, ref?: string) {
+  buildDeploy(
+    actor: string,
+    source: CloudSource,
+    appId: string,
+    ref?: string,
+    archiveId?: string,
+    previewKey?: string,
+  ) {
     return this.call(
       actor,
       source,
       'POST',
       `${this.appPath(appId)}/build-deploy`,
-      ref ? { ref } : {},
+      { ref, archiveId, previewKey },
     );
   }
 
@@ -338,6 +356,7 @@ export class CloudService {
     method: string,
     path: string,
     body?: unknown,
+    upload?: import('express').Request,
   ): Promise<unknown> {
     const base = this.config.get<string>('ARC_CLOUD_URL')?.replace(/\/$/, '');
     const token = this.config.get<string>('ARC_CLOUD_TOKEN');
@@ -359,8 +378,10 @@ export class CloudService {
           'X-Arc-Actor': actor,
           'X-Arc-Source': source,
           ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+          ...(upload ? { 'Content-Type': 'application/octet-stream' } : {}),
         },
-        body: body === undefined ? undefined : JSON.stringify(body),
+        ...(upload ? { duplex: 'half' } : {}),
+        body: upload ? (upload as unknown as BodyInit) : JSON.stringify(body),
       });
     } catch (e) {
       const timedOut = e instanceof Error && e.name === 'TimeoutError';
@@ -376,7 +397,7 @@ export class CloudService {
     if (response.status === 404) {
       throw appError('CLOUD_NOT_FOUND');
     }
-    if (response.status === 400 || response.status === 409) {
+    if ([400, 409, 413].includes(response.status)) {
       const message =
         (await readServiceMessage(response)) ??
         (response.status === 409 ? 'Conflict' : 'Bad Request');
