@@ -264,6 +264,14 @@ export class CloudService {
   // Panel import — Coolify / Easypanel (read-only upstream, draft apps)
   // ------------------------------------------------------------------
 
+  retirement(actor: string, source: CloudSource, serverId: string) {
+    return this.call(actor, source, 'GET', `/v1/servers/${encodeURIComponent(serverId)}/retirement`);
+  }
+
+  migration(actor: string, source: CloudSource, appId: string, body?: Record<string, unknown>) {
+    return this.call(actor, source, body ? 'POST' : 'GET', `${this.appPath(appId)}/migration`, body);
+  }
+
   listPanels(actor: string, source: CloudSource) {
     return this.call(actor, source, 'GET', '/v1/panels');
   }

@@ -400,6 +400,35 @@ export class CloudController {
   // Panel import — read-only Coolify/Easypanel reads, draft apps.
   // ------------------------------------------------------------------
 
+  @Get('servers/:id/retirement')
+  retirement(
+    @Req() req: AuthRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Headers('x-arc-source') source?: string,
+  ) {
+    return this.cloud.retirement(req.user.id, cloudSource(source), id);
+  }
+
+  @Get('apps/:id/migration')
+  migration(
+    @Req() req: AuthRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Headers('x-arc-source') source?: string,
+  ) {
+    return this.cloud.migration(req.user.id, cloudSource(source), id);
+  }
+
+  @Post('apps/:id/migration')
+  @HttpCode(200)
+  migrate(
+    @Req() req: AuthRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: Record<string, unknown>,
+    @Headers('x-arc-source') source?: string,
+  ) {
+    return this.cloud.migration(req.user.id, cloudSource(source), id, body ?? {});
+  }
+
   @Get('panels')
   listPanels(@Req() req: AuthRequest, @Headers('x-arc-source') source?: string) {
     return this.cloud.listPanels(req.user.id, cloudSource(source));
