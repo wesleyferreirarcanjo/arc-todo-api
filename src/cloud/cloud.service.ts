@@ -94,7 +94,7 @@ export class CloudService {
   // ------------------------------------------------------------------
 
   listApps(actor: string, source: CloudSource, serverId?: string) {
-    const query = serverId ? `?server_id=${encodeURIComponent(serverId)}` : '';
+    const query = serverId ? `?serverId=${encodeURIComponent(serverId)}` : '';
     return this.call(actor, source, 'GET', `/v1/apps${query}`);
   }
 

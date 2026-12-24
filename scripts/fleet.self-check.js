@@ -1,5 +1,11 @@
 const assert = require('node:assert/strict');
 const { joinFleet } = require('../dist/cloud/fleet');
+const { CloudService } = require('../dist/cloud/cloud.service');
+
+const cloud = new CloudService();
+cloud.call = (_actor, _source, _method, path) => path;
+assert.equal(cloud.listApps('admin', 'mcp', 'main'), '/v1/apps?serverId=main');
+assert.equal(cloud.listApps('admin', 'ui'), '/v1/apps');
 
 const key = 'arc:app';
 const servers = [1, 2].map(id => ({
