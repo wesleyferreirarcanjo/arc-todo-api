@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
-import { IsNull, Repository } from 'typeorm';
+import { IsNull, LessThan, Repository } from 'typeorm';
 import { ControlSession } from '../control/control-session.entity';
 import { ControlToolCall } from '../control/control-tool-call.entity';
 import { Machine } from '../control/machine.entity';
@@ -234,7 +234,18 @@ export class DevicesService {
     const active = await this.sessions.findOne({
       where: { machineId: device!.id, closedAt: IsNull() },
     });
-    if (active) throw appError('CONTROL_SESSION_CONFLICT');
+    if (active) {
+      const cutoff = new Date(Date.now() - idleMsForKind('windows'));
+      if (device!.kind !== 'windows' || active.lastActivityAt >= cutoff) {
+        throw appError('CONTROL_SESSION_CONFLICT');
+      }
+      // A restarted relay lost its session handle. Recheck freshness atomically.
+      const expired = await this.sessions.update(
+        { id: active.id, closedAt: IsNull(), lastActivityAt: LessThan(cutoff) },
+        { closedAt: new Date(), closeReason: 'idle' },
+      );
+      if (!expired.affected) throw appError('CONTROL_SESSION_CONFLICT');
+    }
     try {
       const row = await this.sessions.save(
         this.sessions.create({
