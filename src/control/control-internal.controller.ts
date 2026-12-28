@@ -1,4 +1,4 @@
-import { Body, Controller, Post, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Post, UseGuards, ValidationPipe } from '@nestjs/common';
 import { ControlInternalGuard } from './control-internal.guard';
 import { ControlService } from './control.service';
 import { InternalMachineAuthenticateDto } from './dto/internal-machine-authenticate.dto';
@@ -8,6 +8,7 @@ import { InternalSessionOpenDto } from './dto/internal-session-open.dto';
 import { InternalSessionTouchDto } from './dto/internal-session-touch.dto';
 import { InternalToolCallDto } from './dto/internal-tool-call.dto';
 import { UsageUploadDto } from './dto/usage-upload.dto';
+import { windowsUsage } from './dto/windows-usage.dto';
 
 /**
  * Windows alias onto the shared device model (`kind=windows`). Session,
@@ -51,7 +52,13 @@ export class ControlInternalController {
   }
 
   @Post('usage')
-  recordUsage(@Body() dto: UsageUploadDto) {
-    return this.control.recordUsageInternal(dto);
+  async recordUsage(@Body() dto: Record<string, unknown>) {
+    if (!dto || typeof dto !== 'object' || Array.isArray(dto)) throw new BadRequestException();
+    if (dto.source === 'arc-windows' || 'machineId' in dto) {
+      return this.control.recordWindowsUsage(windowsUsage(dto));
+    }
+    const legacy = await new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true })
+      .transform(dto, { type: 'body', metatype: UsageUploadDto });
+    return this.control.recordUsageInternal(legacy);
   }
 }

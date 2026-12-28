@@ -1,8 +1,9 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger } from '@nestjs/common';
+import { isDeepStrictEqual } from 'node:util';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomBytes } from 'crypto';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, IsNull, Repository } from 'typeorm';
 import { sha256Hex, inspectCode, pkceMatches } from '../auth/desktop-auth.util';
 import { DevicesService } from '../devices/devices.service';
 import {
@@ -141,7 +142,10 @@ export class ControlService {
   async listUsage(machineId: string, userId: string) {
     await this.ownedMachine(machineId, userId);
     const rows = await this.usage.find({
-      where: { machineId },
+      where: [
+        { machineId, arcTodoUserId: userId, recordKind: IsNull() },
+        { machineId, arcTodoUserId: userId, recordKind: 'turn' },
+      ],
       order: { createdAt: 'DESC' },
       take: TOOL_CALL_LIMIT,
     });
@@ -150,6 +154,7 @@ export class ControlService {
 
   /** Owner JWT usage upload for Arc IDE (#ard-295) — caller must match. */
   reportUsage(userId: string, dto: UsageUploadDto) {
+    if (dto.source.trim().toLowerCase() === 'arc-windows') throw new BadRequestException();
     return this.insertUsage(dto, userId);
   }
 
@@ -395,8 +400,36 @@ export class ControlService {
     }
   }
 
-  recordUsageInternal(dto: UsageUploadDto) {
-    return this.insertUsage(dto);
+  async recordUsageInternal(dto: UsageUploadDto) {
+    return { ...await this.insertUsage(dto), turnId: dto.turnId };
+  }
+
+  recordWindowsUsage(row: Omit<TokenUsage, 'id' | 'createdAt'>) {
+    return this.dataSource.transaction(async manager => {
+      const { machineId, arcTodoUserId, controlSessionId, turnId } = row;
+      const machine = await manager.findOne(Machine, {
+        where: { id: machineId!, ownerUserId: arcTodoUserId, kind: 'windows', revokedAt: IsNull() },
+        lock: { mode: 'pessimistic_read' },
+      });
+      if (!machine) throw appError('CONTROL_NOT_FOUND');
+      if (controlSessionId && !await manager.findOne(ControlSession, {
+        where: { id: controlSessionId, machineId: machine.id, callerUserId: arcTodoUserId },
+        lock: { mode: 'pessimistic_read' },
+      })) throw appError('CONTROL_SESSION_NOT_FOUND');
+
+      // ON CONFLICT waits for a competing insert. Read the winner in a fresh
+      // statement so only an identical replay is acknowledged.
+      const result = await manager.createQueryBuilder().insert().into(TokenUsage)
+        .values({ ...row }).orIgnore().returning('id').execute();
+      if (result.raw.length) return { inserted: true, turnId };
+      const stored = await manager.findOneBy(TokenUsage, { turnId });
+      if (!stored || (Object.keys(row) as (keyof typeof row)[]).some(key => {
+        if ((key === 'costDelta' || key === 'estimatedCostUsd') &&
+            stored[key] != null && row[key] != null) return Number(stored[key]) !== Number(row[key]);
+        return !isDeepStrictEqual(stored[key], row[key]);
+      })) throw new ConflictException();
+      return { inserted: false, turnId };
+    });
   }
 
   // ----- internals -----
