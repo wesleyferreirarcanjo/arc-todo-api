@@ -27,11 +27,12 @@ const fields: Record<keyof WindowsRow, Check> = {
   ...money, machineId: uuid, arcTodoUserId: uuid, source: oneOf('arc-windows'),
   turnId: uuid, sessionId: uuid, controlSessionId: uuid, runId: uuid, actionId: uuid,
   workerId: worker, parentWorkerId: worker, role: oneOf('manager','worker','observer','child'),
+  executionOrigin: oneOf('acp','terminal'), counterBasis: oneOf('turn','cumulative','mixed'),
   sessionKind: oneOf('voice','remote'), recordKind: oneOf('turn','summary'),
   occurredAt: v => typeof v === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(v)
     && Number.isFinite(Date.parse(v)) && new Date(v).toISOString() === v,
   outcome: oneOf('completed','failed','cancelled','interrupted'),
-  errorCode: oneOf('acp','cancelled','interrupted','session','tool','playback'),
+  errorCode: oneOf('acp','terminal','cancelled','interrupted','session','tool','playback'),
   provider: oneOf('claude','codex','antigravity'),
   model: oneOf('gpt-6-luna','gpt-6.1-terra','claude-haiku-5-5','claude-sonnet-5-6','helium'),
   effort: oneOf('low','medium'), category: oneOf('mixed'),
@@ -70,6 +71,7 @@ export function windowsUsage(dto: Record<string, unknown>): WindowsRow {
   if (!row.sessionId || !row.sessionKind || !row.recordKind ||
       (!legacy && (!row.occurredAt || !row.outcome || row.retryCount === null)) ||
       (row.sessionKind === 'voice' ? row.controlSessionId !== null : row.sessionId !== row.controlSessionId) ||
+      (summary && (row.executionOrigin !== null || row.counterBasis !== null)) ||
       (summary && (row.durationMs === null || Object.keys(money).some(key => row[key] !== null))) ||
       ['attemptCount','errorCount','actionCount'].some(key => (row[key] !== null) !== summary) ||
       (row.costDelta === null) !== (row.costCurrency === null) ||

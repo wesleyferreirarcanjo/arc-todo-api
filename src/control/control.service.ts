@@ -141,15 +141,34 @@ export class ControlService {
 
   async listUsage(machineId: string, userId: string) {
     await this.ownedMachine(machineId, userId);
-    const rows = await this.usage.find({
-      where: [
-        { machineId, arcTodoUserId: userId, recordKind: IsNull() },
-        { machineId, arcTodoUserId: userId, recordKind: 'turn' },
-      ],
-      order: { createdAt: 'DESC' },
-      take: TOOL_CALL_LIMIT,
-    });
-    return rows.map((row) => this.serializeUsage(row));
+    // Window sums precede the page limit. Cache and reasoning counters are subsets.
+    const session = 'u.source, u.session_kind, COALESCE(u.session_id::text, u.control_session_id::text, u.turn_id)';
+    const totals = (partition: string) => {
+      const over = `OVER (PARTITION BY ${partition})`;
+      return `json_build_object(
+        'turns', count(*) ${over},
+        'inputTokens', sum(u.reported_input_tokens) ${over},
+        'outputTokens', sum(u.reported_output_tokens) ${over},
+        'reportedUsd', sum(u.cost_delta) FILTER (WHERE u.cost_currency = 'USD' AND u.cost_provenance = 'reported') ${over},
+        'estimatedUsd', sum(CASE
+          WHEN u.cost_currency = 'USD' AND u.cost_provenance = 'reported' THEN NULL
+          WHEN u.cost_currency = 'USD' AND u.cost_provenance = 'estimated' THEN u.cost_delta
+          ELSE u.estimated_cost_usd END) ${over},
+        'incomplete', bool_or(u.complete IS NOT TRUE OR u.execution_origin IS NULL
+          OR u.reported_input_tokens IS NULL OR u.reported_output_tokens IS NULL
+          OR u.cost_currency IS DISTINCT FROM 'USD' OR u.cost_provenance IS DISTINCT FROM 'reported') ${over}
+      )`;
+    };
+    const { entities, raw } = await this.usage.createQueryBuilder('u')
+      .where('u.machine_id = :machineId AND u.arc_todo_user_id = :userId', { machineId, userId })
+      .andWhere("(u.record_kind IS NULL OR u.record_kind = 'turn')")
+      .addSelect(totals(session), 'sessionTotals')
+      .addSelect(totals(session + ', u.run_id, u.worker_id, u.provider, u.model, u.execution_origin'), 'groupTotals')
+      .orderBy('u.created_at', 'DESC').addOrderBy('u.id', 'DESC')
+      .take(TOOL_CALL_LIMIT).getRawAndEntities();
+    return entities.map((row, i) => ({
+      ...this.serializeUsage(row), sessionTotals: raw[i].sessionTotals, groupTotals: raw[i].groupTotals,
+    }));
   }
 
   /** Owner JWT usage upload for Arc IDE (#ard-295) — caller must match. */
@@ -582,6 +601,27 @@ export class ControlService {
       id: row.id,
       turnId: row.turnId,
       controlSessionId: row.controlSessionId,
+      sessionId: row.sessionId,
+      sessionKind: row.sessionKind,
+      executionOrigin: row.executionOrigin,
+      counterBasis: row.counterBasis,
+      runId: row.runId,
+      workerId: row.workerId,
+      parentWorkerId: row.parentWorkerId,
+      actionId: row.actionId,
+      role: row.role,
+      provider: row.provider,
+      model: row.model,
+      outcome: row.outcome,
+      occurredAt: row.occurredAt?.toISOString() ?? null,
+      cachedInputTokens: row.cachedInputTokens,
+      cacheWriteTokens: row.cacheWriteTokens,
+      reasoningOutputTokens: row.reasoningOutputTokens,
+      costProvenance: row.costProvenance,
+      estimatedCostUsd: row.estimatedCostUsd != null ? Number(row.estimatedCostUsd) : null,
+      pricingVersion: row.pricingVersion,
+      pricingReason: row.pricingReason,
+      complete: row.complete,
       estimatedInputTokens: row.estimatedInputTokens,
       estimatedOutputTokens: row.estimatedOutputTokens,
       reportedInputTokens: row.reportedInputTokens,

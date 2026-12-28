@@ -1,3 +1,4 @@
+import { WindowsExecutionOrigin1790902127000 } from '../migrations/1790902127000-WindowsExecutionOrigin';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -26,6 +27,8 @@ withCluster(async (options: DataSourceOptions) => {
     await new DeviceIdeSource1790700000000().up(runner);
     const migration = new WindowsSessionMetrics1790902126000();
     await migration.up(runner);
+    const origin = new WindowsExecutionOrigin1790902127000();
+    await origin.up(runner);
     const machines = db.getRepository(Machine);
     const sessions = db.getRepository(ControlSession);
     const usage = db.getRepository(TokenUsage);
@@ -65,6 +68,9 @@ withCluster(async (options: DataSourceOptions) => {
       }
       const saved = await usage.findBy({ machineId: pc });
       assert.equal(saved.length,4);
+      for (const frame of frames) {
+        assert.equal(saved.find(r => r.turnId === frame.turnId)?.executionOrigin, frame.executionOrigin ?? null);
+      }
       assert.equal(saved.reduce((n,r) => n + Number(r.reportedInputTokens),0),6);
       await db.query('DELETE FROM users WHERE id=$1',[user]);
     }
@@ -103,12 +109,51 @@ withCluster(async (options: DataSourceOptions) => {
     assert.equal(rows.reduce((sum,r) => sum + Number(r.reportedInputTokens),0),18);
     assert.equal(rows.find(r => r.turnId === remote.turnId)?.estimatedCostUsd,null);
     assert(!JSON.stringify(rows).includes('PRIVATE_CANARY'));
+    const observed = { ...voice, turnId: randomUUID(), sessionId: randomUUID(), workerId: randomUUID(),
+      executionOrigin: 'acp', counterBasis: 'cumulative', reportedOutputTokens: 1,
+      cachedInputTokens: 4, estimatedOutputTokens: null, complete: true };
+    const terminal = { ...observed, workerId: randomUUID(), parentWorkerId: observed.workerId,
+      turnId: randomUUID(), executionOrigin: 'terminal', counterBasis: 'turn', outcome: 'cancelled',
+      reportedInputTokens: null, reportedOutputTokens: null, cachedInputTokens: null, complete: false,
+      costCurrency: null, costProvenance: null, costDelta: null, pricingVersion: null, estimatedCostUsd: null };
+    for (const dto of [observed, { ...observed, turnId: randomUUID() }, terminal]) {
+      assert.equal((await post(dto)).inserted, true);
+      assert.equal((await post(dto)).inserted, false);
+    }
+    await assert.rejects(post({ ...terminal, executionOrigin: 'shell' }), { status: 400 });
+    await assert.rejects(post({ ...terminal, executionOrigin: 'acp' }), { status: 409 });
+    await assert.rejects(service.listUsage(machineId, other), { status: 404 });
+    const list = await service.listUsage(machineId, owner);
+    assert.equal(list.length, 5);
+    assert.equal(list.find(r => r.turnId === remote.turnId)?.executionOrigin, null);
+    const sample = list.filter(r => r.sessionId === observed.sessionId);
+    assert.equal(sample.length, 3);
+    assert.equal(sample.filter(r => r.executionOrigin === 'acp').length, 2);
+    const cli = sample.find(r => r.executionOrigin === 'terminal')!;
+    assert.equal(cli.parentWorkerId, observed.workerId);
+    assert.equal(cli.costDelta, null);
+    assert.equal(cli.complete, false);
+    assert.equal(cli.outcome, 'cancelled');
+    assert.deepEqual(cli.sessionTotals, { turns: 3, inputTokens: 18, outputTokens: 2,
+      reportedUsd: 0.00000034, estimatedUsd: null, incomplete: true });
+    assert.equal(cli.groupTotals.inputTokens, null);
+    assert.equal(cli.groupTotals.turns, 1);
+    assert.equal(sample.find(r => r.turnId === observed.turnId)?.groupTotals.turns, 2);
+    const estimate = { ...observed, sessionId: randomUUID(), turnId: randomUUID(),
+      complete: false, costDelta: 0.05, costProvenance: 'estimated' };
+    await post(estimate);
+    const priced = (await service.listUsage(machineId, owner)).find(r => r.turnId === estimate.turnId)!;
+    assert.equal(priced.sessionTotals.reportedUsd, null);
+    assert.equal(priced.sessionTotals.estimatedUsd, 0.05);
+    assert.equal(priced.sessionTotals.incomplete, true);
     await machines.update(machineId,{ revokedAt: new Date() });
     await assert.rejects(post(voice), { status: 404 });
     const ide = { arcTodoUserId: owner, turnId: randomUUID(), source: 'arc-ide' };
     assert.deepEqual(await service.reportUsage(owner,ide),{ inserted: true });
     assert.deepEqual(await service.reportUsage(owner,ide),{ inserted: false });
     assert.throws(() => service.reportUsage(owner,remote), { status: 400 });
+    await origin.down(runner);
+    assert.equal(await runner.hasColumn('token_usage','execution_origin'),false);
     await migration.down(runner);
     assert.equal(await runner.hasColumn('token_usage','session_id'),false);
     assert.equal((await db.query('SELECT * FROM token_usage WHERE source = $1',['arc-ide'])).length,1);

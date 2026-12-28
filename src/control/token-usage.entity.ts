@@ -52,6 +52,12 @@ export class TokenUsage {
   @Column({ name: 'source' })
   source: string;
 
+  @Column({ name: 'execution_origin', type: 'varchar', nullable: true })
+  executionOrigin: 'acp' | 'terminal' | null;
+
+  @Column({ name: 'counter_basis', type: 'varchar', nullable: true })
+  counterBasis: 'turn' | 'cumulative' | 'mixed' | null;
+
   @Column({ name: 'session_id', type: 'uuid', nullable: true })
   sessionId: string | null;
 
