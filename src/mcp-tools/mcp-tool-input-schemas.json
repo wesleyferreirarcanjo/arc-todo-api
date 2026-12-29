@@ -7049,6 +7049,101 @@
     "title": "Export",
     "type": "object"
   },
+  "documentation_edit": {
+    "additionalProperties": false,
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Arc Todo JWT, only when the client cannot send an Authorization header",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "description": "Project UUID or unique acronym.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Project Id",
+        "type": "string"
+      },
+      "editionId": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+        "title": "Editionid",
+        "type": "string"
+      },
+      "revision": {
+        "minimum": 1,
+        "title": "Revision",
+        "type": "integer"
+      },
+      "requestId": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+        "title": "Requestid",
+        "type": "string"
+      },
+      "id": {
+        "pattern": "^[a-f0-9]{24}$",
+        "title": "Id",
+        "type": "string"
+      },
+      "title": {
+        "maxLength": 160,
+        "minLength": 1,
+        "title": "Title",
+        "type": "string"
+      },
+      "text": {
+        "maxLength": 50000,
+        "minLength": 1,
+        "title": "Text",
+        "type": "string"
+      },
+      "example": {
+        "maxLength": 3000,
+        "minLength": 1,
+        "title": "Example",
+        "type": "string"
+      },
+      "editSource": {
+        "const": "verbatim_user_edit",
+        "description": "Confirm that the user supplied the exact changes. Never attest to AI-written edits.",
+        "title": "Editsource",
+        "type": "string"
+      }
+    },
+    "required": [
+      "project_id",
+      "editionId",
+      "revision",
+      "requestId",
+      "id",
+      "title",
+      "text",
+      "example",
+      "editSource"
+    ],
+    "title": "Edit",
+    "type": "object"
+  },
   "tutorial_list": {
     "additionalProperties": false,
     "properties": {
@@ -8301,6 +8396,92 @@
       "view"
     ],
     "title": "Evidence",
+    "type": "object"
+  },
+  "design_audit_approval": {
+    "additionalProperties": false,
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Arc Todo JWT, only when the client cannot send an Authorization header",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "description": "Project UUID or unique acronym.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Project Id",
+        "type": "string"
+      },
+      "jobId": {
+        "format": "uuid",
+        "title": "Jobid",
+        "type": "string"
+      },
+      "unitId": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+        "title": "Unitid",
+        "type": "string"
+      },
+      "lease": {
+        "format": "uuid",
+        "title": "Lease",
+        "type": "string"
+      },
+      "environmentId": {
+        "format": "uuid",
+        "title": "Environmentid",
+        "type": "string"
+      },
+      "origin": {
+        "minLength": 1,
+        "title": "Origin",
+        "type": "string"
+      },
+      "persona": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+        "title": "Persona",
+        "type": "string"
+      },
+      "path": {
+        "maxLength": 240,
+        "pattern": "^/(?:[A-Za-z0-9_.~-][A-Za-z0-9_./~-]*)?$",
+        "title": "Path",
+        "type": "string"
+      }
+    },
+    "required": [
+      "project_id",
+      "jobId",
+      "unitId",
+      "lease",
+      "environmentId",
+      "origin",
+      "persona",
+      "path"
+    ],
+    "title": "Approval",
     "type": "object"
   },
   "design_audit_observe": {
