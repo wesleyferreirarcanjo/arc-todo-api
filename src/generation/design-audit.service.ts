@@ -22,7 +22,7 @@ interface Scope {
 interface Screen extends Pick<Scope, 'environmentId'|'origin'|'persona'|'theme'|'locale'> {
   path: string; state: string; width: number; height: number; imageWidth: number; imageHeight: number;
   sourceRef?: string; referenceRef?: string; referenceVersions: string[]; gaps: string[];
-  elements?: Probe['elements']; environmentHash: string; changed?: boolean;
+  reviewPolicy?: string; referenceDigest?: string; elements?: Probe['elements']; environmentHash: string; changed?: boolean;
 }
 interface Observation {
   elementKey: string; bounds: Bounds; category: string; rule: string; expected: string; observed: string;
@@ -147,7 +147,7 @@ export class DesignAuditService {
         let status: string = routeStatus(path, env.pages, !!sourceRef);
         if (status !== 'blocked' && gap) status = gap === 'skipped' ? 'skipped' : 'blocked';
         if (status === 'visited' && !resolved.has(sourceRef!)) status = 'blocked';
-        const screen: Screen = { environmentId,origin,persona,theme,locale,path,state,width,height,
+        const screen: Screen = { reviewPolicy,environmentId,origin,persona,theme,locale,path,state,width,height,
           imageWidth: width, imageHeight: height, environmentHash: env.hash, referenceVersions, gaps: [] };
         const unitId = 'audit.' + digest(screen);
         const expires = new Date(Date.now() + Math.min(30, env.policy.retentionDays) * 86400000);
@@ -178,6 +178,7 @@ export class DesignAuditService {
               screen.gaps.push('reference-size');
             } else {
               verifyImage(reference, screen.imageWidth, screen.imageHeight);
+              screen.referenceDigest = createHash('sha256').update(reference).digest('hex');
               screen.changed = !bytes.equals(reference);
             }
           } else screen.gaps.push('missing-reference');
@@ -302,6 +303,17 @@ export class DesignAuditService {
       [owner,project,JSON.stringify([{id:findingId}])]);
     if (!row || !await this.live([tx,owner,project],row,row.product)) throw new NotFoundException('Evidence unavailable.');
     return {auditId:row.audit_id,unitId:row.unit_id,screen:row.screen,finding:row.findings.find(f => f.id === findingId)!};
+  }
+
+  async verifyCorrection(tx: EntityManager, owner: string, project: string, findingId: string) {
+    const ctx: Context = [tx,owner,project];
+    const {screen,finding} = await this.finding(...ctx,findingId);
+    requireInput(screen.elements?.some(el => el.elementKey === finding.elementKey) &&
+      !screen.gaps.some(g => ['missing-dependency','vision-inconclusive','reference-size'].includes(g)));
+    // Existence in the resource catalog does not prove the private bytes are still readable.
+    await this.assets.read(...ctx,finding.overviewRef);
+    await this.assets.read(...ctx,finding.cropRef);
+    if (finding.referenceRef) await this.image(ctx,screen,true);
   }
 
   async findings(owner: string, project: string, body: Query) {

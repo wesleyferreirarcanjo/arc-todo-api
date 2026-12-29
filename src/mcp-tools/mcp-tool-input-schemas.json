@@ -8489,5 +8489,165 @@
     ],
     "title": "Observe",
     "type": "object"
+  },
+  "design_audit_create_tasks": {
+    "additionalProperties": false,
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Arc Todo JWT, only when the client cannot send an Authorization header",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "description": "Project UUID or unique acronym.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Project Id",
+        "type": "string"
+      },
+      "auditId": {
+        "format": "uuid",
+        "title": "Auditid",
+        "type": "string"
+      },
+      "findingIds": {
+        "items": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "maxItems": 100,
+        "minItems": 1,
+        "title": "Findingids",
+        "type": "array"
+      },
+      "requestId": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+        "title": "Requestid",
+        "type": "string"
+      },
+      "cursor": {
+        "anyOf": [
+          {
+            "pattern": "^[0-9]{1,4}$",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Cursor"
+      }
+    },
+    "required": [
+      "project_id",
+      "auditId",
+      "findingIds",
+      "requestId"
+    ],
+    "title": "CreateTasks",
+    "type": "object"
+  },
+  "design_audit_review": {
+    "additionalProperties": false,
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Arc Todo JWT, only when the client cannot send an Authorization header",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "description": "Project UUID or unique acronym.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Project Id",
+        "type": "string"
+      },
+      "findingId": {
+        "format": "uuid",
+        "title": "Findingid",
+        "type": "string"
+      },
+      "expectedRevision": {
+        "minimum": 1,
+        "title": "Expectedrevision",
+        "type": "integer"
+      },
+      "decision": {
+        "enum": [
+          "approve_correction",
+          "keep_intentional",
+          "ignore_occurrence",
+          "propose_rule"
+        ],
+        "title": "Decision",
+        "type": "string"
+      },
+      "scope": {
+        "enum": [
+          "component",
+          "occurrence"
+        ],
+        "title": "Scope",
+        "type": "string"
+      },
+      "requestId": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+        "title": "Requestid",
+        "type": "string"
+      }
+    },
+    "required": [
+      "project_id",
+      "findingId",
+      "expectedRevision",
+      "decision",
+      "scope",
+      "requestId"
+    ],
+    "title": "Review",
+    "type": "object"
   }
 }

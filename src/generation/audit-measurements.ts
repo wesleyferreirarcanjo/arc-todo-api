@@ -37,7 +37,8 @@ export function measure(probe: Probe, rules: Rule[]) {
   const flags: {elementKey: string; bounds: Bounds; category: string; rule: string; expected: string;
     observed: string; rationale: string}[] = [];
   for (const el of probe.elements) {
-    only(el, ['elementKey','role','bounds','target','styles']);
+    requireInput(el.variant === undefined || key(el.variant));
+    only(el, ['variant','elementKey','role','bounds','target','styles']);
     only(el.styles, properties);
     requireInput(key(el.elementKey) && !byKey.has(el.elementKey) && key(el.role) &&
       typeof el.target === 'string' && /^(document|control-(-1|\d{1,8}))$/.test(el.target) &&

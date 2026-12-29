@@ -196,6 +196,8 @@ export async function inspectAuditPage(page: Page, approval: {
       if (['auto','scroll'].includes(style.overflowY) && el.scrollHeight > el.clientHeight) gaps.add('scroll-region');
       const role = el.getAttribute('role') || el.localName;
       elements.push({
+        ...(el.dataset.variant && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$/.test(el.dataset.variant)
+          ? { variant: el.dataset.variant } : {}),
         elementKey: unique ? declared! : 'dom.' + path.reverse().join('.'),
         role: /^[a-z0-9-]{1,40}$/.test(role) ? role : 'element',
         target: el === document.body ? 'document' : 'control-' + controls.indexOf(el),

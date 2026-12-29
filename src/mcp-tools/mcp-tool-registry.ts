@@ -1610,6 +1610,22 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     defaultEnabled: true,
     sortOrder: 353,
   },
+  {
+    key: 'design_audit_create_tasks',
+    group: 'generation',
+    displayName: 'Design audit create_tasks',
+    description: 'Reconcile investigation tasks for a completed audit. Never execute these tasks.',
+    defaultEnabled: true,
+    sortOrder: 370,
+  },
+  {
+    key: 'design_audit_review',
+    group: 'generation',
+    displayName: 'Design audit review',
+    description: 'Only record an explicit human decision after showing current evidence and alternatives. Ignore is occurrence-only. Approval permits a separate scoped follow-up only. Never edit or publish rules.',
+    defaultEnabled: true,
+    sortOrder: 371,
+  },
 ];
 
 export const MCP_TOOL_GROUPS = [
