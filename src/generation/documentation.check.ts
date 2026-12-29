@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { crc32, deflateSync } from 'node:zlib';
 import { Chapter, gaps, selectChapters, checkRevision } from './documentation.entity';
-import { browserOptions, printHtml, renderPdf } from './pdf-render';
+import { browserOptions, formatText, printHtml, renderPdf } from './pdf-render';
 import { DocumentationService } from './documentation.service';
 
 async function check() {
@@ -38,6 +38,15 @@ async function check() {
   const html = printHtml(book);
   assert(!html.includes('private') && !html.includes('architecture') && !html.includes('<script>'));
   assert(html.includes('Sumário') && html.includes('&lt;script&gt;'));
+  assert.equal(formatText('## Start\n\n1. Run `npm ci`.\n2. Open <b>\n\n- One\n- Two'),
+    '<h3>Start</h3><ol start="1"><li>Run <code>npm ci</code>.</li><li>Open &lt;b&gt;</li></ol><ul><li>One</li><li>Two</li></ul>');
+  assert.equal(formatText('Who sees what\nOnly members.\n\nA full sentence.\nNext line.'),
+    '<h3>Who sees what</h3><p>Only members.</p><p>A full sentence.\nNext line.</p>');
+  assert.equal(formatText('Cards\n\nBug: a problem.\n\nLast line'), '<h3>Cards</h3><p>Bug: a problem.</p><p>Last line</p>');
+  const sourced = (audience: Chapter['audience']) => printHtml({ name:'Manual', color:'#445566', locale:'en',
+    chapters:[{ ...chapters[0], audience, sources:['product:rule-1','api/main.ts@abc'] }] });
+  assert(sourced('owner').includes('Owner guide') && !/product:rule-1|main\.ts|Sources/.test(sourced('owner')));
+  assert(sourced('developer').includes('api/main.ts@abc') && !sourced('developer').includes('product:rule-1'));
   const service = new DocumentationService(null!, { assertProjectAccess: async () => { throw Error('denied'); } } as never, null!, null!);
   await assert.rejects(service.execute('owner','project','get',{editionId:'abc'} as never), /denied/);
   const pdf = await renderPdf(book);
