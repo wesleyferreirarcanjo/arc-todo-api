@@ -178,16 +178,21 @@ export class GenerationService {
     return { jobId, revision: 1 };
   }
 
-  async execute(ownerId: string, projectId: string, operation: string, body: GenerationInput): Promise<unknown> {
+  async execute(ownerId: string, projectId: string, operation: string, body: GenerationInput,
+                internalTx?: EntityManager): Promise<unknown> {
     const fields = allowed.get(operation);
     requireInput(fields);
     only(body, fields);
-    await this.access.assertProjectAccess(ownerId, projectId);
-    return this.db.transaction(async tx => {
+    // Internal callers have already checked access before opening their transaction.
+    if (!internalTx) await this.access.assertProjectAccess(ownerId, projectId);
+    const run = async (tx: EntityManager) => {
       if (operation === 'plan') return this.preview(tx, ownerId, projectId, body, false);
       if (operation === 'start') return this.mutate(tx, ownerId, projectId, operation, body,
         () => this.preview(tx, ownerId, projectId, body, true));
       const job = await this.assertJob(tx, ownerId, projectId, body.jobId);
+      if (!internalTx && (operation === 'claim' || operation === 'checkpoint')) {
+        check(job.plan.options?.renderer !== 'tutorial-browser', 'Use the project browser renderer.');
+      }
       const rows = await this.inspect(tx, job);
       const present = () => {
         const fields = body.fields ?? [];
@@ -307,6 +312,7 @@ export class GenerationService {
           readyCount: rows.filter(r => r.state === 'ready' ||
             (r.state === 'pending' && r.unit.dependsOn.every(id => completed.has(id)))).length };
       });
-    });
+    };
+    return internalTx ? run(internalTx) : this.db.transaction(run);
   }
 }

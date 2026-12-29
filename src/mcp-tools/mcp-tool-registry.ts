@@ -1498,6 +1498,46 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     defaultEnabled: true,
     sortOrder: 279,
   },
+  {
+    key: 'tutorial_list',
+    group: 'generation',
+    displayName: 'Tutorial list',
+    description: 'List your latest tutorial revisions and source freshness by product and language.',
+    defaultEnabled: true,
+    sortOrder: 330,
+  },
+  {
+    key: 'tutorial_generate',
+    group: 'generation',
+    displayName: 'Tutorial generate',
+    description: 'Save one lesson on a generation lease. Use workflow.<journey> or architecture for stack, data and deployment. Ask before changing voice, provider, model or cost. Never send media bytes.',
+    defaultEnabled: true,
+    sortOrder: 331,
+  },
+  {
+    key: 'tutorial_get',
+    group: 'generation',
+    displayName: 'Tutorial get',
+    description: 'Preview scenes and render references. Fetch private assets with generation_asset using the returned jobId.',
+    defaultEnabled: true,
+    sortOrder: 332,
+  },
+  {
+    key: 'tutorial_render',
+    group: 'generation',
+    displayName: 'Tutorial render',
+    description: 'Render in a visible signed-in project tab. Use generation_status, generation_cancel or generation_resume on the returned jobId.',
+    defaultEnabled: true,
+    sortOrder: 333,
+  },
+  {
+    key: 'tutorial_retake',
+    group: 'generation',
+    displayName: 'Tutorial retake',
+    description: 'Revise one caption and script. Only this scene awaits new narration.',
+    defaultEnabled: true,
+    sortOrder: 334,
+  },
 ];
 
 export const MCP_TOOL_GROUPS = [
