@@ -2,6 +2,8 @@ import {
   Injectable,
   Logger,
 } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
+import { DesignAuditService } from '../generation/design-audit.service';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Response } from 'express';
@@ -62,6 +64,7 @@ export class TaskEvidenceService {
     private readonly tasksService: TasksService,
     private readonly storageService: MinioStorageService,
     private readonly configService: ConfigService,
+    private readonly modules: ModuleRef,
   ) {}
 
   getRetentionDays(): number {
@@ -143,12 +146,20 @@ export class TaskEvidenceService {
     projectId: string,
     taskId: string,
   ): Promise<TaskEvidenceResponse[]> {
-    await this.tasksService.findOne(userId, orgId, projectId, taskId);
+    const task = await this.tasksService.findOne(userId, orgId, projectId, taskId);
     const rows = await this.evidenceRepository.find({
       where: { taskId },
       order: { createdAt: 'DESC' },
     });
-    return rows.map((row) => this.toResponse(row));
+    const attachments = rows.map((row) => this.toResponse(row));
+    // Virtual attachments keep the original audit's access, retention and revocation checks.
+    if (task.reviewOnly && task.evidenceIds) {
+      for (const [view,id] of Object.entries(task.evidenceIds ?? {})) {
+        attachments.push({id,taskId,originalFilename:'review-'+view+'.png',mimeType:'image/png',
+          sizeBytes:0,uploadedById:userId,checklistItemId:null,createdAt:task.createdAt});
+      }
+    }
+    return attachments;
   }
 
   async upload(
@@ -225,7 +236,17 @@ export class TaskEvidenceService {
     evidenceId: string,
     res: Response,
   ): Promise<void> {
-    await this.tasksService.findOne(userId, orgId, projectId, taskId);
+    const task = await this.tasksService.findOne(userId, orgId, projectId, taskId);
+    const view = Object.keys(task.evidenceIds ?? {}).find(key => task.evidenceIds![key] === evidenceId);
+    if (view && task.reviewOnly && task.auditId && task.findingId) {
+      const file = await this.modules.get(DesignAuditService,{strict:false})
+        .evidence(userId,projectId,task.auditId,task.findingId,view);
+      res.setHeader('Content-Type','image/png');
+      res.setHeader('Cache-Control','private, no-store');
+      res.setHeader('Content-Disposition',contentDispositionFilename('review-'+view+'.png'));
+      file.getStream().pipe(res);
+      return;
+    }
     const evidence = await this.evidenceRepository.findOne({
       where: { id: evidenceId, taskId },
     });

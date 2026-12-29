@@ -1,3 +1,4 @@
+import { DesignReviewService } from './design-review.service';
 import { DesignAuditService } from './design-audit.service';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { GenerationAssetsService, MAX_BYTES } from './assets.service';
@@ -10,15 +11,28 @@ import { GenerationService, GenerationInput } from './generation.service';
 @Controller('projects/:projectId/generation')
 @UseGuards(JwtAuthGuard)
 export class GenerationController {
-  constructor(private readonly audit: DesignAuditService, private readonly service: GenerationService, private readonly assets: GenerationAssetsService) {}
+  constructor(private readonly reviews: DesignReviewService, private readonly audit: DesignAuditService, private readonly service: GenerationService, private readonly assets: GenerationAssetsService) {}
 
   @Post(['design-audit/start','design-audit/findings','design-audit/observe'])
   @Header('Cache-Control', 'private, no-store')
-  designAudit(@Param('projectId', ParseUUIDPipe) project: string, @Req() req: Request & { user: { id: string } },
+  async designAudit(@Param('projectId', ParseUUIDPipe) project: string, @Req() req: Request & { user: { id: string } },
               @Body() body: Parameters<DesignAuditService['start']>[2] & Parameters<DesignAuditService['findings']>[2] &
                 Parameters<DesignAuditService['observe']>[2]) {
     const method = req.path.split('/').filter(Boolean).pop() as 'start'|'findings'|'observe';
-    return this.audit[method](req.user.id,project,body);
+    const result = await this.audit[method](req.user.id,project,body);
+    if (method === 'observe' || method === 'start') {
+      const auditId = 'jobId' in result ? result.jobId : body.jobId;
+      await this.reviews.complete(req.user.id,project,auditId);
+    }
+    return result;
+  }
+
+  @Post(['design-audit/create_tasks','design-audit/review'])
+  @Header('Cache-Control', 'private, no-store')
+  designReview(@Param('projectId', ParseUUIDPipe) project:string, @Req() req:Request & {user:{id:string}},
+    @Body() body:Parameters<DesignReviewService['create']>[2] & Parameters<DesignReviewService['review']>[2]) {
+    return req.path.endsWith('/review') ? this.reviews.review(req.user.id,project,body)
+      : this.reviews.create(req.user.id,project,body);
   }
 
   @Post('design-audit/approval')

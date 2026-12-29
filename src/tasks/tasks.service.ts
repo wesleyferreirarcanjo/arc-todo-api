@@ -1,3 +1,5 @@
+import { DesignReview, reviewProjection } from '../generation/design-review.entity';
+import { requireInput } from '../generation/plan';
 import { forwardRef, Inject, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, EntityManager, In, Repository, SelectQueryBuilder } from 'typeorm';
@@ -59,6 +61,10 @@ import {
 } from './task-descriptions.util';
 
 export interface TaskResponse {
+  reviewOnly?: boolean;
+  findingId?: string;
+  auditId?: string;
+  evidenceIds?: Record<string,string>;
   id: string;
   title: string;
   description: string | null;
@@ -271,6 +277,30 @@ export class TasksService {
     dto: CreateTaskDto,
     bind?: (manager: EntityManager, taskId: string) => Promise<void>,
   ): Promise<TaskResponse> {
+    const { saved, acronym } = await this.dataSource.transaction(async manager => {
+      const result = await this.insertTask(manager,userId,orgId,projectId,dto);
+      await bind?.(manager,result.saved.id);
+      return result;
+    });
+
+    this.userActivityService.record({
+      organizationId: orgId,
+      actorUserId: userId,
+      action: UserActivityAction.TASK_CREATED,
+      entityType: 'task',
+      entityId: saved.id,
+      summary: `Created task "${saved.title}"`,
+      metadata: {
+        displayId: formatTaskDisplayId(acronym, saved.taskNumber),
+        projectId,
+      },
+    });
+
+    const [enriched] = await this.enrichTaskResponses([saved]);
+    return enriched;
+  }
+
+  async insertTask(manager: EntityManager, userId: string, orgId: string, projectId: string, dto: CreateTaskDto) {
     const projectMeta = await this.projectsService.findOne(
       userId,
       orgId,
@@ -304,66 +334,53 @@ export class TasksService {
       }
     }
 
-    const { saved, acronym } = await this.dataSource.transaction(
-      async (manager) => {
-        const project = await manager.findOne(Project, {
-          where: { id: projectId },
-          lock: { mode: 'pessimistic_write' },
-        });
-        if (!project) {
-          throw appError('PROJ_NOT_FOUND');
-        }
+    const project = await manager.findOne(Project, {
+      where: { id: projectId },
+      lock: { mode: 'pessimistic_write' },
+    });
+    if (!project) {
+      throw appError('PROJ_NOT_FOUND');
+    }
 
-        const taskNumber = project.nextTaskNumber;
-        project.nextTaskNumber = taskNumber + 1;
-        await manager.save(project);
+    const taskNumber = project.nextTaskNumber;
+    project.nextTaskNumber = taskNumber + 1;
+    await manager.save(project);
 
-        const descriptions = resolveDescriptionFields(dto, {
-          description: null,
-          businessDescription: null,
-          planCodeDescription: null,
-          testDescription: null,
-        });
-
-        const task = manager.create(Task, {
-          title: dto.title,
-          description: descriptions.description,
-          businessDescription: descriptions.businessDescription,
-          planCodeDescription: descriptions.planCodeDescription,
-          testDescription: descriptions.testDescription,
-          status: dto.status ?? TaskStatus.TODO,
-          criticity: dto.criticity ?? TaskCriticity.MEDIUM,
-          dueDate: dto.dueDate ? new Date(dto.dueDate) : null,
-          projectId,
-          createdById: userId,
-          assigneeId,
-          parentTaskId: dto.parentTaskId ?? null,
-          taskNumber,
-          category,
-          metadata,
-        });
-
-        const savedTask = await manager.save(task);
-        await bind?.(manager, savedTask.id);
-        return { saved: savedTask, acronym: project.acronym };
-      },
-    );
-
-    this.userActivityService.record({
-      organizationId: orgId,
-      actorUserId: userId,
-      action: UserActivityAction.TASK_CREATED,
-      entityType: 'task',
-      entityId: saved.id,
-      summary: `Created task "${saved.title}"`,
-      metadata: {
-        displayId: formatTaskDisplayId(acronym, saved.taskNumber),
-        projectId,
-      },
+    const descriptions = resolveDescriptionFields(dto, {
+      description: null,
+      businessDescription: null,
+      planCodeDescription: null,
+      testDescription: null,
     });
 
-    const [enriched] = await this.enrichTaskResponses([saved]);
-    return enriched;
+    const task = manager.create(Task, {
+      title: dto.title,
+      description: descriptions.description,
+      businessDescription: descriptions.businessDescription,
+      planCodeDescription: descriptions.planCodeDescription,
+      testDescription: descriptions.testDescription,
+      status: dto.status ?? TaskStatus.TODO,
+      criticity: dto.criticity ?? TaskCriticity.MEDIUM,
+      dueDate: dto.dueDate ? new Date(dto.dueDate) : null,
+      projectId,
+      createdById: userId,
+      assigneeId,
+      parentTaskId: dto.parentTaskId ?? null,
+      taskNumber,
+      category,
+      metadata,
+    });
+
+    const savedTask = await manager.save(task);
+    return { saved: savedTask, acronym: project.acronym };
+  }
+
+  private async includeReview(task: TaskResponse, userId: string) {
+    if (!task.metadata.reviewOnly) return;
+    const [review]: DesignReview[] = await this.dataSource.query(
+      'SELECT * FROM design_reviews WHERE task_id=$1 AND project_id=$2',[task.id,task.projectId]);
+    requireInput(review);
+    Object.assign(task,reviewProjection(review,userId));
   }
 
   async resolveByIdentifier(
@@ -396,6 +413,7 @@ export class TasksService {
       includeSubtasks: true,
     });
 
+    await this.includeReview(enriched,userId);
     return {
       id: task.id,
       displayId: formatTaskDisplayId(project.acronym, task.taskNumber),
@@ -425,6 +443,7 @@ export class TasksService {
     const [enriched] = await this.enrichTaskResponses([task], {
       includeSubtasks: true,
     });
+    await this.includeReview(enriched,userId);
     return enriched;
   }
 
@@ -436,6 +455,13 @@ export class TasksService {
     dto: UpdateTaskDto,
   ): Promise<TaskResponse> {
     const task = await this.findTaskEntity(userId, orgId, projectId, taskId);
+    if (task.metadata?.reviewOnly) {
+      requireInput(!dto.isBug && !dto.parentTaskId && (!dto.projectId || dto.projectId === projectId) &&
+        (!dto.category || dto.category === task.category) && (!dto.planCodeDescription || dto.planCodeDescription === task.planCodeDescription));
+      delete dto.category;
+      delete dto.metadata;
+      delete dto.planCodeDescription;
+    }
     const previousStatus = task.status;
 
     const nextDescriptions = resolveDescriptionFields(dto, {
