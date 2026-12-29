@@ -16,6 +16,10 @@ for (const change of [{ errors: ['hidden'] }, { action: 'pass' }, { captureReaso
   const blocked = captureRecord({ ...frame, ...change }, true);
   assert.ok(blocked.reason && !blocked.before && !blocked.after);
 }
+// Typing is a source only on a site that films itself, where the typed data is made up.
+assert.equal(captureRecord({ ...frame, action: 'fill' }, true).reason, 'sensitive-or-unvisited');
+assert.equal(captureRecord({ ...frame, action: 'fill' }, true, true).masked, true);
+assert.equal(captureRecord({ ...frame, action: 'pass' }, true, true).masked, false);
 for (const locator of ['C:/tmp/private', '/etc', '.env', '../secret', 'ok/../file']) {
   assert.throws(() => validateCode(locator, 'safe'));
 }

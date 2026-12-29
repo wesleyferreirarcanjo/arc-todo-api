@@ -15,11 +15,12 @@ export function validateCode(locator: string, excerpt = '') {
     !/password|secret|token\s*[:=]|api[_-]?key|bearer\s|private key|:\/\/[^\s/]+@/i.test(excerpt));
 }
 
-export function captureRecord(event: Record<string, any>, live: boolean) {
+export function captureRecord(event: Record<string, any>, live: boolean, filmed = false) {
   const { branchId, persona, stepId, screenId, action, sourceState, resultState, geometry, viewport, at } = event;
   const reason = !live ? 'expired-or-denied' : event.captureReason || (
     event.outcome !== 'passed' || event.errors?.length ? 'unsafe-or-interrupted' :
-    !['navigate', 'click', 'select', 'check', 'assert', 'wait'].includes(action) ? 'sensitive-or-unvisited' :
+    !['navigate', 'click', 'select', 'check', 'assert', 'wait', ...(filmed ? ['fill'] : [])].includes(action)
+      ? 'sensitive-or-unvisited' :
     !isUUID(event.before) || !isUUID(event.after) || !sha(sourceState) || !sha(resultState) ||
       !screenId || !(viewport || geometry) ? 'incomplete-pair' : undefined);
   const { width, height } = viewport ?? geometry ?? {};
@@ -49,7 +50,12 @@ export async function runContext(tx: EntityManager, owner: string, project: stri
     g.reviewedPages?.length && row.grants.some((live: QaEnvironment['grants'][number]) => digest(live) === digest(g)));
   const films = (persona: string, origin: string) => allowed(persona, origin) && environment.grants.some(g =>
     g.film && g.accountId === persona && g.workflowId === revision.workflowId && g.origin === origin);
-  return { state, revision, policy, allowed, films, active: row.active, sameGrants: digest(environment.grants) === digest(row.grants) };
+  // For a record without an origin: every grant of this persona must film, or typing stays out.
+  const filmsAll = (persona: string) => {
+    const grants = environment.grants.filter(g => g.accountId === persona && g.workflowId === revision.workflowId);
+    return grants.length > 0 && grants.every(g => g.film);
+  };
+  return { state, revision, policy, allowed, films, filmsAll, active: row.active, sameGrants: digest(environment.grants) === digest(row.grants) };
 }
 
 export async function visits(tx: EntityManager, owner: string, project: string, runId: string) {
@@ -69,7 +75,8 @@ export async function visits(tx: EntityManager, owner: string, project: string, 
     const live = !!(before && after && branch && step && run.allowed(branch.persona) &&
       run.sameGrants &&
       data.at > Date.now() - run.policy.retentionDays * 86400000);
-    const record = captureRecord({ ...data, sourceState: data.sourceState ?? before, resultState: data.resultState ?? after }, live);
+    const record = captureRecord({ ...data, sourceState: data.sourceState ?? before, resultState: data.resultState ?? after }, live,
+      run.filmsAll(data.persona));
     const revision = run.revision.id;
     const capture = { ...record, revisionId: revision, runId, seq };
     return { id, revision, contentHash: digest(capture), capture };
