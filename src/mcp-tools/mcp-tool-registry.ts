@@ -1534,7 +1534,7 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     key: 'documentation_export',
     group: 'generation',
     displayName: 'Documentation export',
-    description: 'Render approved chapters in one language for the requested audiences. Use returned jobId and ref with generation_asset fetch for private download.',
+    description: 'Render approved chapters in one language for the requested audiences, in the product\'s saved look. Use returned jobId and ref with generation_asset fetch for private download.',
     defaultEnabled: true,
     sortOrder: 314,
   },

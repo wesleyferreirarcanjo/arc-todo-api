@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { crc32, deflateSync } from 'node:zlib';
 import { Chapter, gaps, selectChapters, checkRevision } from './documentation.entity';
-import { browserOptions, formatText, printHtml, renderPdf } from './pdf-render';
+import { browserOptions, checkLook, formatText, printHtml, renderPdf } from './pdf-render';
 import { DocumentationService } from './documentation.service';
 
 async function check() {
@@ -42,12 +42,12 @@ async function check() {
   const book = { name: 'Manual', color: '#445566', chapters: selected, locale: 'pt-BR' };
   const html = printHtml(book);
   assert(!html.includes('private') && !html.includes('architecture') && !html.includes('<script>'));
-  assert(html.includes('Sumário') && html.includes('&lt;script&gt;'));
+  assert(!html.includes('Sumário') && html.includes('&lt;script&gt;'));
   assert(!html.includes('Ainda não incluídos'));
   const partialHtml = printHtml({ ...book, chapters: partial.approved, omitted: ['<b>setup'] });
-  assert(partialHtml.includes('Ainda não incluídos') && partialHtml.includes('<li>&lt;b&gt;setup</li>'));
+  assert(partialHtml.includes('Sumário') && partialHtml.includes('Ainda não incluídos') && partialHtml.includes('<li>&lt;b&gt;setup</li>'));
   assert.equal(formatText('## Start\n\n1. Run `npm ci`.\n2. Open <b>\n\n- One\n- Two'),
-    '<h3>Start</h3><ol start="1"><li>Run <code>npm ci</code>.</li><li>Open &lt;b&gt;</li></ol><ul><li>One</li><li>Two</li></ul>');
+    '<h3>Start</h3><ol start="1" style="counter-reset:n 0"><li><div>Run <code>npm ci</code>.</div></li><li><div>Open &lt;b&gt;</div></li></ol><ul><li><div>One</div></li><li><div>Two</div></li></ul>');
   assert.equal(formatText('Who sees what\nOnly members.\n\nA full sentence.\nNext line.'),
     '<h3>Who sees what</h3><p>Only members.</p><p>A full sentence.\nNext line.</p>');
   assert.equal(formatText('Cards\n\nBug: a problem.\n\nLast line'), '<h3>Cards</h3><p>Bug: a problem.</p><p>Last line</p>');
@@ -57,6 +57,19 @@ async function check() {
   assert(sourced('developer').includes('api/main.ts@abc') && !sourced('developer').includes('product:rule-1'));
   const service = new DocumentationService(null!, { assertProjectAccess: async () => { throw Error('denied'); } } as never, null!, null!);
   await assert.rejects(service.execute('owner','project','get',{editionId:'abc'} as never), /denied/);
+  assert(formatText('3. Third step.').startsWith('<ol start="3" style="counter-reset:n 2">'));
+  assert.equal(formatText('Bug: a problem.\n\nCard: one piece.','glossary'),
+    '<dl><dt>Bug</dt><dd>A problem.</dd><dt>Card</dt><dd>One piece.</dd></dl>');
+  const id = '6a4f0c1e-8f0b-4a51-9d3e-0c1b2a3d4e5f';
+  let look = { cover:'#17204a', coverText:'#e8ecf4', accent:'#3d52b8', display:'Brand "x"', corners:[4.5,1.5,4.5,1.5], logo:id };
+  assert.throws(() => checkLook({ ...look, coverText:'#18214b' }), /contrast/);
+  for (const bad of [{ cover:'red' }, { corners:[1] }, { logo:'x' }, { css:'body{}' }, { display:'' }])
+    assert.throws(() => checkLook(bad as never));
+  checkLook(look = { ...look, display:'Brand' });
+  const styled = printHtml({ ...book, name:'</style><b>', look, files:[{ id, font:null, data:image },
+    { id:'f', font:{ family:'Brand', weight:'400', style:'normal' }, data:'data:font/woff2;base64,AAAA' }] });
+  assert(styled.includes('--cover:#17204a') && styled.includes('font-family:"Brand"') && styled.includes('class="brand"><img'));
+  assert(!styled.includes('</style><b>') && !html.includes('--cover:#17204a'));
   const pdf = await renderPdf(book);
   assert.equal(pdf.toString('latin1',0,5), '%PDF-');
   assert((pdf.toString('latin1').match(/\/Type \/Page\b/g) ?? []).length > 3);

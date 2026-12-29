@@ -24,6 +24,10 @@ export class ProjectProduct {
   @Column({ type: 'integer', default: 0 })
   revision: number;
 
+  /** Colors, corners, fonts and pictures of exported guides. Set by documentation export. */
+  @Column({ type: 'jsonb', nullable: true, select: false })
+  look?: object | null;
+
   @ManyToOne(() => Project, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'project_id' })
   project: Project;

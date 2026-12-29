@@ -8,7 +8,7 @@ import { audience, Chapter, chapterId, checkRevision, Draft, Edition, gaps, lang
   selectChapters, topics, validateDraft } from './documentation.entity';
 import { GenerationJob, GenerationUnit } from './generation.entity';
 import { GenerationService } from './generation.service';
-import { renderPdf, renderer } from './pdf-render';
+import { checkLook, Look, renderPdf, renderer } from './pdf-render';
 import { buildPlan, digest, key, list, only, ref, requireInput } from './plan';
 import { resource, runContext } from './sources';
 
@@ -34,6 +34,7 @@ export interface DocumentInput {
   title: string;
   text: string;
   example: string;
+  look?: Look | null;
 }
 
 const write = ['editionId','revision','requestId'];
@@ -43,7 +44,7 @@ const allowed: Record<string,string[]> = {
   generate: ['editionId','jobId','unitId','lease','requestId','baseRevision','chapters'],
   review: [...write,'ids','decision'],
   edit: [...write,'id','text','title','example'],
-  export: [...write,'locale','audiences'],
+  export: [...write,'locale','audiences','look'],
 };
 const refs = (chapters: Pick<Draft,'sourceRefs'|'assetRefs'>[]) => [...new Set(chapters.flatMap(c => [...c.sourceRefs, ...c.assetRefs]))];
 
@@ -59,7 +60,7 @@ export class DocumentationService {
     requireInput(typeof product === 'string' && /^[a-z0-9-]{1,63}$/.test(product));
     const identity = { ownerId, projectId, product };
     return this.db.transaction(async tx => {
-      const [map] = await tx.query('SELECT name FROM project_products WHERE project_id=$1 AND map_id=$2 FOR SHARE',
+      const [map] = await tx.query('SELECT name,look FROM project_products WHERE project_id=$1 AND map_id=$2 FOR SHARE',
         [projectId, product]);
       requireInput(map);
       const reading = operation === 'get' || operation === 'plan';
@@ -165,7 +166,13 @@ export class DocumentationService {
           }
         } else {
           const { approved,omitted } = selectChapters(chapters,body.audiences,body.locale);
-          return this.export(tx,edition,approved,omitted,map.name,project.color);
+          if (body.look !== undefined) {
+            if (body.look) checkLook(body.look);
+            await tx.query('UPDATE project_products SET look=$3 WHERE project_id=$1 AND map_id=$2',
+              [projectId,product,body.look && JSON.stringify(body.look)]);
+            map.look = body.look;
+          }
+          return this.export(tx,edition,approved,omitted,map,project.color);
         }
         requireInput(chapters.length <= 200 && Buffer.byteLength(JSON.stringify(chapters)) <= 4000000);
         await tx.insert(Edition, { ...identity, chapters, originals, revision:revision+1, operation });
@@ -244,13 +251,16 @@ export class DocumentationService {
     }
   }
 
-  private async export(tx: EntityManager, edition: Edition, chapters: Chapter[], omitted: string[], name: string, color: string) {
+  private async export(tx: EntityManager, edition: Edition, chapters: Chapter[], omitted: string[],
+                       { name,look }: { name: string; look: Look | null }, color: string) {
     const {ownerId,projectId,product} = edition;
     const current = await this.jobs.resolveRefs(tx,ownerId,projectId,product,refs(chapters));
     if (chapters.some(c => gaps(c,current).length)) throw new ConflictException('Review changed sources before exporting.');
     const locale = chapters[0].locale;
-    const book = { name,color,locale,chapters,omitted };
-    const unitId = 'pdf-' + digest({ book,renderer });
+    const files = look ? await this.assets.designFiles(tx,projectId,
+      [...new Set([look.display,look.body].flatMap(f => f ?? []))],[look.logo,look.shot].flatMap(id => id ?? [])) : [];
+    const book = { name,color,locale,chapters,omitted,look };
+    const unitId = 'pdf-' + digest({ book,renderer,files:files.map(f => f.id) });
     const [cached] = await tx.query(`SELECT j.id FROM generation_jobs j WHERE j.owner_id=$1 AND j.project_id=$2
       AND j.state='completed' AND j.plan->'scope'->'units'->0->>'unitId'=$3
       AND j.plan->>'product'=$4 ORDER BY j.created_at DESC LIMIT 1`,[ownerId,projectId,unitId,product]);
@@ -260,7 +270,8 @@ export class DocumentationService {
       if (pdf) return { jobId:cached.id,ref:'asset:' + pdf.id };
     }
     await this.images(tx,edition,chapters);
-    const bytes = await renderPdf(book);
+    const loaded = await Promise.all(files.map(async f => ({ id:f.id,font:f.font,data:await f.load() })));
+    const bytes = await renderPdf({ ...book,files:loaded });
     const jobId = randomUUID(), lease = randomUUID();
     const plan = { product,sourceRefs:refs(chapters),scope:{ units:[{unitId,outputContract:'pdf'}] } };
     const [{fingerprint}] = buildPlan(plan,current,[]);

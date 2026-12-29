@@ -6968,6 +6968,184 @@
     "type": "object"
   },
   "documentation_export": {
+    "$defs": {
+      "Look": {
+        "additionalProperties": false,
+        "properties": {
+          "cover": {
+            "anyOf": [
+              {
+                "pattern": "^#[0-9A-Fa-f]{6}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cover"
+          },
+          "coverText": {
+            "anyOf": [
+              {
+                "pattern": "^#[0-9A-Fa-f]{6}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Covertext"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "pattern": "^#[0-9A-Fa-f]{6}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Text"
+          },
+          "muted": {
+            "anyOf": [
+              {
+                "pattern": "^#[0-9A-Fa-f]{6}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Muted"
+          },
+          "line": {
+            "anyOf": [
+              {
+                "pattern": "^#[0-9A-Fa-f]{6}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Line"
+          },
+          "accent": {
+            "anyOf": [
+              {
+                "pattern": "^#[0-9A-Fa-f]{6}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Accent"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "pattern": "^#[0-9A-Fa-f]{6}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Note"
+          },
+          "display": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Heading font family uploaded to the project Design",
+            "title": "Display"
+          },
+          "body": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Text font family uploaded to the project Design",
+            "title": "Body"
+          },
+          "corners": {
+            "anyOf": [
+              {
+                "items": {
+                  "maximum": 12,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "maxItems": 4,
+                "minItems": 4,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Millimetres from top left, clockwise",
+            "title": "Corners"
+          },
+          "logo": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Design image asset that reads on the cover color",
+            "title": "Logo"
+          },
+          "shot": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Design image asset of a real screen for the cover",
+            "title": "Shot"
+          }
+        },
+        "title": "Look",
+        "type": "object"
+      }
+    },
     "additionalProperties": false,
     "properties": {
       "arc_todo_token": {
@@ -7036,6 +7214,18 @@
         "pattern": "^[a-z]{2,3}(-[A-Z]{2})?$",
         "title": "Locale",
         "type": "string"
+      },
+      "look": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Look"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "The product's own look. Saved for later exports; omit to keep the saved one."
       }
     },
     "required": [

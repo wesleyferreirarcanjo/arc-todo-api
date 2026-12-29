@@ -5,6 +5,7 @@ import { buffer } from 'node:stream/consumers';
 import { DataSource, EntityManager } from 'typeorm';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { ProductService } from '../product/product.service';
+import type { DesignFontFace } from '../design/design-paint.util';
 import { MinioStorageService } from '../storage/minio-storage.service';
 import { mediaFits } from '../storage/media-quota.util';
 import { GenerationService } from './generation.service';
@@ -216,6 +217,18 @@ export class GenerationAssetsService {
     const bytes: Buffer = file.pending ?? await buffer((await this.storage.getObjectStream(row.object_key, row.bucket)).stream);
     validateMedia(row.metadata, bytes);
     return { bytes, metadata: row.metadata as Metadata };
+  }
+
+  /** Fonts and pictures that the project uploaded to its Design. */
+  async designFiles(tx: EntityManager, project: string, families: string[], ids: string[]) {
+    const rows: { id: string; object_key: string; bucket: string | null; mime: string; size_bytes: number; font: DesignFontFace | null }[] =
+      await tx.query(`SELECT a.id,a.object_key,a.bucket,a.mime,a.size_bytes,a.font FROM project_design_assets a
+        JOIN project_designs d ON d.id=a.design_id WHERE d.project_id=$1
+        AND (a.font->>'family'=ANY($2) OR (a.font IS NULL AND a.id::text=ANY($3))) ORDER BY a.id`, [project, families, ids]);
+    requireInput(families.every(f => rows.some(r => r.font?.family === f)) && ids.every(id => rows.some(r => r.id === id)) &&
+      rows.reduce((sum, r) => sum + r.size_bytes, 0) <= MAX_BYTES / 4);
+    return rows.map(({ id, mime, font, object_key, bucket }) => ({ id, font, load: async () =>
+      `data:${mime};base64,` + (await buffer((await this.storage.getObjectStream(object_key, bucket ?? undefined)).stream)).toString('base64') }));
   }
 
   async asset(owner: string, project: string, body: Input) {
