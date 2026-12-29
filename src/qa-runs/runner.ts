@@ -15,7 +15,7 @@ import { Exceptions } from './exceptions';
 import { Command, View, Viewers, held, activeBranch, change } from './control';
 import { requestDecision } from './decisions';
 import { Events, safeLocalErrors } from './events';
-import { approveCapture, localEvidence } from './local-evidence';
+import { allowsEffects, approveCapture, localEvidence } from './local-evidence';
 import { QaSetup } from './setup';
 import {
   HttpException,
@@ -519,6 +519,8 @@ export class Runner {
         env.deployedBuild !== pinned.deployedBuild ||
         env.kind !== pinned.kind ||
         !pinned.origins.includes(page.origin) ||
+        (localUser && branch.attempts.at(-1)?.action !== 'reset' && step.sideEffects?.length &&
+          !allowsEffects(run, branch, env, page.origin, step.sideEffects)) ||
         branch.lease.until <= Date.now()
           ? 'deny'
           : this.policy.authorize(ctx, intent, page, branch.challenge?.approval);

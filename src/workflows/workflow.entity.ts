@@ -40,6 +40,8 @@ export interface WorkflowDraft {
     id: string;
     action: (typeof actions)[number];
     target: string;
+    /** Sample text that a fill step types. Never a secret. */
+    value?: string;
     screenId: string;
     dependencies?: { repository: string; ref: string; fingerprint: string }[];
     preconditions: string[];

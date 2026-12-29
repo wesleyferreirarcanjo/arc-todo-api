@@ -16,6 +16,7 @@ import { WorkflowRevisions } from './revisions';
 import { WorkflowImpact } from './impact';
 import { Delivery } from './impact.entity';
 import { WorkflowDraft } from './workflow.entity';
+import type { TestEnvironmentInput } from './test-environment';
 import { WorkflowsService } from './workflows.service';
 
 type AuthRequest = { user: { id: string } };
@@ -132,6 +133,34 @@ export class WorkflowsController {
       recording,
       req.user.id,
     );
+  }
+
+  @Get('test-environments')
+  @Header('Cache-Control', 'private, no-store')
+  testEnvironments(
+    @Param('projectId', ParseUUIDPipe) project: string,
+    @Req() req: AuthRequest,
+  ) {
+    return this.service.testEnvironments(req.user.id, project);
+  }
+
+  @Post('test-environments')
+  saveTestEnvironment(
+    @Param('projectId', ParseUUIDPipe) project: string,
+    @Req() req: AuthRequest,
+    @Body() input: TestEnvironmentInput,
+  ) {
+    return this.service.saveTestEnvironment(req.user.id, project, input);
+  }
+
+  @Post(':workflowId/publish')
+  publish(
+    @Param('projectId', ParseUUIDPipe) project: string,
+    @Param('workflowId', ParseUUIDPipe) id: string,
+    @Req() req: AuthRequest,
+    @Body('revision', ParseIntPipe) revision: number,
+  ) {
+    return this.service.publish(req.user.id, project, id, revision);
   }
 
   @Post(':workflowId/revisions')

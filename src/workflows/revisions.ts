@@ -48,6 +48,11 @@ function strings(items: string[]) {
   return Array.isArray(items) && items.every(text);
 }
 
+/** Short plain text that is safe to keep in a workflow. Refuses anything that looks like a secret. */
+const sampleText = (value: unknown): value is string =>
+  typeof value === 'string' && !!text(value) && value.trim() === value && value.length <= 120 && /^[\p{L}\p{N} .,_!()-]+$/u.test(value) &&
+  !/(?:password|passwd|secret|token|api[_-]?key|authorization|bearer|[a-z0-9_-]{32})/i.test(value);
+
 export function validateDraft(d: WorkflowDraft) {
   fields(
     d,
@@ -89,7 +94,7 @@ export function validateDraft(d: WorkflowDraft) {
   for (const step of d.steps) {
     fields(
       step,
-      'id action target screenId dependencies preconditions outcome checkpoint requiresAi sideEffects onTargetChange includeInClef',
+      'id action target value screenId dependencies preconditions outcome checkpoint requiresAi sideEffects onTargetChange includeInClef',
     );
     if (step.dependencies !== undefined) {
       requireValid(
@@ -120,6 +125,7 @@ export function validateDraft(d: WorkflowDraft) {
         screens.has(step.screenId) &&
         actions.includes(step.action) &&
         text(step.target) &&
+        (step.value === undefined || (step.action === 'fill' && sampleText(step.value))) &&
         strings(step.preconditions) &&
         (step.onTargetChange === undefined ||
           ['stop', 'manual'].includes(step.onTargetChange)) &&
@@ -150,11 +156,7 @@ export function validateDraft(d: WorkflowDraft) {
     else {
       requireValid(
         typeof observedValue === 'string' &&
-          text(observedValue) &&
-          observedValue.trim() === observedValue &&
-          observedValue.length <= 120 &&
-          /^[\p{L}\p{N} .,_!()-]+$/u.test(observedValue) &&
-          !/(?:password|passwd|secret|token|api[_-]?key|authorization|bearer|[a-z0-9_-]{32})/i.test(observedValue) &&
+          sampleText(observedValue) &&
           (errorCode === 'text' || (errorCode === 'api-check' && /^[1-5]\d\d$/.test(observedValue))),
       );
     }

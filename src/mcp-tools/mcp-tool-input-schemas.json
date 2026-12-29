@@ -9020,5 +9020,279 @@
     ],
     "title": "Review",
     "type": "object"
+  },
+  "workflow_publish": {
+    "additionalProperties": false,
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Arc Todo JWT, only when the client cannot send an Authorization header",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "description": "Project UUID or unique acronym.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Project Id",
+        "type": "string"
+      },
+      "id": {
+        "format": "uuid",
+        "title": "Id",
+        "type": "string"
+      },
+      "revision": {
+        "minimum": 1,
+        "title": "Revision",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "project_id",
+      "id",
+      "revision"
+    ],
+    "title": "Publish",
+    "type": "object"
+  },
+  "workflow_test_environments": {
+    "additionalProperties": false,
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Arc Todo JWT, only when the client cannot send an Authorization header",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "description": "Project UUID or unique acronym.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Project Id",
+        "type": "string"
+      }
+    },
+    "required": [
+      "project_id"
+    ],
+    "title": "Project",
+    "type": "object"
+  },
+  "workflow_test_environment_save": {
+    "$defs": {
+      "Grant": {
+        "additionalProperties": false,
+        "properties": {
+          "workflowId": {
+            "format": "uuid",
+            "title": "Workflowid",
+            "type": "string"
+          },
+          "accountId": {
+            "description": "Persona, never a credential",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Accountid",
+            "type": "string"
+          },
+          "operations": {
+            "items": {
+              "enum": [
+                "navigate",
+                "redirect",
+                "setup",
+                "password",
+                "submit",
+                "create",
+                "update",
+                "delete"
+              ],
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Operations",
+            "type": "array"
+          },
+          "reviewedPages": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/$defs/ReviewedPage"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Pages that images and clips may show",
+            "title": "Reviewedpages"
+          },
+          "film": {
+            "default": false,
+            "description": "Runs film themselves, type sample text and create records. Made-up data only.",
+            "title": "Film",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "workflowId",
+          "accountId",
+          "operations"
+        ],
+        "title": "Grant",
+        "type": "object"
+      },
+      "ReviewedPage": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "maxLength": 500,
+            "minLength": 1,
+            "pattern": "^/[^*]*$",
+            "title": "Path",
+            "type": "string"
+          },
+          "mask": {
+            "description": "CSS selectors of private text. Use an empty list only after reviewing the page.",
+            "items": {
+              "maxLength": 300,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Mask",
+            "type": "array"
+          }
+        },
+        "required": [
+          "path",
+          "mask"
+        ],
+        "title": "ReviewedPage",
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Arc Todo JWT, only when the client cannot send an Authorization header",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "description": "Project UUID or unique acronym.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Project Id",
+        "type": "string"
+      },
+      "environmentRef": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Omit to add a test site. Saving replaces its build and all grants.",
+        "title": "Environmentref"
+      },
+      "origin": {
+        "maxLength": 300,
+        "pattern": "^https://[^/\\s]+$",
+        "title": "Origin",
+        "type": "string"
+      },
+      "deployedBuild": {
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Deployedbuild",
+        "type": "string"
+      },
+      "grants": {
+        "items": {
+          "$ref": "#/$defs/Grant"
+        },
+        "maxItems": 300,
+        "title": "Grants",
+        "type": "array"
+      }
+    },
+    "required": [
+      "project_id",
+      "origin",
+      "deployedBuild",
+      "grants"
+    ],
+    "title": "TestSite",
+    "type": "object"
   }
 }

@@ -27,6 +27,8 @@ export class QaEnvironment {
     origin: string;
     operations: Operation[];
     reviewedPages?: { path: string; mask: string[] }[];
+    /** Test sites with made-up data only: runs film themselves, type sample text and create records. */
+    film?: boolean;
     preview?: { userId: string; revisionId: string; stateId: string; href: string };
   }[];
 }

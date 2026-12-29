@@ -47,7 +47,9 @@ export async function runContext(tx: EntityManager, owner: string, project: stri
     g.accountId === persona && g.workflowId === revision.workflowId && (!origin || g.origin === origin) &&
     environment.origins.includes(g.origin) && row.origins.includes(g.origin) &&
     g.reviewedPages?.length && row.grants.some((live: QaEnvironment['grants'][number]) => digest(live) === digest(g)));
-  return { state, revision, policy, allowed, active: row.active, sameGrants: digest(environment.grants) === digest(row.grants) };
+  const films = (persona: string, origin: string) => allowed(persona, origin) && environment.grants.some(g =>
+    g.film && g.accountId === persona && g.workflowId === revision.workflowId && g.origin === origin);
+  return { state, revision, policy, allowed, films, active: row.active, sameGrants: digest(environment.grants) === digest(row.grants) };
 }
 
 export async function visits(tx: EntityManager, owner: string, project: string, runId: string) {

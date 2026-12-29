@@ -70,6 +70,20 @@ function reviewed(run: QaRun, branch: Branch, env: QaEnvironment, origin: string
   ).map(({ path, mask, skip }) => ({ path, mask, ...(skip && { skip }) }));
 }
 
+/** The owner allowed this test site, workflow and persona to film itself, now and when the run started. */
+export function films(run: QaRun, branch: Branch, env: QaEnvironment, origin: string) {
+  return [run.state.environment, env].every((e) => e.kind === 'test' && e.origins.includes(origin) &&
+    e.grants.some((g) => g.film === true && g.accountId === branch.persona && g.origin === origin &&
+      g.workflowId === run.state.revision?.workflowId));
+}
+
+/** A local step may change data only on a filming test site whose grant names each effect. */
+export function allowsEffects(run: QaRun, branch: Branch, env: QaEnvironment, origin: string, effects: string[]) {
+  return films(run, branch, env, origin) && env.grants.some((g) => g.film && g.accountId === branch.persona &&
+    g.origin === origin && g.workflowId === run.state.revision?.workflowId &&
+    effects.every((effect) => (g.operations as string[]).includes(effect)));
+}
+
 export function approveCapture(
   run: QaRun, branch: Branch, env: QaEnvironment, body: Authorization, decision: string,
 ) {
@@ -87,7 +101,7 @@ export function approveCapture(
   const reviewedPages = reviewed(run, branch, env, origin, body.operation);
   if (!reviewedPages.length) return;
   lease.capture = { origin, operation: body.operation };
-  return { maskProfile, reviewedPages };
+  return { maskProfile, reviewedPages, ...(films(run, branch, env, origin) && { film: true }) };
 }
 
 export function localEvidence(

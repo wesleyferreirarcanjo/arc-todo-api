@@ -10,6 +10,7 @@ import { DataSource, EntityManager } from 'typeorm';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { recordingDraft } from './import';
 import { WorkflowRevisions } from './revisions';
+import { parseTestEnvironment, type TestEnvironmentInput } from './test-environment';
 
 import type { QaEnvironment } from '../qa-runs/environment.entity';
 import { buildGraph } from './screen-graph';
@@ -375,5 +376,70 @@ export class WorkflowsService {
       await this.link(manager, workflowId, ids);
     });
     return this.getWorkflow(userId, workflowId);
+  }
+
+  /** Makes one passed revision the version that recordings, guides and "all" runs use. */
+  async publish(userId: string, projectId: string, workflowId: string, revision: unknown) {
+    await this.revisions.assertOwner(userId);
+    const row = await this.revisions.getRevision(projectId, workflowId, Number(revision), userId);
+    const [run] = await this.db.query(
+      `SELECT NOT active AND jsonb_array_length(state->'branches') > 0 AND NOT EXISTS (
+         SELECT 1 FROM jsonb_array_elements(state->'branches') b
+         WHERE coalesce(b->>'verdict','') <> 'matched'
+           AND (b->>'verdict' IS NOT NULL OR b->>'status' IS DISTINCT FROM 'passed')) AS passed
+       FROM qa_runs WHERE project_id=$1 AND user_id=$2 AND state->'revision'->>'id'=$3
+       ORDER BY created_at DESC, id DESC LIMIT 1`,
+      [projectId, userId, row.id],
+    );
+    if (!run?.passed)
+      throw new ConflictException('Run this revision until every branch passes, then publish it');
+    await this.db.query('UPDATE workflows SET published_revision=$2 WHERE id=$1', [workflowId, row.revision]);
+    return { workflowId, publishedRevision: row.revision };
+  }
+
+  async testEnvironments(userId: string, projectId: string) {
+    await this.access.assertProjectAccess(userId, projectId);
+    return this.db.query(
+      `SELECT id AS "environmentRef", kind, origins, deployed_build AS "deployedBuild",
+       CASE WHEN kind='test' THEN grants ELSE '[]' END AS grants
+       FROM qa_environments WHERE project_id=$1 ORDER BY kind DESC, id`,
+      [projectId],
+    );
+  }
+
+  /** Adds or replaces a test site. A production environment can never be changed or reused here. */
+  async saveTestEnvironment(userId: string, projectId: string, input: TestEnvironmentInput) {
+    await this.revisions.assertOwner(userId);
+    await this.access.assertProjectAccess(userId, projectId);
+    const { environmentRef, origin, deployedBuild, grants } = parseTestEnvironment(input);
+    return this.db.transaction(async (manager) => {
+      await manager.query(`SELECT pg_advisory_xact_lock(hashtextextended('qa-environments',0))`);
+      const taken: unknown[] = await manager.query(
+        `SELECT id FROM qa_environments WHERE $1=ANY(origins) AND (kind<>'test' OR project_id<>$2)`,
+        [origin, projectId],
+      );
+      if (taken.length)
+        throw new ConflictException('This address belongs to another environment, so it cannot be a test site');
+      const ids = [...new Set(grants.map((g) => g.workflowId))];
+      const linked: unknown[] = await manager.query(
+        'SELECT workflow_id FROM workflow_projects WHERE project_id=$1 AND workflow_id=ANY($2::uuid[])',
+        [projectId, ids],
+      );
+      if (linked.length !== ids.length)
+        throw new BadRequestException('Link every workflow to this project first');
+      const values = [projectId, [origin], deployedBuild, JSON.stringify(grants)];
+      const id = environmentRef ?? randomUUID();
+      const saved = await manager.query(
+        environmentRef
+          ? `UPDATE qa_environments SET origins=$2, deployed_build=$3, grants=$4::jsonb
+             WHERE id=$5 AND project_id=$1 AND kind='test' RETURNING id`
+          : `INSERT INTO qa_environments (id, project_id, kind, origins, deployed_build, grants)
+             VALUES ($5,$1,'test',$2,$3,$4::jsonb) RETURNING id`,
+        [...values, id],
+      );
+      if (!(environmentRef ? saved[0] : saved).length)
+        throw new NotFoundException('Test environment not found');
+      return { environmentRef: id, kind: 'test', origin, deployedBuild, grants: grants.length };
+    });
   }
 }

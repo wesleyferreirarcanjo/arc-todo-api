@@ -30,13 +30,19 @@ interface Input {
   records: SourceRecord[];
 }
 
+/** Where and when the filmed action happened: parts of the picture from 0 to 1, and milliseconds. */
+function focus(f: Metadata, durationMs: number) {
+  return f && Object.keys(f).sort().join() === 'atMs,h,w,x,y' && ['x','y','w','h'].every(k => f[k] >= 0 && f[k] <= 1) &&
+    Number.isSafeInteger(f.atMs) && f.atMs >= 0 && f.atMs <= durationMs;
+}
+
 export function validateMedia(m: Metadata, bytes?: Buffer) {
   const { mime, size, purpose } = m;
   requireInput(m.consent === true && m.sanitized === true && m.complete === true &&
     sha(m.sha256) && Number.isSafeInteger(size) && size >= 12 && size <= MAX_BYTES);
   if (purpose === 'footage')
     requireInput(m.recordingAllowed === true && isUUID(m.runId) && Number.isSafeInteger(m.durationMs) &&
-      m.durationMs > 0 && m.durationMs <= 30000);
+      m.durationMs > 0 && m.durationMs <= 30000 && (m.focus === undefined || focus(m.focus, m.durationMs)));
   if (['screenshot', 'crop', 'annotated'].includes(purpose)) requireInput(m.masked === true);
   const formats: Record<string, string[]> = {
     narration: ['audio/ogg', 'audio/mpeg', 'audio/wav', 'audio/webm'],
@@ -248,12 +254,14 @@ export class GenerationAssetsService {
         const attempt = branch?.attempts.at(-1);
         requireInput(run?.active && branch?.lease?.capture?.origin === m.origin && branch.lease.until > Date.now() &&
           run.allowed(branch.persona, m.origin) && attempt?.authorized && attempt.stepId === m.stepId &&
-          ['click','check','select','navigate','wait','assert'].includes(attempt.action));
+          ['click','fill','check','select','navigate','wait','assert'].includes(attempt.action));
         const authorizationId = randomUUID();
         const approval = { ...m, persona: branch.persona, revisionId: run.revision.id, seq: run.state.lastSeq ?? 0 };
-        const [[updated]] = await tx.query(`UPDATE generation_captures SET authorization_id=$1,approval=$2
-          WHERE run_id=$3 AND lease=$4 AND authorization_id IS NULL RETURNING run_id`,
-          [authorizationId, approval, m.runId, binding.lease]);
+        // One consent covers one clip. A filming test site films every step of the run.
+        const [[updated]] = await tx.query(`UPDATE generation_captures SET authorization_id=$1,approval=$2,
+          expires=CASE WHEN $5 THEN now()+interval '5 minutes' ELSE expires END
+          WHERE run_id=$3 AND lease=$4 AND (authorization_id IS NULL OR $5) RETURNING run_id`,
+          [authorizationId, approval, m.runId, binding.lease, run.films(branch.persona, m.origin)]);
         requireInput(updated);
         return { authorized: true, recordingAllowed: true, authorizationId, jobId: binding.job_id,
           unitId: binding.unit_id, revisionId: approval.revisionId, persona: approval.persona };
@@ -267,8 +275,8 @@ export class GenerationAssetsService {
         }
         const row = await this.verified(tx, owner, project, body.ref);
         requireInput(row.bucket);
-        const { purpose, size, sha256, mime, durationMs, eventId } = row.metadata;
-        const info = { ref: body.ref, purpose, size, sha256, mime, durationMs, eventId, expiresAt: row.expires };
+        const { purpose, size, sha256, mime, durationMs, eventId, stepId, focus } = row.metadata;
+        const info = { ref: body.ref, purpose, size, sha256, mime, durationMs, eventId, stepId, focus, expiresAt: row.expires };
         if (operation === 'inspect') return info;
         const [[saved]] = await tx.query(`UPDATE generation_resources SET
           transfer_id=CASE WHEN transfer_id IS NOT NULL AND transfer_until>clock_timestamp() THEN transfer_id ELSE $1 END,
@@ -300,7 +308,7 @@ export class GenerationAssetsService {
         }
         if (operation === 'prepare') {
           only(m, ['purpose','mime','size','sha256','consent','sanitized','complete','masked','sourceRefs',
-            ...(m?.purpose === 'footage' ? ['runId','revisionId','stepId','branchId','origin','persona','durationMs','recordingAllowed'] : [])]);
+            ...(m?.purpose === 'footage' ? ['runId','revisionId','stepId','branchId','origin','persona','durationMs','recordingAllowed','focus'] : [])]);
           const metadata = { ...m };
           if (m.purpose === 'footage') {
             requireInput(approval && !approval.ref && ['runId','branchId','revisionId','persona','origin','stepId']
