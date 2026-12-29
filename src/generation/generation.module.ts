@@ -1,3 +1,4 @@
+import { DesignAuditService } from './design-audit.service';
 import { TutorialsService } from './tutorials.service';
 import { TutorialsController } from './tutorials.controller';
 import { ProductModule } from '../product/product.module';
@@ -12,7 +13,7 @@ import { GenerationService } from './generation.service';
 @Module({
   imports: [ProjectAccessModule, ProductModule],
   controllers: [GenerationController, DocumentationController, TutorialsController],
-  providers: [GenerationService, GenerationAssetsService, DocumentationService, TutorialsService],
-  exports: [GenerationService, GenerationAssetsService],
+  providers: [GenerationService, GenerationAssetsService, DocumentationService, TutorialsService, DesignAuditService],
+  exports: [GenerationService, GenerationAssetsService, DesignAuditService],
 })
 export class GenerationModule {}

@@ -181,12 +181,25 @@ export async function resource(tx: EntityManager, owner: string, project: string
   if (row && value === (row.bucket ? 'asset:' : 'source:') + row.id) return row;
 }
 
+export async function auditEnvironment(tx: EntityManager, project: string, scope: { environmentId: string; origin: string; persona: string }) {
+    const [env] = await tx.query(`SELECT grants, deployed_build FROM qa_environments
+      WHERE project_id=$1 AND id=$2 AND kind='test' AND $3=ANY(origins) FOR SHARE`,
+      [project, scope.environmentId, scope.origin]);
+    const policy = await projectPolicy(tx, project);
+    const grants: QaEnvironment['grants'] = env?.grants ?? [];
+    const pages = grants.filter(g => g.accountId === scope.persona && g.origin === scope.origin &&
+      g.operations.includes('navigate')).flatMap(g => g.reviewedPages ?? []).filter(p => Array.isArray(p.mask));
+    return { pages, policy, hash: digest({env, policy}) };
+  }
+
 export async function resolveResources(service: GenerationService, tx: EntityManager, owner: string,
   project: string, refs: string[], hashes: Map<string, string>, depth: number) {
   if (depth > 20) return;
   for (const value of new Set(refs.filter(r => /^(source|asset):/.test(r)))) {
     const row = await resource(tx, owner, project, value);
     if (!row || !await liveSource(tx, owner, project, row.metadata)) continue;
+    const audit = row.metadata.auditScope;
+    if (audit && (await auditEnvironment(tx,project,audit)).hash !== audit.environmentHash) continue;
     if (row.kind === 'footage') {
       const visit = (await visits(tx, owner, project, row.metadata.runId)).find(v => v.id === row.metadata.eventId);
       if (!visit?.capture.masked || visit.contentHash !== row.metadata.visitHash) continue;
