@@ -22,7 +22,7 @@ export async function collectProjectObjects(
   projectId: string,
   defaultBucket: string,
 ): Promise<ProjectObjectRef[]> {
-  const [videos, evidence, logs, assets, decks] = await Promise.all([
+  const [videos, evidence, logs, assets, decks, generation] = await Promise.all([
     manager.query('SELECT files FROM project_videos WHERE project_id = $1', [projectId]),
     manager.query(
       `SELECT e.bucket, e.object_key FROM task_evidence e
@@ -44,6 +44,8 @@ export async function collectProjectObjects(
        JOIN project_designs d ON d.id = p.design_id WHERE d.project_id = $1 AND p.built_at IS NOT NULL`,
       [projectId],
     ),
+    manager.query(`SELECT r.bucket, r.object_key FROM generation_resources r JOIN generation_jobs j ON j.id=r.job_id
+      WHERE j.project_id=$1 AND r.bucket IS NOT NULL`, [projectId]),
   ]);
 
   const refs: ProjectObjectRef[] = [];
@@ -54,7 +56,7 @@ export async function collectProjectObjects(
       }
     }
   }
-  for (const row of [...evidence, ...logs, ...assets] as Array<{ bucket: string | null; object_key: string }>) {
+  for (const row of [...evidence, ...logs, ...assets, ...generation] as Array<{ bucket: string | null; object_key: string }>) {
     refs.push({ objectKey: row.object_key, bucket: row.bucket || defaultBucket });
   }
   for (const row of decks as Array<{ id: string; design_id: string; bucket: string | null; built_slides: unknown[] | null }>) {
@@ -78,6 +80,7 @@ export async function purgeProjectObjects(
 if (require.main === module) {
   void (async () => {
     const rows: Record<string, unknown[]> = {
+      'FROM generation_resources': [{bucket: 'b5', object_key: 'g1'}],
       'FROM project_videos': [{ files: { recording: { objectKey: 'v1', bucket: 'b2' }, thumb: { objectKey: 'v2' } } }],
       'FROM task_evidence': [{ bucket: 'b3', object_key: 'e1' }],
       'FROM task_logs': [{ bucket: null, object_key: 'l1' }],
@@ -106,9 +109,9 @@ if (require.main === module) {
       await purgeProjectObjects(manager, { ...storage, deleteObject: async () => { throw new Error('down'); } }, 'p1');
     } catch { threw = true; }
     const checks: Array<[string, boolean]> = [
-      ['collects all sources with buckets', got === 'b2/v1,b3/e1,b4/d2,b4/designs/d/presentations/k/deck.pdf,b4/designs/d/presentations/k/slide-1.png,main/d1,main/l1,main/v2'],
+      ['collects all sources with buckets', got === 'b2/v1,b3/e1,b4/d2,b4/designs/d/presentations/k/deck.pdf,b4/designs/d/presentations/k/slide-1.png,b5/g1,main/d1,main/l1,main/v2'],
       ['other project is empty', other.length === 0],
-      ['purge deletes every ref', deleted.length === 8],
+      ['purge deletes every ref', deleted.length === 9],
       ['storage failure rethrows', threw],
     ];
     const failed = checks.filter(([, ok]) => !ok);

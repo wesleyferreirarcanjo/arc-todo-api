@@ -214,7 +214,8 @@ export class MinioStorageService implements OnModuleInit {
     );
     const [designs] = await tx.query(
       `SELECT (SELECT COALESCE(SUM(size_bytes), 0) FROM project_design_assets WHERE bucket = $1)
-            + (SELECT COALESCE(SUM(size_bytes), 0) FROM project_design_presentations WHERE bucket = $1) AS total`,
+            + (SELECT COALESCE(SUM(size_bytes), 0) FROM project_design_presentations WHERE bucket = $1)
+            + (SELECT COALESCE(SUM(size_bytes), 0) FROM generation_resources WHERE bucket = $1) AS total`,
       [this.r2Bucket],
     );
     return Number(evidence[0]?.total ?? 0) + Number(videos[0]?.total ?? 0) + Number(frames.total) + Number(designs.total);

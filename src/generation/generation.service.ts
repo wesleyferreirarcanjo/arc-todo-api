@@ -1,3 +1,4 @@
+import { resolveResources } from './sources';
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { isUUID } from 'class-validator';
 import { randomUUID } from 'node:crypto';
@@ -72,7 +73,7 @@ export class GenerationService {
     return result;
   }
 
-  async resolveRefs(tx: EntityManager, ownerId: string, projectId: string, product: string, refs: string[]) {
+  async resolveRefs(tx: EntityManager, ownerId: string, projectId: string, product: string, refs: string[], depth = 0): Promise<Map<string, string>> {
     const hashes = new Map<string, string>();
     const ids = (prefix: string) => refs.filter(r => r.startsWith(prefix + ':')).map(r => r.split(':')[1]);
     const productIds = ids('product');
@@ -95,6 +96,7 @@ export class GenerationService {
         WHERE p.project_id=$1 AND w.id=ANY($2::uuid[]) FOR SHARE`, [projectId, workflows]);
       for (const row of rows) hashes.set('workflow:' + row.id, row.version);
     }
+    await resolveResources(this, tx, ownerId, projectId, refs, hashes, depth);
     return hashes;
   }
 

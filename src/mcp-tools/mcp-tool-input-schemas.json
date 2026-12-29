@@ -4900,7 +4900,7 @@
         "$ref": "#/$defs/Scope"
       },
       "sourceRefs": {
-        "description": "product:recordId, workflow:uuid or task:uuid.",
+        "description": "product:recordId, workflow:uuid, task:uuid, source:uuid or asset:uuid.",
         "items": {
           "pattern": "^[a-z]+:[A-Za-z0-9_.-]{1,128}$",
           "type": "string"
@@ -5201,7 +5201,7 @@
         "$ref": "#/$defs/Scope"
       },
       "sourceRefs": {
-        "description": "product:recordId, workflow:uuid or task:uuid.",
+        "description": "product:recordId, workflow:uuid, task:uuid, source:uuid or asset:uuid.",
         "items": {
           "pattern": "^[a-z]+:[A-Za-z0-9_.-]{1,128}$",
           "type": "string"
@@ -5705,6 +5705,680 @@
       "expectedRevision"
     ],
     "title": "Resume",
+    "type": "object"
+  },
+  "generation_sources": {
+    "$defs": {
+      "SourceScope": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "product",
+              "workflow",
+              "diagram",
+              "design",
+              "capture",
+              "code",
+              "okf",
+              "saved",
+              "asset"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "product": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Product"
+          },
+          "runId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Runid"
+          },
+          "target": {
+            "default": "web",
+            "enum": [
+              "web",
+              "desktop",
+              "mobile"
+            ],
+            "title": "Target",
+            "type": "string"
+          },
+          "ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                  "type": "string"
+                },
+                "maxItems": 10,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Ids"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "SourceScope",
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Arc Todo JWT, only when the client cannot send an Authorization header",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "description": "Project UUID or unique acronym.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Project Id",
+        "type": "string"
+      },
+      "jobId": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Jobid"
+      },
+      "scope": {
+        "$ref": "#/$defs/SourceScope"
+      },
+      "fields": {
+        "anyOf": [
+          {
+            "items": {
+              "enum": [
+                "body",
+                "excerpt",
+                "capture"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Fields"
+      },
+      "cursor": {
+        "anyOf": [
+          {
+            "maxLength": 200,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Cursor"
+      }
+    },
+    "required": [
+      "project_id",
+      "scope"
+    ],
+    "title": "Sources",
+    "type": "object"
+  },
+  "generation_source_save": {
+    "$defs": {
+      "Source": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "code",
+              "okf",
+              "diagram",
+              "design",
+              "workflow",
+              "capture"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "verification": {
+            "enum": [
+              "verified",
+              "missing"
+            ],
+            "title": "Verification",
+            "type": "string"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
+          },
+          "locator": {
+            "anyOf": [
+              {
+                "maxLength": 240,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Locator"
+          },
+          "excerpt": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Excerpt"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Revision"
+          },
+          "contentHash": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Contenthash"
+          },
+          "runId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Runid"
+          },
+          "branchId": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Branchid"
+          },
+          "clipRef": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z]+:[A-Za-z0-9_.-]{1,128}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Clipref"
+          }
+        },
+        "required": [
+          "kind",
+          "verification"
+        ],
+        "title": "Source",
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Arc Todo JWT, only when the client cannot send an Authorization header",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "description": "Project UUID or unique acronym.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Project Id",
+        "type": "string"
+      },
+      "jobId": {
+        "format": "uuid",
+        "title": "Jobid",
+        "type": "string"
+      },
+      "requestId": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+        "title": "Requestid",
+        "type": "string"
+      },
+      "unitId": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+        "title": "Unitid",
+        "type": "string"
+      },
+      "lease": {
+        "format": "uuid",
+        "title": "Lease",
+        "type": "string"
+      },
+      "records": {
+        "items": {
+          "$ref": "#/$defs/Source"
+        },
+        "maxItems": 20,
+        "minItems": 1,
+        "title": "Records",
+        "type": "array"
+      }
+    },
+    "required": [
+      "project_id",
+      "jobId",
+      "requestId",
+      "unitId",
+      "lease",
+      "records"
+    ],
+    "title": "SourceSave",
+    "type": "object"
+  },
+  "generation_asset": {
+    "$defs": {
+      "FileMetadata": {
+        "additionalProperties": false,
+        "properties": {
+          "runId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Runid"
+          },
+          "purpose": {
+            "anyOf": [
+              {
+                "enum": [
+                  "narration",
+                  "diagram",
+                  "screenshot",
+                  "pdf",
+                  "video"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Purpose"
+          },
+          "mime": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Mime"
+          },
+          "size": {
+            "anyOf": [
+              {
+                "maximum": 33554432,
+                "minimum": 12,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Size"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Sha256"
+          },
+          "consent": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Consent"
+          },
+          "sanitized": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Sanitized"
+          },
+          "complete": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Complete"
+          },
+          "masked": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Masked"
+          },
+          "sourceRefs": {
+            "anyOf": [
+              {
+                "items": {
+                  "pattern": "^[a-z]+:[A-Za-z0-9_.-]{1,128}$",
+                  "type": "string"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Sourcerefs"
+          }
+        },
+        "title": "FileMetadata",
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Arc Todo JWT, only when the client cannot send an Authorization header",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "description": "Project UUID or unique acronym.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Project Id",
+        "type": "string"
+      },
+      "jobId": {
+        "format": "uuid",
+        "title": "Jobid",
+        "type": "string"
+      },
+      "operation": {
+        "enum": [
+          "prepare",
+          "finalize",
+          "inspect",
+          "fetch",
+          "bind"
+        ],
+        "title": "Operation",
+        "type": "string"
+      },
+      "ref": {
+        "anyOf": [
+          {
+            "pattern": "^[a-z]+:[A-Za-z0-9_.-]{1,128}$",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Ref"
+      },
+      "unitId": {
+        "anyOf": [
+          {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Unitid"
+      },
+      "lease": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Lease"
+      },
+      "requestId": {
+        "anyOf": [
+          {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Requestid"
+      },
+      "metadata": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/FileMetadata"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "transfer": {
+        "anyOf": [
+          {
+            "enum": [
+              "host",
+              "resource"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Host uploads multipart file to transferPath with caller JWT. Read downloads via MCP resource or host GET.",
+        "title": "Transfer"
+      }
+    },
+    "required": [
+      "project_id",
+      "jobId",
+      "operation"
+    ],
+    "title": "Asset",
     "type": "object"
   }
 }

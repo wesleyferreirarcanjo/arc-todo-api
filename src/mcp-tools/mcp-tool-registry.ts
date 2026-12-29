@@ -1474,6 +1474,30 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     defaultEnabled: true,
     sortOrder: 276,
   },
+  {
+    key: 'generation_sources',
+    group: 'generation',
+    displayName: 'Generation sources',
+    description: 'List maps, then scope by product and named ids. Use capture with runId for actual visits and gaps.',
+    defaultEnabled: true,
+    sortOrder: 277,
+  },
+  {
+    key: 'generation_source_save',
+    group: 'generation',
+    displayName: 'Generation source_save',
+    description: 'Save verified source digests or explicit missing files. Only non-secret excerpts and repo-relative paths.',
+    defaultEnabled: true,
+    sortOrder: 278,
+  },
+  {
+    key: 'generation_asset',
+    group: 'generation',
+    displayName: 'Generation asset',
+    description: 'Bind a leased unit to a runId for consented recording. Prepare and finalize private uploads or inspect and fetch approved assets. Never pass file bytes.',
+    defaultEnabled: true,
+    sortOrder: 279,
+  },
 ];
 
 export const MCP_TOOL_GROUPS = [
