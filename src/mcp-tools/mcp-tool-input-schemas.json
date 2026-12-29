@@ -7048,5 +7048,714 @@
     ],
     "title": "Export",
     "type": "object"
+  },
+  "tutorial_list": {
+    "additionalProperties": false,
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Arc Todo JWT, only when the client cannot send an Authorization header",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "description": "Project UUID or unique acronym.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Project Id",
+        "type": "string"
+      },
+      "product": {
+        "anyOf": [
+          {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Product"
+      },
+      "locale": {
+        "anyOf": [
+          {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Locale"
+      },
+      "cursor": {
+        "anyOf": [
+          {
+            "pattern": "^\\d{1,6}$",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Cursor"
+      }
+    },
+    "required": [
+      "project_id"
+    ],
+    "title": "Library",
+    "type": "object"
+  },
+  "tutorial_generate": {
+    "$defs": {
+      "Focus": {
+        "additionalProperties": false,
+        "properties": {
+          "x": {
+            "maximum": 1,
+            "minimum": 0,
+            "title": "X",
+            "type": "number"
+          },
+          "y": {
+            "maximum": 1,
+            "minimum": 0,
+            "title": "Y",
+            "type": "number"
+          },
+          "atMs": {
+            "maximum": 30000,
+            "minimum": 0,
+            "title": "Atms",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "x",
+          "y",
+          "atMs"
+        ],
+        "title": "Focus",
+        "type": "object"
+      },
+      "Node": {
+        "additionalProperties": false,
+        "properties": {
+          "x": {
+            "maximum": 1,
+            "minimum": 0,
+            "title": "X",
+            "type": "number"
+          },
+          "y": {
+            "maximum": 1,
+            "minimum": 0,
+            "title": "Y",
+            "type": "number"
+          },
+          "id": {
+            "maxLength": 128,
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "x",
+          "y",
+          "id"
+        ],
+        "title": "Node",
+        "type": "object"
+      },
+      "Scene": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "chapterId": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Chapterid"
+          },
+          "script": {
+            "description": "One localized sentence, also used for timed captions.",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Script",
+            "type": "string"
+          },
+          "sourceRefs": {
+            "items": {
+              "pattern": "^[a-z]+:[A-Za-z0-9_.-]{1,128}$",
+              "type": "string"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "title": "Sourcerefs",
+            "type": "array"
+          },
+          "visualRef": {
+            "description": "Approved footage asset or diagram asset linked to a verified diagram source.",
+            "pattern": "^[a-z]+:[A-Za-z0-9_.-]{1,128}$",
+            "title": "Visualref",
+            "type": "string"
+          },
+          "startMs": {
+            "maximum": 30000,
+            "minimum": 0,
+            "title": "Startms",
+            "type": "integer"
+          },
+          "endMs": {
+            "description": "Cut idle waits. For diagrams start at zero and allow at least 1s per node.",
+            "maximum": 30000,
+            "minimum": 250,
+            "title": "Endms",
+            "type": "integer"
+          },
+          "pauseMs": {
+            "anyOf": [
+              {
+                "maximum": 30000,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Pausems"
+          },
+          "redacted": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Redacted"
+          },
+          "focus": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Focus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Clip action time and normalized target."
+          },
+          "nodes": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/$defs/Node"
+                },
+                "maxItems": 12,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Ordered diagram request path with normalized targets.",
+            "title": "Nodes"
+          },
+          "voice": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Voice"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "audioRef": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z]+:[A-Za-z0-9_.-]{1,128}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Private narration asset. Omit to reuse exact approved speech or wait.",
+            "title": "Audioref"
+          }
+        },
+        "required": [
+          "id",
+          "script",
+          "sourceRefs",
+          "visualRef",
+          "startMs",
+          "endMs"
+        ],
+        "title": "Scene",
+        "type": "object"
+      },
+      "Voice": {
+        "additionalProperties": false,
+        "properties": {
+          "provider": {
+            "maxLength": 128,
+            "title": "Provider",
+            "type": "string"
+          },
+          "model": {
+            "maxLength": 128,
+            "title": "Model",
+            "type": "string"
+          },
+          "version": {
+            "maxLength": 128,
+            "title": "Version",
+            "type": "string"
+          },
+          "voice": {
+            "maxLength": 128,
+            "title": "Voice",
+            "type": "string"
+          },
+          "delivery": {
+            "maxLength": 128,
+            "title": "Delivery",
+            "type": "string"
+          },
+          "pronunciation": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Pronunciation"
+          },
+          "consent": {
+            "description": "Confirm voice, provider, cost and transfer approval first.",
+            "title": "Consent",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "provider",
+          "model",
+          "version",
+          "voice",
+          "delivery",
+          "consent"
+        ],
+        "title": "Voice",
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Arc Todo JWT, only when the client cannot send an Authorization header",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "description": "Project UUID or unique acronym.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Project Id",
+        "type": "string"
+      },
+      "jobId": {
+        "format": "uuid",
+        "title": "Jobid",
+        "type": "string"
+      },
+      "requestId": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+        "title": "Requestid",
+        "type": "string"
+      },
+      "unitId": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+        "title": "Unitid",
+        "type": "string"
+      },
+      "lease": {
+        "format": "uuid",
+        "title": "Lease",
+        "type": "string"
+      },
+      "baseRevision": {
+        "minimum": 0,
+        "title": "Baserevision",
+        "type": "integer"
+      },
+      "lesson": {
+        "maxLength": 128,
+        "pattern": "^(architecture|intro|setup|administration|(?:workflow|technical)\\.[\\w.-]+)$",
+        "title": "Lesson",
+        "type": "string"
+      },
+      "title": {
+        "maxLength": 128,
+        "title": "Title",
+        "type": "string"
+      },
+      "brand": {
+        "maxLength": 40,
+        "title": "Brand",
+        "type": "string"
+      },
+      "locale": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+        "title": "Locale",
+        "type": "string"
+      },
+      "scenes": {
+        "items": {
+          "$ref": "#/$defs/Scene"
+        },
+        "maxItems": 24,
+        "minItems": 1,
+        "title": "Scenes",
+        "type": "array"
+      }
+    },
+    "required": [
+      "project_id",
+      "jobId",
+      "requestId",
+      "unitId",
+      "lease",
+      "baseRevision",
+      "lesson",
+      "title",
+      "brand",
+      "locale",
+      "scenes"
+    ],
+    "title": "Generate",
+    "type": "object"
+  },
+  "tutorial_get": {
+    "additionalProperties": false,
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Arc Todo JWT, only when the client cannot send an Authorization header",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "description": "Project UUID or unique acronym.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Project Id",
+        "type": "string"
+      },
+      "tutorialId": {
+        "format": "uuid",
+        "title": "Tutorialid",
+        "type": "string"
+      },
+      "revision": {
+        "minimum": 1,
+        "title": "Revision",
+        "type": "integer"
+      },
+      "sceneIds": {
+        "anyOf": [
+          {
+            "items": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+              "type": "string"
+            },
+            "maxItems": 24,
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Sceneids"
+      },
+      "fields": {
+        "anyOf": [
+          {
+            "items": {
+              "enum": [
+                "script",
+                "voice",
+                "visual",
+                "sources"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Fields"
+      },
+      "cursor": {
+        "anyOf": [
+          {
+            "pattern": "^\\d{1,6}$",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Cursor"
+      }
+    },
+    "required": [
+      "project_id",
+      "tutorialId",
+      "revision"
+    ],
+    "title": "Get",
+    "type": "object"
+  },
+  "tutorial_render": {
+    "additionalProperties": false,
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Arc Todo JWT, only when the client cannot send an Authorization header",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "description": "Project UUID or unique acronym.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Project Id",
+        "type": "string"
+      },
+      "tutorialId": {
+        "format": "uuid",
+        "title": "Tutorialid",
+        "type": "string"
+      },
+      "revision": {
+        "minimum": 1,
+        "title": "Revision",
+        "type": "integer"
+      },
+      "format": {
+        "enum": [
+          "webm",
+          "mp4"
+        ],
+        "title": "Format",
+        "type": "string"
+      },
+      "requestId": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+        "title": "Requestid",
+        "type": "string"
+      }
+    },
+    "required": [
+      "project_id",
+      "tutorialId",
+      "revision",
+      "format",
+      "requestId"
+    ],
+    "title": "Render",
+    "type": "object"
+  },
+  "tutorial_retake": {
+    "additionalProperties": false,
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Arc Todo JWT, only when the client cannot send an Authorization header",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "description": "Project UUID or unique acronym.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Project Id",
+        "type": "string"
+      },
+      "tutorialId": {
+        "format": "uuid",
+        "title": "Tutorialid",
+        "type": "string"
+      },
+      "revision": {
+        "minimum": 1,
+        "title": "Revision",
+        "type": "integer"
+      },
+      "sceneId": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+        "title": "Sceneid",
+        "type": "string"
+      },
+      "script": {
+        "maxLength": 120,
+        "minLength": 1,
+        "title": "Script",
+        "type": "string"
+      },
+      "requestId": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+        "title": "Requestid",
+        "type": "string"
+      }
+    },
+    "required": [
+      "project_id",
+      "tutorialId",
+      "revision",
+      "sceneId",
+      "script",
+      "requestId"
+    ],
+    "title": "Retake",
+    "type": "object"
   }
 }
