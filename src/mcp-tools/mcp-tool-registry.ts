@@ -1498,6 +1498,46 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     defaultEnabled: true,
     sortOrder: 279,
   },
+  {
+    key: 'documentation_plan',
+    group: 'generation',
+    displayName: 'Documentation plan',
+    description: 'Outline a Product map by audience and locale. Supply scope for custom topics and dependencies.',
+    defaultEnabled: true,
+    sortOrder: 310,
+  },
+  {
+    key: 'documentation_get',
+    group: 'generation',
+    displayName: 'Documentation get',
+    description: 'Page through a manual or read body and original by chapter ID. Check revision and gaps.',
+    defaultEnabled: true,
+    sortOrder: 311,
+  },
+  {
+    key: 'documentation_generate',
+    group: 'generation',
+    displayName: 'Documentation generate',
+    description: 'Save caller-authored drafts under a generation lease. Cite product: IDs and verified source: refs. Pair diagram assets with diagramRef and nodeIds. Steps require passed captures. Human prose is preserved.',
+    defaultEnabled: true,
+    sortOrder: 312,
+  },
+  {
+    key: 'documentation_review',
+    group: 'generation',
+    displayName: 'Documentation review',
+    description: 'Approve or reject the selected chapters at this revision. Omitting ids reviews all chapters. No publication.',
+    defaultEnabled: true,
+    sortOrder: 313,
+  },
+  {
+    key: 'documentation_export',
+    group: 'generation',
+    displayName: 'Documentation export',
+    description: 'Render approved chapters in one language for the requested audiences. Use returned jobId and ref with generation_asset fetch for private download.',
+    defaultEnabled: true,
+    sortOrder: 314,
+  },
 ];
 
 export const MCP_TOOL_GROUPS = [

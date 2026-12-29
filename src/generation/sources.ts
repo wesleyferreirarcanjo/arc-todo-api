@@ -75,7 +75,7 @@ export async function visits(tx: EntityManager, owner: string, project: string, 
 }
 
 export const catalogQueries = {
-  diagram: 'SELECT id, title, updated_at::text AS revision, updated_at FROM project_diagrams WHERE project_id=$1',
+  diagram: 'SELECT id, title, (extract(epoch FROM updated_at)*1000000)::bigint::text AS revision, updated_at FROM project_diagrams WHERE project_id=$1',
   design: `SELECT p.id, p.name AS title, p.version::text AS revision, p.updated_at FROM project_design_pages p
     JOIN project_designs d ON d.id=p.design_id WHERE d.project_id=$1`,
   workflow: `SELECT w.id, r.draft->>'journey' AS title, r.id::text AS revision, r.created_at AS updated_at

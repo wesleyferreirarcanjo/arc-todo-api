@@ -62,10 +62,12 @@ import { Workflow, WorkflowProject, WorkflowRevision, WorkflowScreenVersion } fr
 import { ProjectVideo } from '../videos/project-video.entity';
 
 import { GenerationJob, GenerationUnit } from '../generation/generation.entity';
+import { Edition } from '../generation/documentation.entity';
 
 export const entities = [
   GenerationJob,
   GenerationUnit,
+  Edition,
   QaEnvironment,
   User,
   DesktopAuthSession,

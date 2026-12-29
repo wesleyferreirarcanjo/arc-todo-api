@@ -6380,5 +6380,673 @@
     ],
     "title": "Asset",
     "type": "object"
+  },
+  "documentation_plan": {
+    "$defs": {
+      "Topic": {
+        "additionalProperties": false,
+        "properties": {
+          "topic": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+            "title": "Topic",
+            "type": "string"
+          },
+          "audience": {
+            "enum": [
+              "user",
+              "owner",
+              "developer"
+            ],
+            "title": "Audience",
+            "type": "string"
+          },
+          "sourceRefs": {
+            "items": {
+              "pattern": "^[a-z]+:[A-Za-z0-9_.-]{1,128}$",
+              "type": "string"
+            },
+            "maxItems": 24,
+            "title": "Sourcerefs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "topic",
+          "audience"
+        ],
+        "title": "Topic",
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Arc Todo JWT, only when the client cannot send an Authorization header",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "description": "Project UUID or unique acronym.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Project Id",
+        "type": "string"
+      },
+      "product": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+        "title": "Product",
+        "type": "string"
+      },
+      "audiences": {
+        "items": {
+          "enum": [
+            "user",
+            "owner",
+            "developer"
+          ],
+          "type": "string"
+        },
+        "maxItems": 3,
+        "minItems": 1,
+        "title": "Audiences",
+        "type": "array"
+      },
+      "locales": {
+        "items": {
+          "pattern": "^[a-z]{2,3}(-[A-Z]{2})?$",
+          "type": "string"
+        },
+        "maxItems": 8,
+        "minItems": 1,
+        "title": "Locales",
+        "type": "array"
+      },
+      "scope": {
+        "anyOf": [
+          {
+            "items": {
+              "$ref": "#/$defs/Topic"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Scope"
+      }
+    },
+    "required": [
+      "project_id",
+      "product",
+      "audiences",
+      "locales"
+    ],
+    "title": "Plan",
+    "type": "object"
+  },
+  "documentation_get": {
+    "additionalProperties": false,
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Arc Todo JWT, only when the client cannot send an Authorization header",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "description": "Project UUID or unique acronym.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Project Id",
+        "type": "string"
+      },
+      "editionId": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+        "title": "Editionid",
+        "type": "string"
+      },
+      "ids": {
+        "anyOf": [
+          {
+            "items": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+              "type": "string"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Ids"
+      },
+      "fields": {
+        "anyOf": [
+          {
+            "items": {
+              "enum": [
+                "body",
+                "original"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Fields"
+      },
+      "cursor": {
+        "anyOf": [
+          {
+            "pattern": "^[0-9]{1,4}$",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Cursor"
+      },
+      "revision": {
+        "anyOf": [
+          {
+            "minimum": 1,
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Revision"
+      }
+    },
+    "required": [
+      "project_id",
+      "editionId"
+    ],
+    "title": "Get",
+    "type": "object"
+  },
+  "documentation_generate": {
+    "$defs": {
+      "Chapter": {
+        "additionalProperties": false,
+        "properties": {
+          "topic": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+            "title": "Topic",
+            "type": "string"
+          },
+          "audience": {
+            "enum": [
+              "user",
+              "owner",
+              "developer"
+            ],
+            "title": "Audience",
+            "type": "string"
+          },
+          "sourceRefs": {
+            "items": {
+              "pattern": "^[a-z]+:[A-Za-z0-9_.-]{1,128}$",
+              "type": "string"
+            },
+            "maxItems": 24,
+            "title": "Sourcerefs",
+            "type": "array"
+          },
+          "locale": {
+            "pattern": "^[a-z]{2,3}(-[A-Z]{2})?$",
+            "title": "Locale",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 50000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          },
+          "example": {
+            "maxLength": 3000,
+            "minLength": 1,
+            "title": "Example",
+            "type": "string"
+          },
+          "assetRefs": {
+            "items": {
+              "pattern": "^[a-z]+:[A-Za-z0-9_.-]{1,128}$",
+              "type": "string"
+            },
+            "maxItems": 12,
+            "title": "Assetrefs",
+            "type": "array"
+          },
+          "figures": {
+            "items": {
+              "$ref": "#/$defs/Figure"
+            },
+            "maxItems": 12,
+            "title": "Figures",
+            "type": "array"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/$defs/Step"
+            },
+            "maxItems": 16,
+            "title": "Steps",
+            "type": "array"
+          }
+        },
+        "required": [
+          "topic",
+          "audience",
+          "locale",
+          "title",
+          "text",
+          "example"
+        ],
+        "title": "Chapter",
+        "type": "object"
+      },
+      "Figure": {
+        "additionalProperties": false,
+        "properties": {
+          "ref": {
+            "pattern": "^[a-z]+:[A-Za-z0-9_.-]{1,128}$",
+            "title": "Ref",
+            "type": "string"
+          },
+          "caption": {
+            "maxLength": 400,
+            "minLength": 1,
+            "title": "Caption",
+            "type": "string"
+          },
+          "diagramRef": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z]+:[A-Za-z0-9_.-]{1,128}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Diagramref"
+          },
+          "nodeIds": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 50,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Nodeids"
+          }
+        },
+        "required": [
+          "ref",
+          "caption"
+        ],
+        "title": "Figure",
+        "type": "object"
+      },
+      "Step": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Action",
+            "type": "string"
+          },
+          "result": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Result",
+            "type": "string"
+          },
+          "captureRef": {
+            "pattern": "^[a-z]+:[A-Za-z0-9_.-]{1,128}$",
+            "title": "Captureref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "result",
+          "captureRef"
+        ],
+        "title": "Step",
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Arc Todo JWT, only when the client cannot send an Authorization header",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "description": "Project UUID or unique acronym.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Project Id",
+        "type": "string"
+      },
+      "editionId": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+        "title": "Editionid",
+        "type": "string"
+      },
+      "jobId": {
+        "format": "uuid",
+        "title": "Jobid",
+        "type": "string"
+      },
+      "unitId": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+        "title": "Unitid",
+        "type": "string"
+      },
+      "lease": {
+        "format": "uuid",
+        "title": "Lease",
+        "type": "string"
+      },
+      "baseRevision": {
+        "minimum": 0,
+        "title": "Baserevision",
+        "type": "integer"
+      },
+      "requestId": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+        "title": "Requestid",
+        "type": "string"
+      },
+      "chapters": {
+        "items": {
+          "$ref": "#/$defs/Chapter"
+        },
+        "maxItems": 10,
+        "minItems": 1,
+        "title": "Chapters",
+        "type": "array"
+      }
+    },
+    "required": [
+      "project_id",
+      "editionId",
+      "jobId",
+      "unitId",
+      "lease",
+      "baseRevision",
+      "requestId",
+      "chapters"
+    ],
+    "title": "Generate",
+    "type": "object"
+  },
+  "documentation_review": {
+    "additionalProperties": false,
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Arc Todo JWT, only when the client cannot send an Authorization header",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "description": "Project UUID or unique acronym.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Project Id",
+        "type": "string"
+      },
+      "editionId": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+        "title": "Editionid",
+        "type": "string"
+      },
+      "revision": {
+        "minimum": 1,
+        "title": "Revision",
+        "type": "integer"
+      },
+      "requestId": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+        "title": "Requestid",
+        "type": "string"
+      },
+      "ids": {
+        "anyOf": [
+          {
+            "items": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+              "type": "string"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Ids"
+      },
+      "decision": {
+        "enum": [
+          "approve",
+          "reject"
+        ],
+        "title": "Decision",
+        "type": "string"
+      }
+    },
+    "required": [
+      "project_id",
+      "editionId",
+      "revision",
+      "requestId",
+      "decision"
+    ],
+    "title": "Review",
+    "type": "object"
+  },
+  "documentation_export": {
+    "additionalProperties": false,
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Arc Todo JWT, only when the client cannot send an Authorization header",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "description": "Project UUID or unique acronym.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Project Id",
+        "type": "string"
+      },
+      "editionId": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+        "title": "Editionid",
+        "type": "string"
+      },
+      "revision": {
+        "minimum": 1,
+        "title": "Revision",
+        "type": "integer"
+      },
+      "requestId": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+        "title": "Requestid",
+        "type": "string"
+      },
+      "audiences": {
+        "items": {
+          "enum": [
+            "user",
+            "owner",
+            "developer"
+          ],
+          "type": "string"
+        },
+        "maxItems": 3,
+        "minItems": 1,
+        "title": "Audiences",
+        "type": "array"
+      },
+      "locale": {
+        "pattern": "^[a-z]{2,3}(-[A-Z]{2})?$",
+        "title": "Locale",
+        "type": "string"
+      }
+    },
+    "required": [
+      "project_id",
+      "editionId",
+      "revision",
+      "requestId",
+      "audiences",
+      "locale"
+    ],
+    "title": "Export",
+    "type": "object"
   }
 }

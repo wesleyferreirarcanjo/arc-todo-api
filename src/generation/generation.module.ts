@@ -1,4 +1,6 @@
 import { ProductModule } from '../product/product.module';
+import { DocumentationController } from './documentation.controller';
+import { DocumentationService } from './documentation.service';
 import { GenerationAssetsService } from './assets.service';
 import { Module } from '@nestjs/common';
 import { ProjectAccessModule } from '../projects/project-access.module';
@@ -7,8 +9,8 @@ import { GenerationService } from './generation.service';
 
 @Module({
   imports: [ProjectAccessModule, ProductModule],
-  controllers: [GenerationController],
-  providers: [GenerationService, GenerationAssetsService],
+  controllers: [GenerationController, DocumentationController],
+  providers: [GenerationService, GenerationAssetsService, DocumentationService],
   exports: [GenerationService, GenerationAssetsService],
 })
 export class GenerationModule {}
