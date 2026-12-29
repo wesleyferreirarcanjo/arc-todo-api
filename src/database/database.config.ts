@@ -61,7 +61,11 @@ import { Impact, ImpactReview } from '../workflows/impact.entity';
 import { Workflow, WorkflowProject, WorkflowRevision, WorkflowScreenVersion } from '../workflows/workflow.entity';
 import { ProjectVideo } from '../videos/project-video.entity';
 
+import { GenerationJob, GenerationUnit } from '../generation/generation.entity';
+
 export const entities = [
+  GenerationJob,
+  GenerationUnit,
   QaEnvironment,
   User,
   DesktopAuthSession,
