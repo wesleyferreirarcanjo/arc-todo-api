@@ -21,8 +21,13 @@ async function check() {
   current.set('product:setup', '2');
   assert.deepEqual(chapters.filter(c => gaps(c, current).length).map(c => c.topic), ['setup']);
   assert.throws(() => checkRevision(2,1), /revision/);
-  const selected = selectChapters(chapters, ['user'], 'pt-BR');
+  const { approved: selected, omitted } = selectChapters(chapters, ['user'], 'pt-BR');
   assert.deepEqual(selected.map(c => c.topic), ['intro','setup']);
+  assert.deepEqual(omitted, []);
+  const pending = chapters.map(c => ({ ...c, status: c.topic === 'intro' ? c.status : 'draft' as const }));
+  const partial = selectChapters(pending, ['user'], 'pt-BR');
+  assert.deepEqual([partial.approved.map(c => c.topic), partial.omitted], [['intro'], ['setup']]);
+  assert.throws(() => selectChapters(pending, ['user','developer'], 'pt-BR'));
   const chunk = (key: string, data: Buffer) => {
     const len = Buffer.alloc(4), crc = Buffer.alloc(4);
     len.writeUInt32BE(data.length);
@@ -38,6 +43,9 @@ async function check() {
   const html = printHtml(book);
   assert(!html.includes('private') && !html.includes('architecture') && !html.includes('<script>'));
   assert(html.includes('Sumário') && html.includes('&lt;script&gt;'));
+  assert(!html.includes('Ainda não incluídos'));
+  const partialHtml = printHtml({ ...book, chapters: partial.approved, omitted: ['<b>setup'] });
+  assert(partialHtml.includes('Ainda não incluídos') && partialHtml.includes('<li>&lt;b&gt;setup</li>'));
   assert.equal(formatText('## Start\n\n1. Run `npm ci`.\n2. Open <b>\n\n- One\n- Two'),
     '<h3>Start</h3><ol start="1"><li>Run <code>npm ci</code>.</li><li>Open &lt;b&gt;</li></ol><ul><li>One</li><li>Two</li></ul>');
   assert.equal(formatText('Who sees what\nOnly members.\n\nA full sentence.\nNext line.'),

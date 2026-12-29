@@ -2,7 +2,7 @@ import { chromium, type LaunchOptions } from 'playwright';
 import type { Chapter } from './documentation.entity';
 import { requireInput } from './plan';
 
-interface Book { name: string; color: string; locale: string; chapters: Chapter[] }
+interface Book { name: string; color: string; locale: string; chapters: Chapter[]; omitted?: string[] }
 export const renderer = 'manual-v2';
 const escape = (value: string) => value.replaceAll('&','&amp;').replaceAll('<','&lt;')
   .replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;');
@@ -66,6 +66,9 @@ export function printHtml(book: Book) {
   figcaption,small { font-size:10pt; color:#394456 } .verified { break-before:avoid }
   </style></head><body><h1>${escape(book.name)}</h1><p>${guide}</p><h3>${pt ? 'Sumário' : 'Contents'}</h3>
   <ol>${book.chapters.map((c,i) => `<li><a href="#c${i}">${escape(c.title)}</a></li>`).join('')}</ol>
+  ${book.omitted?.length ? `<h3>${pt ? 'Ainda não incluídos' : 'Not included yet'}</h3><p>${pt
+    ? 'Estes capítulos aguardam aprovação.' : 'These chapters are waiting for approval.'}</p><ul>${
+    book.omitted.map(title => `<li>${escape(title)}</li>`).join('')}</ul>` : ''}
   ${book.chapters.map((c,i) => `<h2 id="c${i}">${i+1}. ${escape(c.title)}</h2>${formatText(c.text)}
   <h3>${pt ? 'Exemplo' : 'Example'}</h3>${formatText(c.example)}
   ${c.figures.map(f => figure(f.image,f.caption + (f.version ? ' · ' + f.version + ' · ' + f.labels!.join(' → ') : ''))).join('')}

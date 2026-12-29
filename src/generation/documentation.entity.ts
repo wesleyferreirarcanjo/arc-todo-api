@@ -87,6 +87,7 @@ export function gaps(c: Chapter, current: Map<string,string>) {
 export function selectChapters(chapters: Chapter[], audiences: string[], locale: string) {
   requireInput(list(audiences, audience,3) && audiences.length && language(locale));
   const selected = chapters.filter(c => c.locale === locale && audiences.includes(c.audience));
-  requireInput(audiences.every(a => selected.some(c => c.audience === a)) && selected.every(c => c.status === 'approved'));
-  return selected;
+  const approved = selected.filter(c => c.status === 'approved');
+  requireInput(audiences.every(a => approved.some(c => c.audience === a)));
+  return { approved, omitted: selected.filter(c => c.status !== 'approved').map(c => c.title) };
 }

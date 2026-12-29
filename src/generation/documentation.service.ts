@@ -164,8 +164,8 @@ export class DocumentationService {
             } else c.status = 'rejected';
           }
         } else {
-          const ordered = selectChapters(chapters,body.audiences,body.locale);
-          return this.export(tx,edition,ordered,map.name,project.color);
+          const { approved,omitted } = selectChapters(chapters,body.audiences,body.locale);
+          return this.export(tx,edition,approved,omitted,map.name,project.color);
         }
         requireInput(chapters.length <= 200 && Buffer.byteLength(JSON.stringify(chapters)) <= 4000000);
         await tx.insert(Edition, { ...identity, chapters, originals, revision:revision+1, operation });
@@ -244,12 +244,12 @@ export class DocumentationService {
     }
   }
 
-  private async export(tx: EntityManager, edition: Edition, chapters: Chapter[], name: string, color: string) {
+  private async export(tx: EntityManager, edition: Edition, chapters: Chapter[], omitted: string[], name: string, color: string) {
     const {ownerId,projectId,product} = edition;
     const current = await this.jobs.resolveRefs(tx,ownerId,projectId,product,refs(chapters));
     if (chapters.some(c => gaps(c,current).length)) throw new ConflictException('Review changed sources before exporting.');
     const locale = chapters[0].locale;
-    const book = { name,color,locale,chapters };
+    const book = { name,color,locale,chapters,omitted };
     const unitId = 'pdf-' + digest({ book,renderer });
     const [cached] = await tx.query(`SELECT j.id FROM generation_jobs j WHERE j.owner_id=$1 AND j.project_id=$2
       AND j.state='completed' AND j.plan->'scope'->'units'->0->>'unitId'=$3
