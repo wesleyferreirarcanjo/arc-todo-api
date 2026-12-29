@@ -44,7 +44,7 @@ export function requireInput(valid: unknown): asserts valid {
 }
 export const key = (v: unknown) => typeof v === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(v);
 export const ref = (v: unknown) => typeof v === 'string' && /^[a-z]+:[A-Za-z0-9_.-]{1,128}$/.test(v);
-export const list = (v: unknown, valid: (s: unknown) => boolean, max = 500): v is string[] =>
+export const list = (v: unknown, valid: (s: unknown) => boolean, max = 1000): v is string[] =>
   Array.isArray(v) && v.length <= max && new Set(v).size === v.length && v.every(valid);
 export function only(v: unknown, allowed: readonly string[]) {
   requireInput(v && typeof v === 'object' && !Array.isArray(v) &&
@@ -56,15 +56,16 @@ function options(v: Options = {}) {
   return v;
 }
 
-export function normalize(input: PlanInput): PlanInput {
+export function normalize(input: PlanInput) {
   const { product, scope, sourceRefs } = input;
   only(scope, ['units']);
   requireInput(key(product) && list(sourceRefs, ref) && Array.isArray(scope.units) &&
-    scope.units.length > 0 && scope.units.length <= 500);
+    scope.units.length > 0 && scope.units.length <= 1000 && Buffer.byteLength(JSON.stringify(input)) <= 2_000_000);
+  let links = 0;
   const units = scope.units.map(u => {
     only(u, ['unitId', 'outputContract', 'dependsOn', 'inputRefs', 'options', 'approval', 'estimatedTokens', 'effectKey']);
     const { dependsOn = [], inputRefs = sourceRefs, estimatedTokens: estimate } = u;
-    requireInput(key(u.unitId) && key(u.outputContract) && list(dependsOn, key, 100) &&
+    requireInput((links += inputRefs?.length ?? 0) <= 25000 && key(u.unitId) && key(u.outputContract) && list(dependsOn, key, 100) &&
       list(inputRefs, ref) && inputRefs.every(r => sourceRefs.includes(r)) &&
       (u.approval === undefined || key(u.approval)) && (u.effectKey === undefined || key(u.effectKey)) &&
       (estimate === undefined || (Number.isSafeInteger(estimate) && estimate >= 0 && estimate <= 1e9)));

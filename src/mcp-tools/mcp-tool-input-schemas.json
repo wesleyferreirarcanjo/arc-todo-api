@@ -4641,5 +4641,1070 @@
     ],
     "type": "object",
     "additionalProperties": false
+  },
+  "generation_plan": {
+    "$defs": {
+      "Options": {
+        "additionalProperties": false,
+        "properties": {
+          "modelPolicy": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Modelpolicy"
+          },
+          "locale": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Locale"
+          },
+          "persona": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Persona"
+          },
+          "theme": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Theme"
+          },
+          "renderer": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Renderer"
+          },
+          "ruleVersion": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Ruleversion"
+          }
+        },
+        "title": "Options",
+        "type": "object"
+      },
+      "Scope": {
+        "additionalProperties": false,
+        "properties": {
+          "units": {
+            "items": {
+              "$ref": "#/$defs/Unit"
+            },
+            "maxItems": 1000,
+            "minItems": 1,
+            "title": "Units",
+            "type": "array"
+          }
+        },
+        "required": [
+          "units"
+        ],
+        "title": "Scope",
+        "type": "object"
+      },
+      "Unit": {
+        "additionalProperties": false,
+        "properties": {
+          "unitId": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+            "title": "Unitid",
+            "type": "string"
+          },
+          "outputContract": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+            "title": "Outputcontract",
+            "type": "string"
+          },
+          "dependsOn": {
+            "anyOf": [
+              {
+                "items": {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                  "type": "string"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Dependson"
+          },
+          "inputRefs": {
+            "anyOf": [
+              {
+                "items": {
+                  "pattern": "^[a-z]+:[A-Za-z0-9_.-]{1,128}$",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Inputrefs"
+          },
+          "options": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Options"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "approval": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Use pending to request approval, then the approved fingerprint.",
+            "title": "Approval"
+          },
+          "effectKey": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Stable external effect key. Reconcile before retrying.",
+            "title": "Effectkey"
+          },
+          "estimatedTokens": {
+            "anyOf": [
+              {
+                "maximum": 1000000000,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Estimatedtokens"
+          }
+        },
+        "required": [
+          "unitId",
+          "outputContract"
+        ],
+        "title": "Unit",
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Arc Todo JWT, only when the client cannot send an Authorization header",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "description": "Project UUID or unique acronym.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Project Id",
+        "type": "string"
+      },
+      "product": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+        "title": "Product",
+        "type": "string"
+      },
+      "scope": {
+        "$ref": "#/$defs/Scope"
+      },
+      "sourceRefs": {
+        "description": "product:recordId, workflow:uuid or task:uuid.",
+        "items": {
+          "pattern": "^[a-z]+:[A-Za-z0-9_.-]{1,128}$",
+          "type": "string"
+        },
+        "maxItems": 1000,
+        "title": "Sourcerefs",
+        "type": "array"
+      },
+      "options": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Options"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "cursor": {
+        "anyOf": [
+          {
+            "pattern": "^[0-9]{1,4}$",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Cursor"
+      }
+    },
+    "required": [
+      "project_id",
+      "product",
+      "scope",
+      "sourceRefs"
+    ],
+    "title": "Plan",
+    "type": "object"
+  },
+  "generation_start": {
+    "$defs": {
+      "Options": {
+        "additionalProperties": false,
+        "properties": {
+          "modelPolicy": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Modelpolicy"
+          },
+          "locale": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Locale"
+          },
+          "persona": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Persona"
+          },
+          "theme": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Theme"
+          },
+          "renderer": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Renderer"
+          },
+          "ruleVersion": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Ruleversion"
+          }
+        },
+        "title": "Options",
+        "type": "object"
+      },
+      "Scope": {
+        "additionalProperties": false,
+        "properties": {
+          "units": {
+            "items": {
+              "$ref": "#/$defs/Unit"
+            },
+            "maxItems": 1000,
+            "minItems": 1,
+            "title": "Units",
+            "type": "array"
+          }
+        },
+        "required": [
+          "units"
+        ],
+        "title": "Scope",
+        "type": "object"
+      },
+      "Unit": {
+        "additionalProperties": false,
+        "properties": {
+          "unitId": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+            "title": "Unitid",
+            "type": "string"
+          },
+          "outputContract": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+            "title": "Outputcontract",
+            "type": "string"
+          },
+          "dependsOn": {
+            "anyOf": [
+              {
+                "items": {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                  "type": "string"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Dependson"
+          },
+          "inputRefs": {
+            "anyOf": [
+              {
+                "items": {
+                  "pattern": "^[a-z]+:[A-Za-z0-9_.-]{1,128}$",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Inputrefs"
+          },
+          "options": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Options"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "approval": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Use pending to request approval, then the approved fingerprint.",
+            "title": "Approval"
+          },
+          "effectKey": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Stable external effect key. Reconcile before retrying.",
+            "title": "Effectkey"
+          },
+          "estimatedTokens": {
+            "anyOf": [
+              {
+                "maximum": 1000000000,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Estimatedtokens"
+          }
+        },
+        "required": [
+          "unitId",
+          "outputContract"
+        ],
+        "title": "Unit",
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Arc Todo JWT, only when the client cannot send an Authorization header",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "description": "Project UUID or unique acronym.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Project Id",
+        "type": "string"
+      },
+      "product": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+        "title": "Product",
+        "type": "string"
+      },
+      "scope": {
+        "$ref": "#/$defs/Scope"
+      },
+      "sourceRefs": {
+        "description": "product:recordId, workflow:uuid or task:uuid.",
+        "items": {
+          "pattern": "^[a-z]+:[A-Za-z0-9_.-]{1,128}$",
+          "type": "string"
+        },
+        "maxItems": 1000,
+        "title": "Sourcerefs",
+        "type": "array"
+      },
+      "options": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Options"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "requestId": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+        "title": "Requestid",
+        "type": "string"
+      },
+      "planDigest": {
+        "pattern": "^[a-f0-9]{64}$",
+        "title": "Plandigest",
+        "type": "string"
+      }
+    },
+    "required": [
+      "project_id",
+      "product",
+      "scope",
+      "sourceRefs",
+      "requestId",
+      "planDigest"
+    ],
+    "title": "Start",
+    "type": "object"
+  },
+  "generation_status": {
+    "additionalProperties": false,
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Arc Todo JWT, only when the client cannot send an Authorization header",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "description": "Project UUID or unique acronym.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Project Id",
+        "type": "string"
+      },
+      "jobId": {
+        "format": "uuid",
+        "title": "Jobid",
+        "type": "string"
+      },
+      "fields": {
+        "anyOf": [
+          {
+            "items": {
+              "enum": [
+                "units",
+                "resultRefs",
+                "usage"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Fields"
+      },
+      "cursor": {
+        "anyOf": [
+          {
+            "pattern": "^[0-9]{1,4}$",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Cursor"
+      }
+    },
+    "required": [
+      "project_id",
+      "jobId"
+    ],
+    "title": "Status",
+    "type": "object"
+  },
+  "generation_claim": {
+    "additionalProperties": false,
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Arc Todo JWT, only when the client cannot send an Authorization header",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "description": "Project UUID or unique acronym.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Project Id",
+        "type": "string"
+      },
+      "jobId": {
+        "format": "uuid",
+        "title": "Jobid",
+        "type": "string"
+      },
+      "requestId": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+        "title": "Requestid",
+        "type": "string"
+      },
+      "unitId": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+        "title": "Unitid",
+        "type": "string"
+      },
+      "workerId": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+        "title": "Workerid",
+        "type": "string"
+      }
+    },
+    "required": [
+      "project_id",
+      "jobId",
+      "requestId",
+      "unitId",
+      "workerId"
+    ],
+    "title": "Claim",
+    "type": "object"
+  },
+  "generation_checkpoint": {
+    "$defs": {
+      "Usage": {
+        "additionalProperties": false,
+        "properties": {
+          "estimatedTokens": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Estimatedtokens"
+          },
+          "reportedTokens": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reportedtokens"
+          },
+          "durationMs": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Durationms"
+          },
+          "cacheHits": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cachehits"
+          }
+        },
+        "title": "Usage",
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Arc Todo JWT, only when the client cannot send an Authorization header",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "description": "Project UUID or unique acronym.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Project Id",
+        "type": "string"
+      },
+      "jobId": {
+        "format": "uuid",
+        "title": "Jobid",
+        "type": "string"
+      },
+      "requestId": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+        "title": "Requestid",
+        "type": "string"
+      },
+      "unitId": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+        "title": "Unitid",
+        "type": "string"
+      },
+      "lease": {
+        "format": "uuid",
+        "title": "Lease",
+        "type": "string"
+      },
+      "expectedRevision": {
+        "minimum": 1,
+        "title": "Expectedrevision",
+        "type": "integer"
+      },
+      "state": {
+        "enum": [
+          "succeeded",
+          "failed",
+          "blocked"
+        ],
+        "title": "State",
+        "type": "string"
+      },
+      "resultRefs": {
+        "items": {
+          "pattern": "^[a-z]+:[A-Za-z0-9_.-]{1,128}$",
+          "type": "string"
+        },
+        "maxItems": 32,
+        "title": "Resultrefs",
+        "type": "array"
+      },
+      "usage": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Usage"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "decision": {
+        "anyOf": [
+          {
+            "enum": [
+              "approved",
+              "rejected",
+              "pending"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Decision"
+      }
+    },
+    "required": [
+      "project_id",
+      "jobId",
+      "requestId",
+      "unitId",
+      "lease",
+      "expectedRevision",
+      "state",
+      "resultRefs"
+    ],
+    "title": "Checkpoint",
+    "type": "object"
+  },
+  "generation_cancel": {
+    "additionalProperties": false,
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Arc Todo JWT, only when the client cannot send an Authorization header",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "description": "Project UUID or unique acronym.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Project Id",
+        "type": "string"
+      },
+      "jobId": {
+        "format": "uuid",
+        "title": "Jobid",
+        "type": "string"
+      },
+      "requestId": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+        "title": "Requestid",
+        "type": "string"
+      }
+    },
+    "required": [
+      "project_id",
+      "jobId",
+      "requestId"
+    ],
+    "title": "Mutation",
+    "type": "object"
+  },
+  "generation_resume": {
+    "additionalProperties": false,
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Arc Todo JWT, only when the client cannot send an Authorization header",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "description": "Project UUID or unique acronym.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Project Id",
+        "type": "string"
+      },
+      "jobId": {
+        "format": "uuid",
+        "title": "Jobid",
+        "type": "string"
+      },
+      "requestId": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+        "title": "Requestid",
+        "type": "string"
+      },
+      "expectedRevision": {
+        "minimum": 1,
+        "title": "Expectedrevision",
+        "type": "integer"
+      },
+      "reconciledKeys": {
+        "anyOf": [
+          {
+            "items": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Keys confirmed to have had no external effect.",
+        "title": "Reconciledkeys"
+      }
+    },
+    "required": [
+      "project_id",
+      "jobId",
+      "requestId",
+      "expectedRevision"
+    ],
+    "title": "Resume",
+    "type": "object"
   }
 }

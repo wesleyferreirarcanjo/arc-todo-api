@@ -30,3 +30,5 @@ assert.equal(reasons()[0], 'blocked');
 input.scope.units[0].dependsOn = [];
 input.scope.units[0].approval = 'stale';
 assert.equal(reasons()[0], 'blocked');
+const many = Array.from({ length: 1000 }, (_, n) => ({ unitId: 'unit-' + n, outputContract: 'draft' }));
+assert.equal(buildPlan({ ...input, scope: { units: many } }, refs, []).length, 1000);

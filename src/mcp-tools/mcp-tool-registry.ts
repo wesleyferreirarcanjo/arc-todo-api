@@ -1418,6 +1418,62 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     defaultEnabled: true,
     sortOrder: 264,
   },
+  {
+    key: 'generation_plan',
+    group: 'generation',
+    displayName: 'Generation plan',
+    description: 'Preview reuse and estimates without starting work. Use only identifiers and references.',
+    defaultEnabled: true,
+    sortOrder: 270,
+  },
+  {
+    key: 'generation_start',
+    group: 'generation',
+    displayName: 'Generation start',
+    description: 'Confirm a preview with identical graph and digest. Reuse requestId only for retries.',
+    defaultEnabled: true,
+    sortOrder: 271,
+  },
+  {
+    key: 'generation_status',
+    group: 'generation',
+    displayName: 'Generation status',
+    description: 'Page through your job, pending decisions, ready work and usage.',
+    defaultEnabled: true,
+    sortOrder: 272,
+  },
+  {
+    key: 'generation_claim',
+    group: 'generation',
+    displayName: 'Generation claim',
+    description: 'Lease one ready unit. Use its unitRevision for checkpoint.',
+    defaultEnabled: true,
+    sortOrder: 273,
+  },
+  {
+    key: 'generation_checkpoint',
+    group: 'generation',
+    displayName: 'Generation checkpoint',
+    description: 'Finish a leased unit with verified result references and optional usage.',
+    defaultEnabled: true,
+    sortOrder: 274,
+  },
+  {
+    key: 'generation_cancel',
+    group: 'generation',
+    displayName: 'Generation cancel',
+    description: 'Stop a job and invalidate outstanding leases.',
+    defaultEnabled: true,
+    sortOrder: 275,
+  },
+  {
+    key: 'generation_resume',
+    group: 'generation',
+    displayName: 'Generation resume',
+    description: 'Recheck sources and resume unfinished work at the current job revision.',
+    defaultEnabled: true,
+    sortOrder: 276,
+  },
 ];
 
 export const MCP_TOOL_GROUPS = [
@@ -1436,6 +1492,7 @@ export const MCP_TOOL_GROUPS = [
   'hub',
   'design',
   'product',
+  'generation',
 ] as const;
 
 export type McpToolGroup = (typeof MCP_TOOL_GROUPS)[number];
