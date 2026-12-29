@@ -16,6 +16,7 @@ import { DesignModule } from './design/design.module';
 import { WireframesModule } from './wireframes/wireframes.module';
 import { NameSessionsModule } from './name-sessions/name-sessions.module';
 import { ProductModule } from './product/product.module';
+import { GenerationModule } from './generation/generation.module';
 import { HealthModule } from './health/health.module';
 import { ConversationsModule } from './conversations/conversations.module';
 import { ChatbotSettingsModule } from './chatbot-settings/chatbot-settings.module';
@@ -48,6 +49,7 @@ import { UsersModule } from './users/users.module';
         getDatabaseConfig(configService),
     }),
     HealthModule,
+    GenerationModule,
     AnalyticsModule,
     UsersModule,
     AuthModule,
