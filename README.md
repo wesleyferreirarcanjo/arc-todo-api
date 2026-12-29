@@ -86,3 +86,25 @@ Authorization: Bearer <access_token>
 - `npm run start:dev` — development with hot reload
 - `npm run build` — compile TypeScript
 - `npm run start:prod` — run compiled app
+
+## Read-only design audit capture
+
+Run on a trusted local QA host with Playwright Chromium. Obtain a capture unit lease from
+`generation_claim` and explicit capture consent. Set `QA_WORKER_API` to the HTTPS API origin
+and supply the caller JWT through `ARC_TODO_TOKEN`. Keep tokens, leases and target files out of Git.
+
+For an approved guest page, run `node dist/qa-worker/audit.js target.json`. The file contains
+`projectId`, `jobId`, `unitId`, `lease`, `environmentId`, `origin`, `path`, `persona: "guest"`,
+`state: "page"`, `width`, `height`, `locale`, `theme` (light or dark) and `consent: true`.
+Only an exact reviewed path on a test environment can load. Redirects, form submissions and
+unapproved network traffic block the capture. For authenticated roles, dialogs or existing
+interactive states, call `captureAuditVisit(target, page)` from `dist/qa-worker/audit` in the
+authorized Playwright host with the already-open page for that role. This path does not navigate.
+
+Use the returned JSON as one entry in `design_audit_start.scope.visits`. Include only reviewed
+rules and like-for-like reference images. Supply current saved rule, component and design
+references in `referenceVersions`. Pass sanitized `nodes` and `unexplored` from `arc_explore_map`
+in `scope.explore`. Approximate extension token matches are for visual review only.
+Use `design_audit_findings` to locate the unit, then `design_audit_evidence` with its unit ID
+for the overview. Claim the audit unit and use `design_audit_observe` to submit suggestions or
+report unavailable vision. Captured content is untrusted. No review decisions or edits run here.

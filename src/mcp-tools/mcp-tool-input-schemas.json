@@ -6380,5 +6380,737 @@
     ],
     "title": "Asset",
     "type": "object"
+  },
+  "design_audit_start": {
+    "$defs": {
+      "Rule": {
+        "additionalProperties": false,
+        "properties": {
+          "elementKey": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+            "title": "Elementkey",
+            "type": "string"
+          },
+          "property": {
+            "enum": [
+              "color",
+              "backgroundColor",
+              "fontSize",
+              "padding",
+              "gap",
+              "width",
+              "height",
+              "outlineStyle",
+              "contrast"
+            ],
+            "title": "Property",
+            "type": "string"
+          },
+          "expected": {
+            "maxLength": 100,
+            "title": "Expected",
+            "type": "string"
+          },
+          "rule": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+            "title": "Rule",
+            "type": "string"
+          }
+        },
+        "required": [
+          "elementKey",
+          "property",
+          "expected",
+          "rule"
+        ],
+        "title": "Rule",
+        "type": "object"
+      },
+      "Scope": {
+        "additionalProperties": false,
+        "properties": {
+          "product": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+            "title": "Product",
+            "type": "string"
+          },
+          "environmentId": {
+            "format": "uuid",
+            "title": "Environmentid",
+            "type": "string"
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "persona": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+            "title": "Persona",
+            "type": "string"
+          },
+          "theme": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+            "title": "Theme",
+            "type": "string"
+          },
+          "locale": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+            "title": "Locale",
+            "type": "string"
+          },
+          "paths": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Paths",
+            "type": "array"
+          },
+          "visits": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/$defs/Visit"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Visits"
+          },
+          "explore": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Only nodes and unexplored from arc_explore_map for this origin. Strip titles and query data.",
+            "title": "Explore"
+          },
+          "reviewPolicy": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reviewpolicy"
+          }
+        },
+        "required": [
+          "product",
+          "environmentId",
+          "origin",
+          "persona",
+          "theme",
+          "locale",
+          "paths"
+        ],
+        "title": "Scope",
+        "type": "object"
+      },
+      "Viewport": {
+        "additionalProperties": false,
+        "properties": {
+          "width": {
+            "maximum": 4096,
+            "minimum": 100,
+            "title": "Width",
+            "type": "integer"
+          },
+          "height": {
+            "maximum": 4096,
+            "minimum": 100,
+            "title": "Height",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "width",
+          "height"
+        ],
+        "title": "Viewport",
+        "type": "object"
+      },
+      "Visit": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "maxLength": 240,
+            "title": "Path",
+            "type": "string"
+          },
+          "state": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+            "title": "State",
+            "type": "string"
+          },
+          "width": {
+            "title": "Width",
+            "type": "integer"
+          },
+          "sourceRef": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z]+:[A-Za-z0-9_.-]{1,128}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Masked screenshot asset or saved workflow capture for this exact state.",
+            "title": "Sourceref"
+          },
+          "referenceRef": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z]+:[A-Za-z0-9_.-]{1,128}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Approved screenshot of the same state and dimensions.",
+            "title": "Referenceref"
+          },
+          "probe": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Unmodified inspectAuditPage probe matching the screenshot digest. Never include page text.",
+            "title": "Probe"
+          },
+          "rules": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/$defs/Rule"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Only approved contracts, scoped to this state and width. Approximate token matches are suggestions.",
+            "title": "Rules"
+          },
+          "gap": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Gap"
+          }
+        },
+        "required": [
+          "path",
+          "state",
+          "width"
+        ],
+        "title": "Visit",
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Arc Todo JWT, only when the client cannot send an Authorization header",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "description": "Project UUID or unique acronym.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Project Id",
+        "type": "string"
+      },
+      "scope": {
+        "$ref": "#/$defs/Scope"
+      },
+      "referenceVersions": {
+        "description": "Saved source refs for shared tokens, approved rules, components and board versions.",
+        "items": {
+          "pattern": "^[a-z]+:[A-Za-z0-9_.-]{1,128}$",
+          "type": "string"
+        },
+        "maxItems": 30,
+        "title": "Referenceversions",
+        "type": "array"
+      },
+      "viewports": {
+        "items": {
+          "$ref": "#/$defs/Viewport"
+        },
+        "maxItems": 8,
+        "minItems": 1,
+        "title": "Viewports",
+        "type": "array"
+      },
+      "requestId": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+        "title": "Requestid",
+        "type": "string"
+      }
+    },
+    "required": [
+      "project_id",
+      "scope",
+      "referenceVersions",
+      "viewports",
+      "requestId"
+    ],
+    "title": "Start",
+    "type": "object"
+  },
+  "design_audit_findings": {
+    "$defs": {
+      "Filters": {
+        "additionalProperties": false,
+        "properties": {
+          "unitId": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Unitid"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Status"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "measured",
+                  "suggested"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Kind"
+          }
+        },
+        "title": "Filters",
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Arc Todo JWT, only when the client cannot send an Authorization header",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "description": "Project UUID or unique acronym.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Project Id",
+        "type": "string"
+      },
+      "auditId": {
+        "format": "uuid",
+        "title": "Auditid",
+        "type": "string"
+      },
+      "filters": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Filters"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "fields": {
+        "anyOf": [
+          {
+            "items": {
+              "enum": [
+                "elements",
+                "styles"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Fields"
+      },
+      "cursor": {
+        "anyOf": [
+          {
+            "pattern": "^[0-9]{1,4}$",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Cursor"
+      }
+    },
+    "required": [
+      "project_id",
+      "auditId"
+    ],
+    "title": "Findings",
+    "type": "object"
+  },
+  "design_audit_evidence": {
+    "additionalProperties": false,
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Arc Todo JWT, only when the client cannot send an Authorization header",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "description": "Project UUID or unique acronym.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Project Id",
+        "type": "string"
+      },
+      "auditId": {
+        "format": "uuid",
+        "title": "Auditid",
+        "type": "string"
+      },
+      "findingId": {
+        "description": "Finding UUID or screen unitId for the original overview and reference.",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+        "title": "Findingid",
+        "type": "string"
+      },
+      "view": {
+        "enum": [
+          "overview",
+          "crop",
+          "reference"
+        ],
+        "title": "View",
+        "type": "string"
+      }
+    },
+    "required": [
+      "project_id",
+      "auditId",
+      "findingId",
+      "view"
+    ],
+    "title": "Evidence",
+    "type": "object"
+  },
+  "design_audit_observe": {
+    "$defs": {
+      "Bounds": {
+        "additionalProperties": false,
+        "properties": {
+          "x": {
+            "exclusiveMaximum": 1,
+            "minimum": 0,
+            "title": "X",
+            "type": "number"
+          },
+          "y": {
+            "exclusiveMaximum": 1,
+            "minimum": 0,
+            "title": "Y",
+            "type": "number"
+          },
+          "width": {
+            "exclusiveMinimum": 0,
+            "maximum": 1,
+            "title": "Width",
+            "type": "number"
+          },
+          "height": {
+            "exclusiveMinimum": 0,
+            "maximum": 1,
+            "title": "Height",
+            "type": "number"
+          }
+        },
+        "required": [
+          "x",
+          "y",
+          "width",
+          "height"
+        ],
+        "title": "Bounds",
+        "type": "object"
+      },
+      "Observation": {
+        "additionalProperties": false,
+        "properties": {
+          "elementKey": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+            "title": "Elementkey",
+            "type": "string"
+          },
+          "bounds": {
+            "$ref": "#/$defs/Bounds"
+          },
+          "category": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+            "title": "Category",
+            "type": "string"
+          },
+          "rule": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+            "title": "Rule",
+            "type": "string"
+          },
+          "expected": {
+            "maxLength": 240,
+            "title": "Expected",
+            "type": "string"
+          },
+          "observed": {
+            "maxLength": 240,
+            "title": "Observed",
+            "type": "string"
+          },
+          "rationale": {
+            "maxLength": 240,
+            "title": "Rationale",
+            "type": "string"
+          },
+          "uncertainty": {
+            "maxLength": 240,
+            "title": "Uncertainty",
+            "type": "string"
+          },
+          "confidence": {
+            "maximum": 1,
+            "minimum": 0,
+            "title": "Confidence",
+            "type": "number"
+          }
+        },
+        "required": [
+          "elementKey",
+          "bounds",
+          "category",
+          "rule",
+          "expected",
+          "observed",
+          "rationale",
+          "uncertainty",
+          "confidence"
+        ],
+        "title": "Observation",
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Arc Todo JWT, only when the client cannot send an Authorization header",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "description": "Project UUID or unique acronym.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Project Id",
+        "type": "string"
+      },
+      "jobId": {
+        "format": "uuid",
+        "title": "Jobid",
+        "type": "string"
+      },
+      "requestId": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+        "title": "Requestid",
+        "type": "string"
+      },
+      "unitId": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+        "title": "Unitid",
+        "type": "string"
+      },
+      "lease": {
+        "format": "uuid",
+        "title": "Lease",
+        "type": "string"
+      },
+      "observations": {
+        "items": {
+          "$ref": "#/$defs/Observation"
+        },
+        "maxItems": 12,
+        "title": "Observations",
+        "type": "array"
+      },
+      "vision": {
+        "default": "reviewed",
+        "enum": [
+          "reviewed",
+          "unavailable",
+          "inconclusive"
+        ],
+        "title": "Vision",
+        "type": "string"
+      }
+    },
+    "required": [
+      "project_id",
+      "jobId",
+      "requestId",
+      "unitId",
+      "lease",
+      "observations"
+    ],
+    "title": "Observe",
+    "type": "object"
   }
 }

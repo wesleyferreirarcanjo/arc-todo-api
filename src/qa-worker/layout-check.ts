@@ -152,3 +152,66 @@ export async function measureLayout(
   );
   return { browserVersion, findings };
 }
+
+/** Explicit local capture of an already-open approved test page. Never navigate or interact. */
+export async function inspectAuditPage(page: Page, approval: {
+  origin: string; path: string; persona: string; mask: string[];
+}, persona: string, rules: LayoutRules = {}) {
+  const href = approval.origin + approval.path;
+  if (persona !== approval.persona || !persona || new URL(href).origin !== approval.origin ||
+      page.url() !== href || !Array.isArray(approval.mask)) throw Error('denied');
+  const pin = await page.evaluate(() => ({
+    width: innerWidth, height: innerHeight, locale: navigator.language, deviceScaleFactor: devicePixelRatio,
+  }));
+  const layout = await measureLayout(page, { ...pin, setupRef: 'audit', zoom: 1, browser: 'chromium' }, rules, 3000);
+  const masks = ['input,textarea,select,[contenteditable],iframe,canvas,video,[data-sensitive],[data-private],[data-dynamic],[autocomplete]', ...approval.mask];
+  const snapshot = () => page.evaluate((masks) => {
+    if (document.querySelector('[aria-busy=true]') || document.getAnimations().some(a =>
+      a.playState === 'running' && a.effect?.getTiming().iterations !== Infinity)) throw Error('unstable');
+    if (masks.slice(1).some(selector => !document.querySelector(selector))) throw Error('missing-mask');
+    const width = Math.max(document.documentElement.scrollWidth, innerWidth);
+    const height = Math.max(document.documentElement.scrollHeight, innerHeight);
+    if (width > 4096 || height > 16384 || width * height > 16_000_000) throw Error('oversize');
+    const controls = Array.from(document.querySelectorAll('button,a[href],input,select,textarea,[role=button],[role=link],[tabindex]'));
+    const nodes = Array.from(document.querySelectorAll<HTMLElement>('body,body *'));
+    const gaps = new Set<string>();
+    const elements = [];
+    for (const el of nodes) {
+      if (el.tagName === 'IFRAME') gaps.add('unsupported-frame');
+      if (el.shadowRoot) gaps.add('shadow-root');
+      if (masks.some(s => el.closest(s)) || !el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+      const r = el.getBoundingClientRect();
+      const x = Math.max(0, r.x + scrollX), y = Math.max(0, r.y + scrollY);
+      const w = Math.min(width, r.right + scrollX) - x, h = Math.min(height, r.bottom + scrollY) - y;
+      if (w <= 0 || h <= 0) continue;
+      if (elements.length >= 400) { gaps.add('element-limit'); break; }
+      const declared = el.dataset.component;
+      const unique = declared && /^[\w.-]{1,80}$/.test(declared) &&
+        document.querySelectorAll('[data-component="' + declared + '"]').length === 1;
+      if (declared && !unique) gaps.add('ambiguous-component');
+      const path: number[] = [];
+      for (let n: Element | null = el; n?.parentElement; n = n.parentElement)
+        path.push(Array.prototype.indexOf.call(n.parentElement.children, n));
+      const style = getComputedStyle(el);
+      if (['auto','scroll'].includes(style.overflowY) && el.scrollHeight > el.clientHeight) gaps.add('scroll-region');
+      const role = el.getAttribute('role') || el.localName;
+      elements.push({
+        elementKey: unique ? declared! : 'dom.' + path.reverse().join('.'),
+        role: /^[a-z0-9-]{1,40}$/.test(role) ? role : 'element',
+        target: el === document.body ? 'document' : 'control-' + controls.indexOf(el),
+        bounds: { x: x / width, y: y / height, width: w / width, height: h / height },
+        styles: { color: style.color, backgroundColor: style.backgroundColor, fontSize: style.fontSize,
+          gap: style.gap, padding: style.padding, width: style.width, height: style.height,
+          outlineStyle: el.matches(':focus-visible') ? style.outlineStyle : '' },
+      });
+    }
+    return { width, height, elements, gaps: [...gaps] };
+  }, masks);
+  const before = await snapshot();
+  const png = await page.screenshot({ fullPage: true, type: 'png', scale: 'css', timeout: 3000,
+    mask: masks.map(s => page.locator(s)), maskColor: '#222222' });
+  if (page.url() !== href || JSON.stringify(before) !== JSON.stringify(await snapshot())) throw Error('unstable');
+  const { createHash } = await import('node:crypto');
+  return { png, probe: { ...before, viewport: { width: pin.width, height: pin.height }, locale: pin.locale,
+    sha256: createHash('sha256').update(png).digest('hex'), findings: layout.findings } };
+}

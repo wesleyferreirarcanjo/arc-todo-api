@@ -1,3 +1,4 @@
+import { DesignAuditService } from './design-audit.service';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { GenerationAssetsService, MAX_BYTES } from './assets.service';
 import { requireInput } from './plan';
@@ -9,7 +10,31 @@ import { GenerationService, GenerationInput } from './generation.service';
 @Controller('projects/:projectId/generation')
 @UseGuards(JwtAuthGuard)
 export class GenerationController {
-  constructor(private readonly service: GenerationService, private readonly assets: GenerationAssetsService) {}
+  constructor(private readonly audit: DesignAuditService, private readonly service: GenerationService, private readonly assets: GenerationAssetsService) {}
+
+  @Post(['design-audit/start','design-audit/findings','design-audit/observe'])
+  @Header('Cache-Control', 'private, no-store')
+  designAudit(@Param('projectId', ParseUUIDPipe) project: string, @Req() req: Request & { user: { id: string } },
+              @Body() body: Parameters<DesignAuditService['start']>[2] & Parameters<DesignAuditService['findings']>[2] &
+                Parameters<DesignAuditService['observe']>[2]) {
+    const method = req.path.split('/').filter(Boolean).pop() as 'start'|'findings'|'observe';
+    return this.audit[method](req.user.id,project,body);
+  }
+
+  @Post('design-audit/approval')
+  @Header('Cache-Control', 'private, no-store')
+  auditApproval(@Param('projectId', ParseUUIDPipe) project: string, @Req() req: Request & { user: { id: string } },
+                @Body() body: Parameters<DesignAuditService['approval']>[2]) {
+    return this.audit.approval(req.user.id,project,body);
+  }
+
+  @Get('design-audit/evidence/:auditId/:findingId/:view')
+  @Header('Cache-Control', 'private, no-store')
+  @Header('X-Content-Type-Options', 'nosniff')
+  designEvidence(@Param('projectId', ParseUUIDPipe) project: string, @Req() req: Request & { user: { id: string } },
+                 @Param('auditId', ParseUUIDPipe) auditId: string, @Param('findingId') findingId: string, @Param('view') view: string) {
+    return this.audit.evidence(req.user.id,project,auditId,findingId,view);
+  }
 
   @Post(['sources','source_save','asset'])
   resources(@Param('projectId', ParseUUIDPipe) project: string,
