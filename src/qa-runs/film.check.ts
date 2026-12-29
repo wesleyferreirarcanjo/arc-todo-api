@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import type { QaEnvironment } from './environment.entity';
-import { allowsEffects, films } from './local-evidence';
+import { allowsEffects, approveCapture, films, localEvidence } from './local-evidence';
 import type { QaRun } from './qa-run.entity';
 import type { Branch } from './run-state';
 
@@ -20,3 +20,20 @@ assert.equal(films(run(env('test', true)), member, env('test', true), 'https://o
 assert.equal(allowsEffects(run(env('test', true)), member, env('test', true), origin, ['create']), true);
 assert.equal(allowsEffects(run(env('test', true)), member, env('test', true), origin, ['delete']), false);
 assert.equal(allowsEffects(run(env('test')), member, env('test'), origin, ['create']), false);
+
+// One `:id` segment of a reviewed test page stands for a new record. Everything else stays exact.
+const recordSite = { id: 'e', kind: 'test', projectId: 'p', deployedBuild: 'b', origins: [origin], grants: [{ workflowId: 'w',
+  accountId: 'member', origin, operations: ['submit'], reviewedPages: [{ path: '/clients/:id?tab=a', mask: [] }] }] } as unknown as QaEnvironment;
+const recordRun = { projectId: 'p', state: { environment: recordSite, revision: { workflowId: 'w', projectId: 'p' } } } as unknown as QaRun;
+const lands = (path: string) => {
+  const branch = { persona: 'member', lease: { worker: 'local:x:7' },
+    attempts: [{ action: 'click', stepId: 's', authorized: true }] } as unknown as Branch;
+  const observation = { origin, tabId: '7', target: 's' };
+  assert.ok(approveCapture(recordRun, branch, recordSite, { operation: 'submit', observation } as never, 'allow'));
+  return !localEvidence(recordRun, branch, recordSite, { evidence: { origin, maskProfile: 'local-v1',
+    beforePath: path, afterPath: path, before: 'x', after: 'x' } } as never).captureReason;
+};
+assert.equal(lands('/clients/42?tab=a'), true);
+assert.equal(lands('/clients/8f14e45f-ceea-467a-9575-7f0e0f0e0f0e?tab=a'), true);
+for (const path of ['/clients/new?tab=a', '/clients/42', '/clients/42?tab=b', '/clients/42/edit?tab=a', '/clients/x/../42?tab=a'])
+  assert.equal(lands(path), false, path);

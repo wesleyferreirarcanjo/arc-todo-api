@@ -7,8 +7,19 @@ const maskProfile = 'local-v1';
 const everyPath = '/*';
 type ReviewedPage = { path: string; mask: string[]; skip?: string[] };
 
-function covers(page: ReviewedPage, origin: string, path?: string) {
-  if (page.path !== everyPath) return page.path === path;
+const newId = /^(\d{1,20}|[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12})$/i;
+/** One `:id` segment of a listed test page stands for the id of a record the run just created. */
+function newRecord(listed: string, origin: string, path?: string) {
+  if (!path?.startsWith('/') || !URL.canParse(path, origin) || new URL(path, origin).href !== origin + path) return false;
+  const route = listed.split('?')[0], at = path.split('?')[0];
+  const want = route.split('/'), got = at.split('/');
+  return listed.slice(route.length) === path.slice(at.length) && want.length === got.length &&
+    want.filter((part) => part === ':id').length === 1 &&
+    want.every((part, i) => part === ':id' ? newId.test(got[i]) : part === got[i]);
+}
+
+function covers(page: ReviewedPage, origin: string, path: string | undefined, test: boolean) {
+  if (page.path !== everyPath) return page.path === path || (test && newRecord(page.path, origin, path));
   if (!path?.startsWith('/') || !URL.canParse(path, origin)) return false;
   const url = new URL(path, origin);
   return url.href === origin + path &&
@@ -125,7 +136,7 @@ export function localEvidence(
       ? frame.captureReason : 'unavailable' };
   const pages = reviewed(run, branch, env, grant.origin, grant.operation);
   if (frame.origin !== grant.origin || frame.maskProfile !== maskProfile ||
-      ![frame.beforePath, frame.afterPath].every((path) => pages.some((p) => covers(p, grant.origin, path))))
+      ![frame.beforePath, frame.afterPath].every((path) => pages.some((p) => covers(p, grant.origin, path, env.kind === 'test'))))
     return { ...base, captureReason: 'unapproved' };
   const pair = { ...base, before: frame.before, after: frame.after };
   if (env.kind === 'production') verified.add(pair);
