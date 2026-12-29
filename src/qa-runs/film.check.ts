@@ -1,4 +1,5 @@
 import { strict as assert } from 'node:assert';
+import { sampleText } from '../workflows/revisions';
 import type { QaEnvironment } from './environment.entity';
 import { allowsEffects, approveCapture, films, localEvidence } from './local-evidence';
 import type { QaRun } from './qa-run.entity';
@@ -37,3 +38,9 @@ assert.equal(lands('/clients/42?tab=a'), true);
 assert.equal(lands('/clients/8f14e45f-ceea-467a-9575-7f0e0f0e0f0e?tab=a'), true);
 for (const path of ['/clients/new?tab=a', '/clients/42', '/clients/42?tab=b', '/clients/42/edit?tab=a', '/clients/x/../42?tab=a'])
   assert.equal(lands(path), false, path);
+
+// Text a filming run may type: option labels of real screens, and test addresses only.
+for (const value of ['Cível · 2ª Vara ★', 'Trabalhista / Rescisão', 'Proposta — revisão – final', 'Joa\u0303o', 'ana.lima@example.com',
+  'ana@escritorio.test', '2026-12-31']) assert.equal(sampleText(value), true, value);
+for (const value of ['ana@gmail.com', 'ana@example.com.br', 'ana@test', 'write to ana@example.com', 'a@b', 'Due: today',
+  'abcdefgh/abcdefgh/abcdefgh/abcdefgh', 'x'.repeat(121)]) assert.equal(sampleText(value), false, value);
