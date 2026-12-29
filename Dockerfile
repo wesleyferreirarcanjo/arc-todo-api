@@ -24,12 +24,16 @@ RUN apk add --no-cache chromium nss freetype harfbuzz ca-certificates ttf-freefo
 ENV NODE_ENV=production \
     PORT=3000 \
     CHROME_PATH=/usr/bin/chromium-browser \
+    ARC_PDF_CONTAINER=1 \
     PUPPETEER_SKIP_DOWNLOAD=true \
     CRAWLEE_SKIP_BROWSER_INSTALL=1
 
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/package.json ./package.json
+
+USER node
+RUN node dist/generation/documentation.check.js
 
 EXPOSE 3000
 

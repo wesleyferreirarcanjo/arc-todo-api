@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { crc32, deflateSync } from 'node:zlib';
 import { Chapter, gaps, selectChapters, checkRevision } from './documentation.entity';
-import { printHtml, renderPdf } from './pdf-render';
+import { browserOptions, printHtml, renderPdf } from './pdf-render';
 import { DocumentationService } from './documentation.service';
 
 async function check() {
+  assert.equal(browserOptions('/usr/bin/chromium-browser').executablePath, '/usr/bin/chromium-browser');
+  assert.equal(browserOptions('').chromiumSandbox, true);
   const chapters: Chapter[] = ['intro','setup','architecture'].map((topic, i) => ({
     id: topic, topic, audience: i === 2 ? 'developer' : 'user', locale: 'pt-BR',
     title: topic, text: '<script>alert(1)</script>\nInício da operação. '.repeat(160),

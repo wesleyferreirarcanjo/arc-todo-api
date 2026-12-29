@@ -1,4 +1,4 @@
-import { chromium } from 'playwright';
+import { chromium, type LaunchOptions } from 'playwright';
 import type { Chapter } from './documentation.entity';
 import { requireInput } from './plan';
 
@@ -40,13 +40,22 @@ export function printHtml(book: Book) {
   </body></html>`;
 }
 
-export async function renderPdf(book: Book) {
-  const html = printHtml(book);
-  const engine = await chromium.launch({
-    chromiumSandbox: true, ...(process.platform === 'win32' && { channel: 'msedge' }),
+export function browserOptions(executablePath = process.env.CHROME_PATH): LaunchOptions {
+  // The unprivileged Alpine runner uses the same system Chromium as Design.
+  // Keep the Chromium sandbox on for local browsers and all other environments.
+  const container = process.platform === 'linux' && process.getuid?.() === 1000 &&
+    process.env.ARC_PDF_CONTAINER === '1' && executablePath === '/usr/bin/chromium-browser';
+  return {
+    chromiumSandbox: !container,
+    ...(executablePath ? { executablePath } : process.platform === 'win32' ? { channel: 'msedge' } : {}),
     env: { HOME: process.env.HOME ?? '', PATH: process.env.PATH ?? '',
       ...(process.platform === 'win32' && { SystemRoot: process.env.SystemRoot! }) },
-  });
+  };
+}
+
+export async function renderPdf(book: Book) {
+  const html = printHtml(book);
+  const engine = await chromium.launch(browserOptions());
   try {
     const context = await engine.newContext({ javaScriptEnabled: false, serviceWorkers:'block',
       acceptDownloads:false, offline:true, locale:book.locale });
