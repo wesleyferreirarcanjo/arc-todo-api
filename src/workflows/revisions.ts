@@ -49,12 +49,16 @@ function strings(items: string[]) {
 }
 
 /** Short plain text that is safe to keep in a workflow. Refuses anything that looks like a secret. */
+const shortSafeText = (value: unknown): value is string =>
+  typeof value === 'string' && !!text(value) && value.trim() === value && value.length <= 120 &&
+  !/(?:password|passwd|secret|token|api[_-]?key|authorization|bearer|[a-z0-9_/-]{32})/i.test(value);
 /** An `@` is only allowed in an address that is reserved for tests and can reach nobody. */
 const testEmail = /^[\p{L}\p{M}\p{N}._+-]+@(?:example\.com|(?:[a-z0-9-]+\.)+test)$/iu;
 export const sampleText = (value: unknown): value is string =>
-  typeof value === 'string' && !!text(value) && value.trim() === value && value.length <= 120 &&
-  (/^[\p{L}\p{M}\p{N} .,_!()·★/—–-]+$/u.test(value) || testEmail.test(value)) &&
-  !/(?:password|passwd|secret|token|api[_-]?key|authorization|bearer|[a-z0-9_/-]{32})/i.test(value);
+  shortSafeText(value) && (/^[\p{L}\p{M}\p{N} .,_!()·★/—–-]+$/u.test(value) || testEmail.test(value));
+/** What a failing run is expected to show. Narrower than a step value: no CNPJ, link or address. */
+export const observedText = (value: unknown): value is string =>
+  shortSafeText(value) && /^[\p{L}\p{N} .,_!()-]+$/u.test(value);
 
 export function validateDraft(d: WorkflowDraft) {
   fields(
@@ -159,7 +163,7 @@ export function validateDraft(d: WorkflowDraft) {
     else {
       requireValid(
         typeof observedValue === 'string' &&
-          sampleText(observedValue) &&
+          observedText(observedValue) &&
           (errorCode === 'text' || (errorCode === 'api-check' && /^[1-5]\d\d$/.test(observedValue))),
       );
     }

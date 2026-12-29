@@ -1,5 +1,5 @@
 import { strict as assert } from 'node:assert';
-import { sampleText } from '../workflows/revisions';
+import { observedText, sampleText, validateDraft } from '../workflows/revisions';
 import type { QaEnvironment } from './environment.entity';
 import { allowsEffects, approveCapture, films, localEvidence } from './local-evidence';
 import type { QaRun } from './qa-run.entity';
@@ -44,3 +44,18 @@ for (const value of ['Cível · 2ª Vara ★', 'Trabalhista / Rescisão', 'Propo
   'ana@escritorio.test', '2026-12-31']) assert.equal(sampleText(value), true, value);
 for (const value of ['ana@gmail.com', 'ana@example.com.br', 'ana@test', 'write to ana@example.com', 'a@b', 'Due: today',
   'abcdefgh/abcdefgh/abcdefgh/abcdefgh', 'x'.repeat(121)]) assert.equal(sampleText(value), false, value);
+for (const value of ['Version 1.2.3', 'Sem permissao (403)']) assert.equal(observedText(value), true, value);
+for (const value of ['12.345.678/0001-90', 'www.example.com/a', 'a · b', '★', 'a — b', 'a – b', 'ana@escritorio.test'])
+  assert.equal(observedText(value), false, value);
+
+// The same rule through the draft validator.
+const failing = (observedValue: string) => ({
+  module: 'm', journey: 'j', entry: 'a', environmentRef: 'e', setupRef: 's', personaRefs: [], provenance: 'p', mode: 'offline',
+  budgets: { maxSteps: 2, timeoutMs: 1000 }, screens: [{ id: 'x', version: 1, description: 'd' }],
+  steps: ['a', 'b'].map((id, i) => ({ id, action: i ? 'pass' : 'click', target: 't', screenId: 'x', preconditions: [], sideEffects: [],
+    outcome: { expected: ['ok'], forbidden: ['no'], deadlineMs: 1000 }, checkpoint: 'none', requiresAi: false })),
+  edges: [{ from: 'a', to: 'b', condition: 'ok' }],
+  expectedFailure: { stepId: 'a', errorCode: 'text', observedValue },
+}) as unknown as Parameters<typeof validateDraft>[0];
+validateDraft(failing('Version 1.2.3'));
+assert.throws(() => validateDraft(failing('12.345.678/0001-90')));
