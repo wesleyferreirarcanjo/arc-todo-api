@@ -1,36 +1,31 @@
-FROM node:22-alpine AS builder
-
-WORKDIR /app
-
-RUN apk add --no-cache python3 make g++
-
-ENV PUPPETEER_SKIP_DOWNLOAD=true \
-    CRAWLEE_SKIP_BROWSER_INSTALL=1
-
-COPY package.json package-lock.json ./
-RUN npm ci
-
-COPY . .
-ENV NODE_OPTIONS=--max-old-space-size=4096
-RUN npm run build
-RUN npm prune --omit=dev
-
 FROM node:22-alpine AS runner
 
 WORKDIR /app
 
 RUN apk add --no-cache chromium nss freetype harfbuzz ca-certificates ttf-freefont fontconfig
 
+ENV PUPPETEER_SKIP_DOWNLOAD=true \
+    CRAWLEE_SKIP_BROWSER_INSTALL=1
+
+# Keep one copy of production dependencies on the space-constrained builder.
+RUN --mount=type=bind,target=/source \
+    apk add --no-cache --virtual .build-deps python3 make g++ \
+    && mkdir /tmp/arc-api-build \
+    && cp -R /source/. /tmp/arc-api-build/ \
+    && cd /tmp/arc-api-build \
+    && export npm_config_cache=/tmp/arc-api-build/.npm \
+    && npm ci \
+    && NODE_OPTIONS=--max-old-space-size=4096 npm run build \
+    && npm prune --omit=dev \
+    && mv dist node_modules package.json /app/ \
+    && cd /app \
+    && rm -rf /tmp/arc-api-build \
+    && apk del .build-deps
+
 ENV NODE_ENV=production \
     PORT=3000 \
     CHROME_PATH=/usr/bin/chromium-browser \
-    ARC_PDF_CONTAINER=1 \
-    PUPPETEER_SKIP_DOWNLOAD=true \
-    CRAWLEE_SKIP_BROWSER_INSTALL=1
-
-COPY --from=builder /app/dist ./dist
-COPY --from=builder /app/node_modules ./node_modules
-COPY --from=builder /app/package.json ./package.json
+    ARC_PDF_CONTAINER=1
 
 USER node
 RUN node dist/generation/documentation.check.js
