@@ -158,6 +158,10 @@ export class TasksService {
     ));
   }
 
+  decideTransition(change: DecisionChange) {
+    return this.journal(change.projectId, change.actorId, journal => journal.decideTransition(change));
+  }
+
   recordDecision(change: DecisionChange) {
     return this.journal(change.projectId, change.actorId, journal => journal.recordDecision(change));
   }
@@ -303,6 +307,7 @@ export class TasksService {
     bind?: (manager: EntityManager, taskId: string) => Promise<void>,
   ): Promise<TaskResponse> {
     const withPlan = requestedPlan(dto);
+    if (withPlan) requireInput(dto.status !== TaskStatus.DONE);
     const { saved, acronym, verification } = await this.dataSource.transaction(async manager => {
       const result = await this.insertTask(manager,userId,orgId,projectId,dto);
       await bind?.(manager,result.saved.id);
@@ -501,6 +506,9 @@ export class TasksService {
       delete dto.planCodeDescription;
     }
     const previousStatus = task.status;
+    // Reject combined move/bug patches before any family side effects.
+    if (dto.status === TaskStatus.DONE)
+      await this.guardManualDone(this.dataSource.manager, projectId, taskId);
 
     const nextDescriptions = resolveDescriptionFields(dto, {
       description: task.description,
@@ -680,7 +688,15 @@ export class TasksService {
           const verification = await taskVerification(tx, this.verificationInventory, projectId, userId, taskId, dto);
           return { saved, verification };
         })
-      : { saved: await this.tasksRepository.save(task), verification: {} };
+      : dto.status === TaskStatus.DONE
+        ? await this.dataSource.transaction(async tx => {
+            await tx.query('SELECT id FROM projects WHERE id=$1 FOR UPDATE', [projectId]);
+            await this.guardManualDone(tx, projectId, taskId);
+            const saved = await tx.save(task);
+            if (!saved.parentTaskId) await this.completeAllSubtasks(taskId, tx.getRepository(Task));
+            return { saved, verification: {} };
+          })
+        : { saved: await this.tasksRepository.save(task), verification: {} };
 
     fireAndForgetBugRuntimeEvidence(
       dto.isBug === true,
@@ -714,14 +730,6 @@ export class TasksService {
         }),
       );
       await this.historyRepository.save(entries);
-    }
-
-    if (
-      dto.status !== undefined &&
-      !task.parentTaskId &&
-      dto.status === TaskStatus.DONE
-    ) {
-      await this.completeAllSubtasks(taskId);
     }
 
     const [enriched] = await this.enrichTaskResponses([saved], {
@@ -919,8 +927,17 @@ export class TasksService {
     await this.tasksRepository.save(subtasks);
   }
 
-  private async completeAllSubtasks(parentTaskId: string): Promise<void> {
-    const subtasks = await this.tasksRepository.find({
+  private async guardManualDone(tx: EntityManager, projectId: string, taskId: string) {
+    const [protectedPlan] = await tx.query(`SELECT 1 FROM projects p
+      WHERE p.id=$1 AND lower(trim(p.acronym)) <> 'arj'
+        AND p.verification_policy @> '{"mode":"automated","stopped":false}'::jsonb
+        AND EXISTS (SELECT 1 FROM verification_plans v JOIN tasks t ON t.id=v.task_id
+          WHERE v.project_id=p.id AND (t.id=$2 OR t.parent_task_id=$2))`, [projectId, taskId]);
+    requireInput(!protectedPlan);
+  }
+
+  private async completeAllSubtasks(parentTaskId: string, repository = this.tasksRepository): Promise<void> {
+    const subtasks = await repository.find({
       where: { parentTaskId },
     });
     const openSubtasks = subtasks.filter(
@@ -932,7 +949,7 @@ export class TasksService {
     for (const subtask of openSubtasks) {
       subtask.status = TaskStatus.DONE;
     }
-    await this.tasksRepository.save(openSubtasks);
+    await repository.save(openSubtasks);
   }
 
   private toTaskResponse(

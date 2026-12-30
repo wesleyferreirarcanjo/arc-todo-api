@@ -40,6 +40,8 @@ export abstract class VerificationInventory {
       exploreUrl: string; evidenceRef: string;
       discoverability: boolean; goal: string;
     }[];
+    // Current approved results, independently bound to enrollment and deployment by the server.
+    transition?: import('../tasks/verification-transition').Transition;
     planning?: import('../tasks/verification-plan').PlanImpact;
     shadow?: ShadowBinding;
     // Current observation only, projected by the approved inventory for this task and actor.
@@ -48,7 +50,7 @@ export abstract class VerificationInventory {
       state: 'waiting-build' | 'running' | 'blocked' | 'confirmed-failure' | 'human-review';
       runId?: string;
     };
-    // Present only for a server-authorized, successful run with a verified recovery window.
+    // Present only for a server-authorized assessment with a verified recovery window.
     completion?: import('../tasks/verification-journal').Completion;
   } | null>;
 }

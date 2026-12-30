@@ -38,7 +38,7 @@ function known(id: unknown): id is string {
 
 // Re-evaluate with fresh facts immediately before use. Compare versions and
 // require membership in eligibleIds. Capture time and card age are not policy.
-export function evaluateEligibility(snapshot: EligibilitySnapshot) {
+export function evaluateEligibility(snapshot: EligibilitySnapshot, transition = false) {
   const { project, protection, snapshotAt } = snapshot;
   const eligibleIds: string[] = [];
   const exclusions: { id: string; reason: string }[] = [];
@@ -114,7 +114,9 @@ export function evaluateEligibility(snapshot: EligibilitySnapshot) {
       if (!known(task.ownerId)) return 'unknown-owner';
       if (task.relevant !== true) return 'not-relevant';
       if (task.archivedInCycleId !== null) return 'archived';
-      if (task.status !== TaskStatus.TODO && task.status !== TaskStatus.DEV_TEST) return 'status';
+      if (task.status !== TaskStatus.TODO && task.status !== TaskStatus.DEV_TEST &&
+          !(transition && (member === id ? task.status === TaskStatus.QA_TEST : task.status === TaskStatus.DONE)))
+        return 'status';
       if (task.isBug !== false) return 'bug';
       if (task.activity !== 'idle') return 'activity';
       version.update(JSON.stringify([member, task.parentTaskId, task.originProjectId, task.ownerId, task.status]));

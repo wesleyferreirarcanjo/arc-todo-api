@@ -7,6 +7,9 @@ import type { EntityManager } from 'typeorm';
 import { Project } from '../projects/project.entity';
 import type { VerificationInventory } from '../qa-runs/verification-policy';
 import { retentionDays } from './retention-days';
+import { Task } from './task.entity';
+import { buildVerificationPlan } from './verification-plan';
+import { decideTransition } from './verification-transition';
 import { TaskStatus } from './task.enums';
 import { evaluateEligibility } from './verification-eligibility';
 
@@ -36,14 +39,14 @@ export class VerificationJournal {
   private async open(decisionId: string) {
     if (!this.inventory || !isUUID(decisionId)) throw new ForbiddenException();
     const project = await this.tx.findOne(Project, {
-      where: { id: this.projectId }, select: ['id', 'organizationId', 'acronym', 'verificationPolicy'],
+      where: { id: this.projectId }, select: ['id', 'organizationId', 'acronym', 'verificationPolicy', 'nextTaskNumber'],
       lock: { mode: 'pessimistic_write' },
     });
     if (!project || project.acronym.trim().toLowerCase() === 'arj') throw new ForbiddenException();
     const entries: { action: string; task_id: string; summary: Summary }[] = await this.tx.query(
       'SELECT action, task_id, summary FROM verification_journal WHERE project_id=$1 AND decision_id=$2',
       [this.projectId, decisionId]);
-    return { project, prior: entries.find(e => e.action === 'complete'), reversed: entries.some(e => e.action === 'reverse') };
+    return { project, routed: entries.find(e => e.action === 'review' || e.action === 'finding'), prior: entries.find(e => e.action === 'complete'), reversed: entries.some(e => e.action === 'reverse') };
   }
 
   private async facts(taskId: string) {
@@ -100,6 +103,12 @@ export class VerificationJournal {
   }
 
   async recordDecision(change: DecisionChange) {
+    const result = await this.decideTransition(change);
+    if (result.action !== 'complete') throw new ConflictException('Verification did not pass');
+    return change.decisionId;
+  }
+
+  async decideTransition(change: DecisionChange) {
     const { decisionId, taskId, epoch, version, build, planRevision, runId, evidenceIds, logIds, recoverUntil } = change;
     const proof = { build, planRevision, runId, evidenceIds, logIds, recoverUntil };
     const until = Date.parse(recoverUntil);
@@ -108,20 +117,20 @@ export class VerificationJournal {
         !Number.isFinite(until) || new Date(until).toISOString() !== recoverUntil ||
         ![evidenceIds, logIds].every(ids => Array.isArray(ids) && ids.every(id => isUUID(id))))
       throw new ConflictException('Invalid verification references');
-    const { project, prior } = await this.open(decisionId);
+    const { project, prior, routed } = await this.open(decisionId);
     const request = digest([taskId, this.actorId, epoch, version, proof]);
-    if (prior) {
+    if (prior || routed) {
       await this.facts(taskId);
-      if (prior.summary.request !== request) throw new ConflictException('Decision ID already used');
-      return decisionId;
+      if ((prior ?? routed)!.summary.request !== request) throw new ConflictException('Decision ID already used');
+      return { action: prior ? 'complete' : routed!.action, decisionId, duplicate: true };
     }
     const policy = project.verificationPolicy;
-    if (policy?.mode !== 'automated' || policy.stopped !== false || policy.epoch !== epoch)
+    if (!policy || !['assisted', 'automated'].includes(policy.mode) || policy.stopped !== false || policy.epoch !== epoch)
       throw new ConflictException('Stale or unauthorized decision');
     const authorize = async () => {
       const facts = await this.facts(taskId);
       if (facts.version !== version || !isDeepStrictEqual(facts.completion, proof) ||
-          !evaluateEligibility(facts.snapshot).eligibleIds.includes(taskId))
+          !evaluateEligibility(facts.snapshot, true).eligibleIds.includes(taskId))
         throw new ConflictException('Stale or unauthorized decision');
       return facts;
     };
@@ -134,7 +143,7 @@ export class VerificationJournal {
     const facts = await authorize();
     const before = members.find(m => m.id === taskId);
     const root = facts.snapshot.tasks.find(t => t.id === taskId)!;
-    if (!before || before.status !== TaskStatus.DEV_TEST || members.length !== root.childIds.length + 1 ||
+    if (!before || ![TaskStatus.DEV_TEST, TaskStatus.QA_TEST].includes(before.status) || members.length !== root.childIds.length + 1 ||
         members.some(m => m.archived || !facts.snapshot.tasks.some(t => t.id === m.id &&
           t.status === m.status && (m.id === taskId || t.parentTaskId === taskId))))
       throw new ConflictException('Changed task family');
@@ -142,18 +151,95 @@ export class VerificationJournal {
         !await this.evidence(members.map(m => m.id), proof, until))
       throw new ConflictException('Recovery window unavailable');
 
+    const family = await this.tx.find(Task, {
+      where: [{ projectId: this.projectId, id: taskId }, { projectId: this.projectId, parentTaskId: taskId }],
+      select: ['id', 'parentTaskId', 'isBug', 'bugReason', 'metadata', 'status', 'planCodeDescription'],
+      order: { id: 'ASC' },
+    });
+    const hold = (reason: string) => ({ action: 'hold' as const, reason });
+    if (family.length !== members.length || family.some(t => t.isBug || t.bugReason || t.metadata?.reviewOnly ||
+        (t.id === taskId ? t.parentTaskId !== null : t.status !== TaskStatus.DONE))) return hold('family');
+    const [saved] = await this.tx.query(`SELECT revision, authored FROM verification_plans
+      WHERE project_id=$1 AND task_id=$2 ORDER BY seq DESC LIMIT 1`, [this.projectId, taskId]);
+    if (!facts.planning || saved?.revision !== planRevision) return hold('plan');
+    const contributions = family.filter(t => t.id !== taskId)
+      .map(t => ({ id: t.id, implementation: t.planCodeDescription }));
+    const plan = buildVerificationPlan({ projectId: this.projectId, id: taskId, contributions },
+      facts.planning, saved.authored);
+    const result = await decideTransition(this.tx, plan, facts.planning.visits ?? [], facts.transition,
+      proof, epoch, version);
+    if (result.action === 'hold') return result;
+    if (policy.mode === 'assisted') return { action: 'hold', recommendation: result.action };
+
+    if (result.action !== 'complete') {
+      let reportId;
+      if (result.action === 'review') {
+        if (before.status === TaskStatus.QA_TEST) return hold('already-requested');
+        await this.tx.update(Task, taskId, { status: TaskStatus.QA_TEST });
+      } else {
+        const { expected, observed, classification, fingerprint } = result.finding;
+        const [existing] = await this.tx.query(`SELECT summary FROM verification_journal
+          WHERE project_id=$1 AND task_id=$2 AND action='finding'
+          AND summary->'finding'->>'fingerprint'=$3 AND summary->'proof'->>'build'=$4 LIMIT 1`,
+          [this.projectId, taskId, fingerprint, build]);
+        if (existing) return { action: 'finding', reportId: existing.summary.reportId, duplicate: true };
+        const reason = [`Task ${taskId}, run ${runId}, build ${build}.`, `Expected: ${expected}`,
+          `Observed: ${observed}`, `Evidence: ${evidenceIds.join(', ')}`].join('\n');
+        const report = this.tx.create(Task, { projectId: this.projectId, createdById: this.actorId,
+          taskNumber: project.nextTaskNumber, title: classification === 'product' ? 'Product defect' : 'Workflow correction',
+          planCodeDescription: reason, isBug: classification === 'product',
+          ...(classification === 'product' && { bugReason: reason, buggedById: this.actorId, buggedAt: new Date() }) });
+        await this.tx.increment(Project, { id: this.projectId }, 'nextTaskNumber', 1);
+        reportId = (await this.tx.save(report)).id;
+      }
+      await this.tx.query(`INSERT INTO verification_journal(project_id,decision_id,actor_id,task_id,action,summary)
+        VALUES ($1,$2,$3,$4,$5,$6)`, [this.projectId, decisionId, this.actorId, taskId, result.action,
+        { request, proof, epoch, before, reportId, ...result }]);
+      return { ...result, decisionId, reportId };
+    }
+    const [review] = await this.tx.query(`SELECT summary FROM verification_journal
+      WHERE project_id=$1 AND task_id=$2 AND action='review' AND summary->'proof'->>'runId'=$3
+      ORDER BY recorded_at DESC LIMIT 1`, [this.projectId, taskId, runId]);
+    if (review && review.summary.pending.some((pending: { reviewerId: string; exceptionId: string; fingerprint: string }) =>
+        !facts.transition?.reviews.some(r => r.exceptionId === pending.exceptionId &&
+          r.fingerprint === pending.fingerprint && r.reviewerId === pending.reviewerId))) return hold('reviewers');
+    const findings = await this.tx.query(`SELECT summary FROM verification_journal j
+      WHERE project_id=$1 AND task_id=$2 AND action='finding' AND NOT EXISTS (
+        SELECT 1 FROM verification_journal c WHERE c.task_id=j.task_id AND c.project_id=j.project_id
+          AND c.action='complete' AND c.recorded_at>j.recorded_at AND NOT EXISTS (
+            SELECT 1 FROM verification_journal r WHERE r.project_id=c.project_id AND r.decision_id=c.decision_id
+              AND r.action='reverse')) ORDER BY recorded_at DESC`, [this.projectId, taskId]);
+    for (const last of findings) {
+      const fix = facts.transition?.fix;
+      const report = await this.tx.findOne(Task, { where: { id: last.summary.reportId, projectId: this.projectId },
+        lock: { mode: 'pessimistic_read' } });
+      const failed = last.summary.finding;
+      if (!report || report.isBug || report.bugReason || report.status !== TaskStatus.DONE || !fix ||
+          evidenceIds.some(id => last.summary.proof.evidenceIds.includes(id)) ||
+          (last === findings[0] && (fix.previousRunId !== last.summary.proof.runId ||
+            fix.previousBuild !== last.summary.proof.build)) ||
+          !plan.outcomes.some(o => o.id === last.summary.finding.outcomeId &&
+            o.checks.some(c => c.workflowId === failed.workflowId && c.persona === failed.persona &&
+              c.stepId === failed.stepId && c.branchId === failed.branchId &&
+              (last === findings[0] ? c.fingerprint === fix.failed : fix.impacted.includes(c.fingerprint)))))
+        return hold('retest');
+    }
+    const [used] = await this.tx.query(`SELECT 1 FROM verification_journal WHERE project_id=$1 AND task_id=$2
+      AND action='complete' AND summary->'proof'->>'runId'=$3`, [this.projectId, taskId, runId]);
+    if (used) return hold('duplicate-run');
     const slots = await this.slots(taskId);
     if (!await this.queues(slots)) throw new ConflictException('Queue ownership changed');
     await this.tx.query('DELETE FROM qa_queue_items WHERE project_id=$1 AND task_id=$2', [this.projectId, taskId]);
     for (const slot of slots) await this.shift(slot, false);
     const queueVersion = await this.queues(slots);
     if (!queueVersion) throw new ConflictException('Queue ownership changed');
+    if (until <= Date.now()) throw new ConflictException('Recovery window unavailable');
     await this.tx.query("UPDATE tasks SET status='done', updated_at=clock_timestamp() WHERE id=$1", [taskId]);
     const summary: Summary = { request, proof, epoch, before, after: await this.family(taskId),
       slots, queueVersion, reason: 'verified' };
     await this.tx.query(`INSERT INTO verification_journal(project_id,decision_id,actor_id,task_id,action,summary)
       VALUES ($1,$2,$3,$4,'complete',$5)`, [this.projectId, decisionId, this.actorId, taskId, summary]);
-    return decisionId;
+    return { action: 'complete' as const, decisionId };
   }
 
   async undo(decisionId: string, apply: boolean) {
@@ -173,7 +259,7 @@ export class VerificationJournal {
         return 'archived';
       // Recheck eligibility for the state being restored, retaining all current safety facts.
       const eligible = evaluateEligibility({ ...snapshot, tasks: snapshot.tasks.map(t =>
-        t.id === taskId ? { ...t, status: before.status } : t) });
+        t.id === taskId ? { ...t, status: before.status } : t) }, true);
       return eligible.eligibleIds.includes(taskId) ? null : 'scope';
     };
     const initial = await scope();
