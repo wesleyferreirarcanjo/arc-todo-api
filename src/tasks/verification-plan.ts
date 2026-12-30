@@ -10,7 +10,22 @@ import { importId } from '../workflows/import';
 import type { VerificationInventory } from '../qa-runs/verification-policy';
 import { evaluateEligibility } from './verification-eligibility';
 
-export type AcceptanceOutcome = { key: string; expected: string; forbidden: string; manual: string };
+type ReviewIntent = { mode: 'none' } | { mode: 'observe' | 'interact' | 'explore'; prompt: string; maxSteps?: number };
+export type AcceptanceOutcome = {
+  key: string; expected: string; forbidden: string; manual: string; reviewIntent?: ReviewIntent;
+};
+
+function validIntent(intent: ReviewIntent) {
+  if (!intent || typeof intent !== 'object') return false;
+  if (intent.mode === 'none') return Object.keys(intent).length === 1;
+  const { mode, prompt, maxSteps } = intent;
+  return ['observe', 'interact', 'explore'].includes(mode) &&
+    Object.keys(intent).every(k => ['mode', 'prompt', 'maxSteps'].includes(k)) &&
+    (mode === 'explore' ? Number.isSafeInteger(maxSteps) && maxSteps! > 0 : maxSteps === undefined) &&
+    typeof prompt === 'string' && prompt.length <= 500 && prompt.trim() === prompt &&
+    /\p{L}/u.test(prompt) && /^[^.!?→#<>\[\]\x00-\x1f]+\?$/u.test(prompt) &&
+    !/https?:|(?:expected|esperado|selector|seletor)\s*:/i.test(prompt);
+}
 type Target = {
   workflowId: string; revisionId: string; stepId: string; persona: string; branchId: string;
   environment: string; build: string; scenario?: string; profile?: string;
@@ -53,7 +68,8 @@ type ReviewPlan = {
 function acceptance(input: AcceptanceOutcome[]) {
   if (!Array.isArray(input) || input.length > 100 || input.some(item =>
     !item || typeof item.key !== 'string' || !/^[a-zA-Z0-9_.-]{1,80}$/.test(item.key) ||
-    Object.keys(item).some(k => !['key', 'expected', 'forbidden', 'manual'].includes(k)) ||
+    Object.keys(item).some(k => !['key', 'expected', 'forbidden', 'manual', 'reviewIntent'].includes(k)) ||
+    (item.reviewIntent !== undefined && !validIntent(item.reviewIntent)) ||
     ![item.expected, item.forbidden, item.manual].every(s => typeof s === 'string' &&
       !!s.trim() && s.length <= 2048 && !s.includes('\0'))) ||
     new Set(input.map(item => item.key)).size !== input.length)
@@ -114,7 +130,7 @@ export function buildVerificationPlan(task: PlanTask, impact: PlanImpact, author
   for (const item of acceptance(authored)) {
     const source = mapped.get(item.key);
     if (source && source.expected === item.expected && source.forbidden === item.forbidden)
-      mapped.set(item.key, { ...source, manual: item.manual });
+      mapped.set(item.key, { ...source, ...item });
     else mapped.set(item.key, { ...item, features: [], rules: [], contributors: [], requirementRevision: '', checks: [] });
   }
   const outcomes = [...mapped.values()].map(outcome => {
@@ -141,13 +157,27 @@ export function buildVerificationPlan(task: PlanTask, impact: PlanImpact, author
       return { ...check, state, affected: target?.affected === true,
         fingerprint: identity(taskId, [scope, check]) };
     });
-    return { id, key, expected, forbidden, manual, features, rules, contributors, requirementRevision, checks,
+    return { id, key, expected, forbidden, manual, ...(outcome.reviewIntent && { reviewIntent: outcome.reviewIntent }), features, rules, contributors, requirementRevision, checks,
       draft: !checks.some(c => c.required) || checks.some(c => c.state === 'draft') ? { expected, forbidden } : null };
   });
   const human = outcomes.flatMap(o => o.checks.filter(c => c.state === 'human').map(check => ({
     outcomeId: o.id, key: check.decisionKey ?? check.kind, fingerprint: check.fingerprint, check,
   })));
-  const review = impact.review && reviewBindings(task, commit, impact.review, human);
+  // An author can propose a handoff, never a checkpoint, result or approval.
+  let review = impact.review && reviewBindings(task, commit, impact.review, human);
+  for (const { id, reviewIntent: intent } of outcomes) {
+    if (!intent) continue;
+    if (intent.mode === 'none') {
+      if (human.some(h => h.outcomeId === id)) review = { status: 'blocked', decisions: [] };
+      continue;
+    }
+    if (!review) review = { status: 'missing', decisions: [] };
+    if (review.status === 'missing') continue;
+    const matches = review.decisions.filter(d => d.outcomeId === id);
+    if (matches.length !== 1 || matches[0].mode !== intent.mode || matches[0].prompt !== intent.prompt ||
+        matches[0].maxSteps !== intent.maxSteps)
+      review = { status: 'blocked', decisions: [] };
+  }
   const humanPrompts = human.flatMap(({ outcomeId, check }, i) => {
     // Bindings follow required check order. Failed validation emits no partial prompts.
     const binding = review?.decisions[i];
