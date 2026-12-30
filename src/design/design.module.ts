@@ -46,6 +46,7 @@ import { ProjectDesign } from './project-design.entity';
     ]),
     ProjectsModule,
   ],
+  exports: [DesignService],
   controllers: [
     DesignController,
     DesignReviewController,

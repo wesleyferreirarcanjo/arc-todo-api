@@ -60,15 +60,17 @@ export class DesignOrganizationService {
   locked<T>(
     design: ProjectDesign,
     work: (manager: EntityManager) => Promise<T>,
+    tx?: EntityManager,
   ) {
-    return this.db.transaction(async (manager) => {
+    const run = async (manager: EntityManager) => {
       const rows = await manager.query(
         'SELECT id FROM project_designs WHERE id=$1 FOR UPDATE',
         [design.id],
       );
       if (!rows.length) throw new NotFoundException('Design not found');
       return work(manager);
-    });
+    };
+    return tx ? run(tx) : this.db.transaction(run);
   }
 
   private folders(

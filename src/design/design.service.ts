@@ -193,6 +193,7 @@ export class DesignService {
     orgId: string,
     projectId: string,
     dto: CreateDesignPageDto,
+    tx?: EntityManager,
   ) {
     const design = await this.requireDesign(userId, orgId, projectId);
     const name = requireName(dto.name, 'Name');
@@ -213,7 +214,7 @@ export class DesignService {
       await this.organizationService.links(manager, design, [page.id], 'tag', dto.tag_ids);
       await this.organizationService.links(manager, design, [page.id], 'task', dto.task_ids);
       return this.organizationService.pageOut(design, page.id, true, manager, userId);
-    });
+    }, tx);
   }
 
   async getPage(userId: string, orgId: string, projectId: string, pageId: string) {
