@@ -3,6 +3,7 @@ import { requireInput } from '../generation/plan';
 import { forwardRef, Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { VerificationInventory } from '../qa-runs/verification-policy';
+import { requestedPlan, taskVerification } from './verification-plan';
 import { DecisionChange, VerificationJournal } from './verification-journal';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, EntityManager, In, Repository, SelectQueryBuilder } from 'typeorm';
@@ -63,7 +64,7 @@ import {
   toDescriptionResponse,
 } from './task-descriptions.util';
 
-export interface TaskResponse {
+export interface TaskResponse extends Partial<Awaited<ReturnType<typeof taskVerification>>> {
   reviewOnly?: boolean;
   findingId?: string;
   auditId?: string;
@@ -301,10 +302,13 @@ export class TasksService {
     dto: CreateTaskDto,
     bind?: (manager: EntityManager, taskId: string) => Promise<void>,
   ): Promise<TaskResponse> {
-    const { saved, acronym } = await this.dataSource.transaction(async manager => {
+    const withPlan = requestedPlan(dto);
+    const { saved, acronym, verification } = await this.dataSource.transaction(async manager => {
       const result = await this.insertTask(manager,userId,orgId,projectId,dto);
       await bind?.(manager,result.saved.id);
-      return result;
+      const verification = withPlan
+        ? await taskVerification(manager, this.verificationInventory, projectId, userId, result.saved.id, dto) : {};
+      return { ...result, verification };
     });
 
     this.userActivityService.record({
@@ -321,7 +325,7 @@ export class TasksService {
     });
 
     const [enriched] = await this.enrichTaskResponses([saved]);
-    return enriched;
+    return Object.assign(enriched, verification);
   }
 
   async insertTask(manager: EntityManager, userId: string, orgId: string, projectId: string, dto: CreateTaskDto) {
@@ -454,6 +458,7 @@ export class TasksService {
     orgId: string,
     projectId: string,
     taskId: string,
+    version?: string,
   ): Promise<TaskResponse> {
     await this.projectsService.findOne(userId, orgId, projectId);
 
@@ -468,6 +473,11 @@ export class TasksService {
       includeSubtasks: true,
     });
     await this.includeReview(enriched,userId);
+    if (version !== undefined) {
+      requireInput(version === '1');
+      Object.assign(enriched, await this.dataSource.transaction('REPEATABLE READ', tx =>
+        taskVerification(tx, this.verificationInventory, projectId, userId, taskId)));
+    }
     return enriched;
   }
 
@@ -479,6 +489,10 @@ export class TasksService {
     dto: UpdateTaskDto,
   ): Promise<TaskResponse> {
     const task = await this.findTaskEntity(userId, orgId, projectId, taskId);
+    const withPlan = requestedPlan(dto);
+    if (withPlan) requireInput(!task.metadata?.reviewOnly && !task.parentTaskId &&
+      dto.projectId === undefined && dto.parentTaskId === undefined && dto.isBug === undefined &&
+      dto.status === undefined && dto.qaChecklistState === undefined);
     if (task.metadata?.reviewOnly) {
       requireInput(!dto.isBug && !dto.parentTaskId && (!dto.projectId || dto.projectId === projectId) &&
         (!dto.category || dto.category === task.category) && (!dto.planCodeDescription || dto.planCodeDescription === task.planCodeDescription));
@@ -656,7 +670,17 @@ export class TasksService {
       }
     }
 
-    const saved = await this.tasksRepository.save(task);
+    const { saved, verification } = withPlan
+      ? await this.dataSource.transaction('SERIALIZABLE', async tx => {
+          await tx.query('SELECT id FROM projects WHERE id=$1 FOR UPDATE', [projectId]);
+          const [current] = await tx.query('SELECT updated_at FROM tasks WHERE id=$1 AND project_id=$2 FOR UPDATE',
+            [taskId, projectId]);
+          requireInput(current?.updated_at.getTime() === task.updatedAt.getTime());
+          const saved = await tx.save(task);
+          const verification = await taskVerification(tx, this.verificationInventory, projectId, userId, taskId, dto);
+          return { saved, verification };
+        })
+      : { saved: await this.tasksRepository.save(task), verification: {} };
 
     fireAndForgetBugRuntimeEvidence(
       dto.isBug === true,
@@ -788,7 +812,7 @@ export class TasksService {
       });
     }
 
-    return enriched;
+    return Object.assign(enriched, verification);
   }
 
   async remove(

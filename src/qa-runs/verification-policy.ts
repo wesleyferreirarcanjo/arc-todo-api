@@ -25,6 +25,7 @@ export abstract class VerificationInventory {
     repository: string;
     granted: boolean;
     guidedReview: boolean;
+    planning?: import('../tasks/verification-plan').PlanImpact;
     // Present only for a server-authorized, successful run with a verified recovery window.
     completion?: import('../tasks/verification-journal').Completion;
   } | null>;

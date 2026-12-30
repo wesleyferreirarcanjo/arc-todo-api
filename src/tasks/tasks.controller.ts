@@ -57,8 +57,9 @@ export class TasksController {
     @Param('projectId') projectId: string,
     @Param('taskId') taskId: string,
     @Req() req: AuthRequest,
+    @Query('verificationPlanVersion') version?: string,
   ) {
-    return this.tasksService.findOne(req.user.id, orgId, projectId, taskId);
+    return this.tasksService.findOne(req.user.id, orgId, projectId, taskId, version);
   }
 
   @Patch(':taskId')
