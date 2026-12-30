@@ -56,6 +56,7 @@ async function integration(options) {
     };
     let granted = true;
     const inventory = { read: async (_, id) => ({
+      progress: { state: 'running', planRevision: 'test' },
       version: 'v1', repository: 'synthetic', guidedReview: true, granted,
       snapshot: {
         project: { id, acronym: 'syn', active: true, approved: true, ownerId: userId },
@@ -69,6 +70,8 @@ async function integration(options) {
     const policy = new VerificationPolicy(db, access, inventory);
     const read = () => policy.verificationCapabilities(projectId, userId, taskId);
     assert.equal((await read()).mode, 'classic');
+    assert.equal((await read()).progress, null);
+    await assert.rejects(policy.board(projectId, randomUUID()), /members only/);
     const enable = { requestId: randomUUID(), expectedEpoch: 0, mode: 'assisted', stopped: false, taskId };
     await assert.rejects(policy.change(projectId, randomUUID(), enable), /admin only/);
     await assert.rejects(new VerificationPolicy(db, access).change(projectId, userId, enable), { status: 403 });
@@ -105,9 +108,14 @@ async function integration(options) {
     await assert.rejects(runner.verifyLease(runId, scope), /Stale verification/);
     await db.manager.update(QaEnvironment, id, { grants: environment.grants });
     const [legacy] = await runner.start({ ...start, verification: undefined }, randomUUID());
+    assert.equal((await read()).progress.state, 'running');
+    assert.equal((await policy.board(projectId, userId)).affectedRunCount, 1);
+    assert.equal((await policy.board(second, userId)).affectedRunCount, 0);
     const stop = { ...enable, stopped: true, requestId: randomUUID(), expectedEpoch: 1 };
     const stopped = await policy.change(projectId, userId, stop);
     assert.deepEqual(await policy.change(projectId, userId, stop), stopped);
+    assert.deepEqual(await policy.board(projectId, userId), { ...stopped, available: true, affectedRunCount: 0 });
+    assert.equal((await read()).progress, null);
     assert.equal((await db.query('SELECT * FROM verification_policy_audit')).length, 2);
     const parked = await db.manager.findOneBy(QaRun, { id: runId });
     assert.equal(parked.active, false);

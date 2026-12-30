@@ -29,6 +29,12 @@ export abstract class VerificationInventory {
     guidedReview: boolean;
     planning?: import('../tasks/verification-plan').PlanImpact;
     shadow?: ShadowBinding;
+    // Current observation only, projected by the approved inventory for this task and actor.
+    progress?: {
+      planRevision: string;
+      state: 'waiting-build' | 'running' | 'blocked' | 'confirmed-failure' | 'human-review';
+      runId?: string;
+    };
     // Present only for a server-authorized, successful run with a verified recovery window.
     completion?: import('../tasks/verification-journal').Completion;
   } | null>;
@@ -85,7 +91,18 @@ export class VerificationPolicy {
     const result = evaluateEligibility(data.snapshot);
     if (!result.eligibleIds.includes(taskId)) return null;
     return { version: data.version, eligibility: result.version, repository: data.repository,
-      guidedReview: data.guidedReview === true };
+      guidedReview: data.guidedReview === true, progress: data.progress };
+  }
+
+  async board(projectId: string, userId: string) {
+    await this.access.assertProjectAccess(userId, projectId);
+    const tx = this.db.manager;
+    const policy = await this.project(tx, projectId);
+    const affectedRunCount = policy.mode === 'classic' || policy.stopped ? 0 :
+      await tx.countBy(QaRun, {
+        projectId, active: true, state: JsonContains({ verification: { epoch: policy.epoch } }),
+      });
+    return { ...policy, affectedRunCount, available: !!this.inventory };
   }
 
   async verificationCapabilities(projectId: string, userId: string, taskId: string) {
@@ -98,6 +115,10 @@ export class VerificationPolicy {
       mode: facts ? policy.mode : 'classic', epoch: policy.epoch, stopped: policy.stopped,
       version: facts?.version ?? null, repository: facts?.repository ?? null,
       eligibility: facts?.eligibility ?? null, guidedReview: facts?.guidedReview ?? false,
+      progress: facts?.progress ? {
+        state: facts.progress.state, planRevision: facts.progress.planRevision,
+        runId: isUUID(facts.progress.runId) ? facts.progress.runId : undefined,
+      } : null,
       legacyFallback: !facts, canTransition: false,
     };
   }

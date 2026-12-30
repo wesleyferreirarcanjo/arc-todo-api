@@ -45,6 +45,12 @@ export class QaRunsController {
     private verification: VerificationPolicy,
   ) {}
 
+  @Get('verification')
+  @Header('Cache-Control', 'private, no-store')
+  verificationBoard(@Param('projectId', ParseUUIDPipe) project: string, @Req() req: User) {
+    return this.verification.board(project, req.user.id);
+  }
+
   @Get('verification/:taskId')
   @Header('Cache-Control', 'private, no-store')
   capabilities(
