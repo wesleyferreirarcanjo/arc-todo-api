@@ -1,3 +1,5 @@
+import type { ContractCheck } from '../qa-worker/resource-scenario';
+import { isDeepStrictEqual } from 'node:util';
 import {
   BadRequestException,
   ForbiddenException,
@@ -326,4 +328,12 @@ export class Reporting {
     }
     return { findingId, runId, status: 'deferred', reason: 'queued' };
   }
+}
+
+export function resourceReport(checks: ContractCheck[], applicationPassed: boolean) {
+  const drift = checks.filter(c => c.revision !== c.expected.revision || !isDeepStrictEqual(c.expected, c.actual)).map(c => c.name);
+  const reason = drift.length ? 'contract-mismatch'
+    : !checks.length || checks.some(c => !c.exercised) ? 'missing-evidence'
+    : applicationPassed === true ? 'passed' : 'application-failure';
+  return { reason, drift, certifiable: reason === 'passed' };
 }

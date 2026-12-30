@@ -1,3 +1,4 @@
+import { bindResources, type ResourceRun, type ResourceScenario } from './resource-scenario';
 import type { Action } from './dispatch';
 
 export type Dataset = {
@@ -142,5 +143,18 @@ export function preflight(recipe: Recipe, steps: ReviewedStep[]): boolean {
     });
   } catch {
     return false;
+  }
+}
+
+export async function withResources<T>(
+  run: ResourceRun,
+  scenario: ResourceScenario,
+  backend: (resources: Awaited<ReturnType<typeof bindResources>>) => Promise<T>,
+) {
+  const resources = await bindResources(run, scenario);
+  try {
+    return await backend(resources);
+  } finally {
+    resources.cleanup();
   }
 }
