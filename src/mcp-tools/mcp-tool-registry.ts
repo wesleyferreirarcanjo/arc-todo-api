@@ -1451,6 +1451,22 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     sortOrder: 268,
   },
   {
+    key: 'workflow_tests',
+    group: 'qa',
+    displayName: 'Workflow tests',
+    description: 'List reviewed project journeys at a full Git commit without importing them.',
+    defaultEnabled: true,
+    sortOrder: 269,
+  },
+  {
+    key: 'workflow_export_preview',
+    group: 'qa',
+    displayName: 'Workflow export preview',
+    description: 'Preview a portable workflow revision without changing Git or publication.',
+    defaultEnabled: true,
+    sortOrder: 280,
+  },
+  {
     key: 'generation_plan',
     group: 'generation',
     displayName: 'Generation plan',
