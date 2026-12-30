@@ -109,6 +109,9 @@ async function database(options) {
     await assert.rejects(service.create(...scope, input));
     assert.equal(await repo('Task').count(), 2);
     assert.equal((await repo('Task').findOneBy({ id: created.id })).title, 'Save');
+    eligible = true;
+    const fallback = await service.create(...scope, { ...input, testDescription: undefined });
+    assert.match((await repo('Task').findOneByOrFail({ id: fallback.id })).testDescription, /## O que verificar/);
     await migration.down(db);
   } finally {
     await db.destroy();

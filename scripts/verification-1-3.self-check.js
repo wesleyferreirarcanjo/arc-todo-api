@@ -11,7 +11,7 @@ const { EvidenceRetentionSchedulerService } = require('../dist/tasks/evidence-re
 
 async function check(options, exercise) {
   const names = ['Task', 'User', 'TaskEvidence', 'TaskLog', 'Project', 'Organization', 'ProjectMember',
-    'OrganizationMember', 'BoardCycle', 'BoardCycleHistoryEntry', 'QaQueueItem', 'QaEnvironment'];
+    'OrganizationMember', 'BoardCycle', 'BoardCycleHistoryEntry', 'QaQueueItem', 'QaEnvironment', 'QaRun'];
   const entities = getDatabaseConfig({ get: () => undefined }).entities.filter(e => names.includes(e.name));
   const db = await new DataSource({ ...options, entities, synchronize: true }).initialize();
   try {

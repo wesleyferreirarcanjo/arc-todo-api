@@ -264,6 +264,11 @@ export class VerificationJournal {
     };
     const initial = await scope();
     if (initial) return blocked('reconcile', initial);
+    const [pending] = await this.tx.query(`SELECT 1 FROM qa_runs
+      WHERE project_id=$1 AND state->'verification'->>'taskId'=ANY($2::text[])
+        AND (active OR state @> '{"branches":[{"status":"uncertain"}]}') LIMIT 1 FOR SHARE`,
+      [this.projectId, after.map(m => m.id)]);
+    if (pending) return blocked('reconcile', 'uncertain');
     await this.tx.query("SELECT id FROM board_cycles WHERE project_id=$1 AND status='active' FOR UPDATE", [this.projectId]);
     const current = await this.family(taskId);
     if (current.some(m => m.archived)) return blocked('reconcile', 'archived');

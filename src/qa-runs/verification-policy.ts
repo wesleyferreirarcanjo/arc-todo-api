@@ -1,4 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { VerificationJournal } from '../tasks/verification-journal';
 import { isUUID } from 'class-validator';
 import { isDeepStrictEqual } from 'node:util';
 import { DataSource, EntityManager, JsonContains } from 'typeorm';
@@ -14,6 +16,7 @@ import { QaRun } from './qa-run.entity';
 
 export type Policy = { mode: 'classic' | 'assisted' | 'automated'; stopped: boolean; epoch: number };
 export type Verification = { taskId: string; epoch: number; version: string; eligibility: string };
+export type Recovery = { expectedEpoch: number; decisionId?: string; confirm?: boolean };
 export type PolicyChange = Omit<Policy, 'epoch'> & {
   requestId: string; expectedEpoch: number; taskId?: string;
 };
@@ -61,6 +64,7 @@ export class VerificationPolicy {
     private db: DataSource,
     private access: ProjectAccessService,
     @Optional() private inventory?: VerificationInventory,
+    @Optional() private config?: ConfigService,
   ) {}
 
   async shadowPlan(projectId: string, userId: string, taskId: string, scope: ShadowScope) {
@@ -117,7 +121,10 @@ export class VerificationPolicy {
       await tx.countBy(QaRun, {
         projectId, active: true, state: JsonContains({ verification: { epoch: policy.epoch } }),
       });
-    return { ...policy, affectedRunCount, available: !!this.inventory,
+    const pending = policy.stopped || (policy.mode === 'classic' && policy.epoch > 0)
+      ? await tx.countBy(QaRun, { projectId,
+        state: JsonContains({ verification: {}, branches: [{ status: 'uncertain' }] }) }) : 0;
+    return { ...policy, affectedRunCount, available: !!this.inventory, ...(pending && { pending }),
       ...(this.inventory?.upgradeScope && await this.inventory.upgradeOwner?.(tx, projectId, userId) === true &&
         { canPreviewUpgrade: true }) };
   }
@@ -182,6 +189,43 @@ export class VerificationPolicy {
       });
       for (const run of runs) if (parkVerification(run)) await tx.save(run);
       return next;
+    });
+  }
+
+  async recovery(projectId: string, userId: string, input: Recovery) {
+    await this.access.assertAdmin(userId);
+    if (!input || !Number.isSafeInteger(input.expectedEpoch) ||
+        ((input.decisionId !== undefined || input.confirm !== undefined) &&
+          (!isUUID(input.decisionId) || input.confirm !== true))) throw new BadRequestException();
+    const { config, inventory } = this;
+    if (!config || !inventory) throw new ForbiddenException();
+    return this.db.transaction(async tx => {
+      const policy = await this.project(tx, projectId, true);
+      if (policy.epoch !== input.expectedEpoch || (!policy.stopped && policy.mode !== 'classic'))
+        throw new ConflictException('Stop verification before recovery');
+      const journal = new VerificationJournal(tx, projectId, userId, config, inventory);
+      if (input.decisionId) return journal.undo(input.decisionId, true);
+      const entries: { id: string; number: number }[] = await tx.query(`
+        SELECT j.decision_id AS id, t.task_number AS number FROM verification_journal j
+        JOIN tasks t ON t.id=j.task_id AND t.project_id=j.project_id
+        WHERE j.project_id=$1 AND j.action='complete' AND NOT EXISTS (
+          SELECT 1 FROM verification_journal r WHERE r.project_id=j.project_id
+            AND r.decision_id=j.decision_id AND r.action='reverse')
+        ORDER BY j.recorded_at DESC`, [projectId]);
+      const safe: { id: string; number: number; status: string; queues: number }[] = [];
+      const conflicts: { number: number; reason: string }[] = [];
+      for (const entry of entries) {
+        try {
+          const result = await journal.undo(entry.id, false);
+          if (result.outcome === 'reversible' && 'restoreStatus' in result)
+            safe.push({ ...entry, status: result.restoreStatus, queues: result.queues.length });
+          else conflicts.push({ number: entry.number, reason: 'reason' in result ? result.reason : 'scope' });
+        } catch (error) {
+          if (!(error instanceof ForbiddenException)) throw error;
+          conflicts.push({ number: entry.number, reason: 'scope' });
+        }
+      }
+      return { safe, conflicts };
     });
   }
 

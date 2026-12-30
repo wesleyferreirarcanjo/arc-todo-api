@@ -3,7 +3,7 @@ import { requireInput } from '../generation/plan';
 import { forwardRef, Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { VerificationInventory } from '../qa-runs/verification-policy';
-import { requestedPlan, taskVerification } from './verification-plan';
+import { classicInstructions, requestedPlan, taskVerification } from './verification-plan';
 import { DecisionChange, VerificationJournal } from './verification-journal';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, EntityManager, In, Repository, SelectQueryBuilder } from 'typeorm';
@@ -311,8 +311,13 @@ export class TasksService {
     const { saved, acronym, verification } = await this.dataSource.transaction(async manager => {
       const result = await this.insertTask(manager,userId,orgId,projectId,dto);
       await bind?.(manager,result.saved.id);
-      const verification = withPlan
-        ? await taskVerification(manager, this.verificationInventory, projectId, userId, result.saved.id, dto) : {};
+      if (!withPlan) return { ...result, verification: {} };
+      const verification = await taskVerification(manager, this.verificationInventory, projectId, userId, result.saved.id, dto);
+      const manual = classicInstructions(result.saved.testDescription, verification.verificationPlan);
+      if (manual !== result.saved.testDescription) {
+        result.saved.testDescription = manual;
+        await manager.save(result.saved);
+      }
       return { ...result, verification };
     });
 

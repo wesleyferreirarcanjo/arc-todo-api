@@ -1,4 +1,4 @@
-import { VerificationPolicy, PolicyChange } from './verification-policy';
+import { VerificationPolicy, PolicyChange, Recovery } from './verification-policy';
 import type { UpgradeSelection } from '../tasks/verification-preview';
 import { Schedules } from './schedules';
 import type { Reply } from './exceptions';
@@ -56,6 +56,12 @@ export class QaRunsController {
   @Header('Cache-Control', 'private, no-store')
   previewUpgrade(@Param('projectId', ParseUUIDPipe) project: string, @Req() req: User, @Body() input: UpgradeSelection) {
     return this.verification.previewUpgrade(project, req.user.id, input);
+  }
+
+  @Post('verification/recovery')
+  @Header('Cache-Control', 'private, no-store')
+  recovery(@Param('projectId', ParseUUIDPipe) project: string, @Req() req: User, @Body() input: Recovery) {
+    return this.verification.recovery(project, req.user.id, input);
   }
 
   @Get('verification/:taskId')

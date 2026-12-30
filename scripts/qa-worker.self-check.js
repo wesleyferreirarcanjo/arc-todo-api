@@ -211,7 +211,7 @@ async function check() {
       assert.equal(req.headers.authorization, 'Bearer synthetic');
       assert.equal(body.worker, 'qa-remote-1');
       if (req.url === '/qa-runs/claim') {
-        assert.deepEqual(body.capabilities.filter(c=>!c.startsWith('tab:')), ['remote', 'viewports', 'offline', 'assisted']);
+        assert.deepEqual(body.capabilities.filter(c=>!c.startsWith('tab:')), ['remote', 'verification-v1', 'viewports', 'offline', 'assisted']);
         const [id, entry, override] = jobs.shift();
         res.end(
           JSON.stringify({

@@ -97,6 +97,14 @@ export function buildVerificationPlan(task: PlanTask, impact: PlanImpact, author
 
 export type VerificationPlan = ReturnType<typeof buildVerificationPlan>;
 
+// Persist plain Classic QA with the opt-in plan so an older reader needs no new fields.
+export function classicInstructions(original: string | null, plan: VerificationPlan) {
+  if (original || !plan.outcomes.length) return original;
+  const plain = (value: string) => value.replace(/\s+/g, ' ').replace(/[<>\[\]\\`*#_|]/g, '').trim();
+  return ['## O que verificar', ...plan.outcomes.map(({ manual, expected, forbidden }) =>
+    `- Verifique: ${plain(manual)}. Resultado esperado: ${plain(expected)}. Não deve ocorrer: ${plain(forbidden)}.`)].join('\n');
+}
+
 export function verificationCoverage(plan: VerificationPlan, visits: VerificationVisit[]) {
   const { revision, ...snapshot } = plan;
   if (plan.version !== 1 || identity(plan.taskId, snapshot) !== revision)
