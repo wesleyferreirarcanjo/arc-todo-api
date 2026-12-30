@@ -20,6 +20,10 @@ async function check() {
     const revisions = {
       assertOwner: async () => { if (!owner) throw Error('owner only'); },
       getRevision: async () => ({ id, revision: 2 }),
+      verifyPin: async (project: string, row: { id: string }) => {
+        assert.equal(project, 'p');
+        assert.equal(row.id, id);
+      },
     };
     const made = Object.assign(Object.create(WorkflowsService.prototype), {
       db, revisions, access: { assertProjectAccess: async () => undefined },

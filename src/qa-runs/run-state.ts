@@ -81,6 +81,8 @@ export type Observation = {
   equivalentProofRef?: string;
 };
 export type Branch = {
+  // Installed only by a trusted, isolated fixture launcher.
+  isolated?: import('./setup').FixtureProfile;
   verdict?: Verdict;
   viewport?: Viewport;
   candidate?: Candidate;

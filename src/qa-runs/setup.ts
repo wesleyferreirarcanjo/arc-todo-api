@@ -1,4 +1,4 @@
-import { ConflictException, Injectable, Logger } from '@nestjs/common';
+import { ConflictException, Injectable, Logger, Optional } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -6,9 +6,28 @@ import { DataSource, EntityManager } from 'typeorm';
 import { QaPolicy } from './policy';
 import { QaEnvironments } from './qa-permissions.module';
 import { QaRun } from './qa-run.entity';
-import { FixtureLedger } from './fixture-ledger.entity';
+import { FixtureLedger, type CleanupReceipt } from './fixture-ledger.entity';
+import { QaCredentials } from './credentials';
+import { fixtureDataset, type Dataset } from '../qa-worker/recipe';
+import { allowsFixtureSetup } from '../workflows/test-environment';
+
+export type FixtureProfile = Dataset & { origin: string; role: string; permissions: string[] };
+type Fixture = ReturnType<typeof fixtureDataset>[number];
+type IsolatedContext = { runId: string; branchId: string; leaseId: string };
+
+// No live provider. Implementations must serialize by key, attest the effective
+// account and atomically check the full scope, handle and exclusive ownership on delete.
+export abstract class FixtureGateway {
+  abstract open(scope: Scope, secret: string): Promise<{
+    role: string;
+    permissions: string[];
+    request(action: 'lookup' | 'prepare' | 'remove', key: string, data: Fixture, handle?: string):
+      Promise<(Scope & { key: string; id: string; shared: boolean }) | null>;
+  }>;
+}
 
 type Resource = {
+  fixture?: Fixture;
   name: string;
   routine: string;
   method: 'api' | 'database' | 'ui';
@@ -45,6 +64,7 @@ export class QaSetup {
     private db: DataSource,
     private environments: QaEnvironments,
     private policy: QaPolicy,
+    @Optional() private gateway?: FixtureGateway,
   ) {}
 
   private timer?: NodeJS.Timeout;
@@ -126,7 +146,14 @@ export class QaSetup {
     const environmentRef = state.environment.id;
     requireSafe(branch && revision && revision.draft.environmentRef === environmentRef);
     const env = await this.environments.resolve(projectId, userId, environmentRef);
-    const recipe = await this.recipe(projectId, environmentRef, revision.draft.setupRef);
+    const profile = branch.isolated;
+    const recipe: Recipe = profile ? {
+      origin: profile.origin,
+      account: branch.persona,
+      resources: fixtureDataset(profile, runId).map((fixture, i) => ({
+        fixture, name: 'record-' + i, routine: 'review', method: 'api', count: 1, cleanup: 'remove',
+      })),
+    } : await this.recipe(projectId, environmentRef, revision.draft.setupRef);
     const { origin, account: accountId } = recipe;
     requireSafe(
       env.kind === 'test' &&
@@ -143,6 +170,30 @@ export class QaSetup {
       workflowId: revision.workflowId,
       origin,
       tabId: branchId,
+    };
+    let session: Awaited<ReturnType<FixtureGateway['open']>> | undefined;
+    if (profile) {
+      requireSafe(this.gateway && revision.draft.personaRefs.includes(accountId) &&
+        allowsFixtureSetup(state.environment, origin, revision.workflowId, accountId) &&
+        allowsFixtureSetup(env, origin, revision.workflowId, accountId) &&
+        name(profile.role) && Array.isArray(profile.permissions) && profile.permissions.every(name));
+      const credentials = new QaCredentials();
+      const token = credentials.issue(env, scope);
+      session = await this.gateway.open({ ...scope }, credentials.resolveCredential(token, scope));
+      requireSafe(session.role === profile.role && Array.isArray(session.permissions) &&
+        session.permissions.length === profile.permissions.length &&
+        session.permissions.every(p => name(p) && profile.permissions.includes(p)) &&
+        new Set(session.permissions).size === session.permissions.length);
+    }
+    const request = async (resource: Resource, action: 'validate' | 'lookup' | 'prepare' | 'remove',
+      key: string, dependencies: string[] = [], handle?: string) => {
+      if (!session) return this.request(scope, resource, action, key, dependencies, handle);
+      if (action === 'validate') return null;
+      requireSafe(resource.fixture);
+      const record = await session.request(action, key, resource.fixture, handle);
+      requireSafe(record === null || (record?.shared === false &&
+        Object.entries(scope).every(([field, value]) => record[field as keyof Scope] === value)));
+      return record;
     };
     const authorize = (
       operation: 'setup' | 'create' | 'delete',
@@ -210,14 +261,26 @@ export class QaSetup {
       seen.add(id);
       for (let i = 0; i < count; i++) resources.push(resource);
     }
-    requireSafe(resources.length);
+    requireSafe(resources.length || profile?.profile === 'empty');
     const digest = createHash('sha256')
-      .update(JSON.stringify([scope, resources]))
+      .update(JSON.stringify(profile ? [scope, resources, profile, revision.id, env.deployedBuild] : [scope, resources]))
       .digest('hex');
-    return { scope, resources, digest, authorize };
+    return { resources, digest, authorize, request, actualRole: session?.role };
   }
 
   async prepare(runId: string, setupRef: string, environmentRef: string, branchId?: string) {
+    return (await this.provision(runId, branchId, { setupRef, environmentRef })).owned;
+  }
+
+  async prepareRun({ runId, branchId, leaseId }: IsolatedContext) {
+    requireSafe(name(runId) && name(branchId) && name(leaseId));
+    const result = await this.provision(runId, branchId, { leaseId });
+    requireSafe(result.actualRole && result.seed !== undefined);
+    return { ...result, actualRole: result.actualRole, seed: result.seed };
+  }
+
+  private async provision(runId: string, branchId: string | undefined,
+    context: { leaseId: string } | { setupRef: string; environmentRef: string }) {
     // Commit reservations before making any mutating request.
     const reservation = await this.db.transaction(async (tx) => {
       const run = await this.lock(tx, runId);
@@ -229,8 +292,10 @@ export class QaSetup {
           branch?.lease &&
           branch.lease.until > Date.now() &&
           branch.attempts.at(-1)?.action === 'reset' &&
-          run.state.environment.id === environmentRef &&
-          run.state.revision?.draft.setupRef === setupRef,
+          ('leaseId' in context
+            ? branch.isolated && branch.status === 'leased' && branch.lease.id === context.leaseId
+            : !branch.isolated && run.state.environment.id === context.environmentRef &&
+              run.state.revision?.draft.setupRef === context.setupRef),
       );
       const plan = await this.plan(run, branch.id);
       const where = { runId, branchId: branch.id };
@@ -254,7 +319,7 @@ export class QaSetup {
             (r) => r.digest === plan.digest && ['reserved', 'owned', 'retained'].includes(r.status),
           ),
       );
-      return { where, lease: branch.lease.id };
+      return { where, lease: branch.lease.id, digest: plan.digest };
     });
     return this.db.transaction(async (tx) => {
       const run = await this.lock(tx, runId);
@@ -265,14 +330,15 @@ export class QaSetup {
           branch.lease.id === reservation.lease &&
           branch.lease.until > Date.now(),
       );
-      const { scope, resources, digest } = await this.plan(run, branch.id);
+      const { resources, digest, request, actualRole } = await this.plan(run, branch.id);
+      requireSafe(digest === reservation.digest);
       const rows = await tx.find(FixtureLedger, {
         where: reservation.where,
         order: { position: 'ASC' },
       });
       requireSafe(rows.length === resources.length && rows.every((r) => r.digest === digest));
       for (const row of rows)
-        await this.request(scope, resources[row.position], 'validate', row.key);
+        await request(resources[row.position], 'validate', row.key);
       const handles: string[] = [];
       for (const row of rows) {
         const resource = resources[row.position];
@@ -280,15 +346,15 @@ export class QaSetup {
           resource.dependsOn?.includes(resources[i].name),
         );
         const existing = row.handle;
-        let found = await this.request(scope, resource, 'lookup', row.key);
+        let found = await request(resource, 'lookup', row.key);
         if (found === null && !row.handle) {
           requireSafe(branch.lease.until > Date.now());
-          found = await this.request(scope, resource, 'prepare', row.key, dependencies);
+          found = await request(resource, 'prepare', row.key, dependencies);
         }
         requireSafe(
           found &&
             found.runId === runId &&
-            found.environmentRef === environmentRef &&
+            found.environmentRef === run.state.environment.id &&
             found.key === row.key &&
             name(found.id) &&
             (!existing || existing === found.id) &&
@@ -301,7 +367,8 @@ export class QaSetup {
       }
       branch.fixtureHandles = rows.filter((r) => r.status === 'owned').map((r) => r.handle!);
       await tx.save(run);
-      return branch.fixtureHandles;
+      const cleanup: CleanupReceipt = { runId, keys: rows.map(r => r.key) };
+      return { owned: branch.fixtureHandles, actualRole, seed: branch.isolated?.seed, cleanup };
     });
   }
 
@@ -325,16 +392,16 @@ export class QaSetup {
         }
         try {
           requireSafe(!blocked.has(row.branchId));
-          const { scope, resources, digest, authorize } = await this.plan(run, row.branchId);
+          const { resources, digest, authorize, request } = await this.plan(run, row.branchId);
           requireSafe(digest === row.digest);
           const resource = resources[row.position];
           if (resource.cleanup === 'retain') row.status = 'retained';
           else {
-            const found = await this.request(scope, resource, 'lookup', row.key);
+            const found = await request(resource, 'lookup', row.key);
             if (found !== null) {
               requireSafe(
                 found.key === row.key &&
-                  found.environmentRef === scope.environmentRef &&
+                  found.environmentRef === run.state.environment.id &&
                   found.runId === runId &&
                   name(found.id) &&
                   (!row.handle || row.handle === found.id),
@@ -342,7 +409,7 @@ export class QaSetup {
               row.handle = found.id;
               authorize('delete', found.id, [found.id]);
               requireSafe(
-                (await this.request(scope, resource, 'remove', row.key, [], found.id)) === null,
+                (await request(resource, 'remove', row.key, [], found.id)) === null,
               );
             }
             row.status = 'removed';
