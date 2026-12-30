@@ -25,6 +25,7 @@ import {
 } from '@nestjs/common';
 import { Reporting, Routing } from './reporting';
 import { Decisions } from './decisions';
+import { ReviewInbox, InboxChange } from './review-inbox';
 import { Events } from './events';
 import { timer, exhaustMap, map, takeWhile } from 'rxjs';
 import { timingSafeEqual } from 'node:crypto';
@@ -34,6 +35,26 @@ import { Runner, Start, Observation, Authorization, LocalTarget } from './runner
 type User = { user: { id: string } };
 type Report = Observation & { branchId: string; expectedSeq: number };
 type Claim = { worker: string; capabilities: string[] };
+
+@UseGuards(JwtAuthGuard)
+@Controller('qa-runs/review-inbox')
+export class ReviewInboxController {
+  constructor(private inbox: ReviewInbox) {}
+
+  @Get()
+  @Header('Cache-Control', 'private, no-store')
+  list(@Req() req: User,
+    @Query('offset', new DefaultValuePipe(0), ParseIntPipe) offset: number,
+    @Query('limit', new DefaultValuePipe(20), ParseIntPipe) limit: number) {
+    return this.inbox.list(req.user.id, offset, limit);
+  }
+
+  @Put()
+  @Header('Cache-Control', 'private, no-store')
+  change(@Req() req: User, @Body() input: InboxChange) {
+    return this.inbox.change(req.user.id, input);
+  }
+}
 
 @UseGuards(JwtAuthGuard)
 @Controller('projects/:projectId/qa-runs')

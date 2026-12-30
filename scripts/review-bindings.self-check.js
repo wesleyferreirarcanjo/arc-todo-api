@@ -42,6 +42,26 @@ assert.notEqual(priority.decisionId, discovery.decisionId);
 assert.equal(discovery.checkpoint.stepId, 'inbox');
 assert.equal(discovery.hints, 'hidden');
 assert.deepEqual(plan.humanPrompts.map(p => p.prompt), bindings.map(b => b.prompt));
+const proposals = bindings.map(({ prompt, mode }, i) => ({
+  key: impact.outcomes[i].key, expected: impact.outcomes[i].expected, forbidden: 'Hidden',
+  manual: bindings[i].label, reviewIntent: { mode, prompt },
+}));
+const draft = input => buildVerificationPlan(task, { ...impact, review: { bindings, checkpoints } }, input);
+assert.deepEqual(draft(proposals).review, plan.review);
+assert.deepEqual(draft(proposals).outcomes[1].reviewIntent, proposals[1].reviewIntent);
+for (const reviewIntent of [{ mode: 'none' }, { mode: 'observe', prompt: 'Is the first row clear?' }]) {
+  const changed = draft([{ ...proposals[0], reviewIntent }]);
+  assert.equal(changed.review.status, 'blocked');
+  assert.deepEqual(changed.humanPrompts, []);
+}
+for (const prompt of ['One? Two?', '#selector?', 'Answer → Yes?', 'Open https://demo.test?', 'No question'])
+  assert.throws(() => draft([{ ...proposals[0], reviewIntent: { mode: 'interact', prompt } }]));
+const technical = buildVerificationPlan(task, { ...impact, outcomes: [] }, [{
+  key: 'page', expected: 'More rows', forbidden: 'Duplicates', manual: 'Read page two', reviewIntent: { mode: 'none' },
+}]);
+assert.equal(verificationCoverage(technical, []).complete, false);
+assert.equal(technical.review, undefined);
+assert.equal(buildVerificationPlan(task, impact, proposals).review.status, 'missing');
 const moved = build({ bindings: bindings.map((b, i) => ({ ...b, itemId: 'item-' + (1 - i) })) },
   { ...task, testDescription: '- Discovery\n- Priority' });
 assert.deepEqual(moved.review.decisions.map(d => d.fingerprint), [priority.fingerprint, discovery.fingerprint]);
