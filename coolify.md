@@ -99,6 +99,18 @@ Keep `ARC_QA_VERIFICATION=off` and use `ARC_SKIP_TASK_BOOT_SWEEP=1` during the r
 
 To roll back, clear `ASSISTED_PROJECT_IDS`, redeploy all API replicas and repeat the same checks. Confirm every project reports false and reload the web app for Classic. No database reversal is needed.
 
+## Scoped fictional Inbox review
+
+This API runtime grant is off by default. Leave all five keys blank unless the owner approves one isolated review. Keep broad QA verification off. Clear the grant and redeploy to disable it.
+
+| Key | Scope |
+| --- | --- |
+| `ARC_REVIEW_TASK_ID` | UUID of the single disposable review card |
+| `ARC_REVIEW_PROJECT_ID` | UUID of the project owning that card |
+| `ARC_REVIEW_USER_ID` | UUID of the signed-in reviewer |
+| `ARC_REVIEW_ORIGIN` | Exact trusted web origin for the card launch |
+| `ARC_REVIEW_BUILD` | Approved build identifier for the isolated review |
+
 ## Optional Clef checkpoints
 
 Leave `QA_CLEF_FREE_ACCOUNTS` unset until release approval, encrypted transfer and free-only eligibility are all confirmed. The API ignores legacy `QA_CLEF_ACCOUNT_ID` and `QA_CLEF_TOKEN`. Remove both before rollout so reverting the image cannot restore a fallback.
