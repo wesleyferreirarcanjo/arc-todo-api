@@ -7,7 +7,7 @@ const { FixtureLedger } = require('../dist/qa-runs/fixture-ledger.entity');
 const { QaSetup } = require('../dist/qa-runs/setup');
 const { QaPolicy } = require('../dist/qa-runs/policy');
 
-async function check(db) {
+async function check(db, exercise) {
   const projectId = randomUUID(), userId = randomUUID(), workflowId = randomUUID();
   const origin = 'https://inbox.test', persona = 'tester', environment = randomUUID();
   const build = 'a'.repeat(40), fixtureRevision = '1', expiresAt = Date.now() + 60000;
@@ -62,6 +62,7 @@ async function check(db) {
     };
   } };
   const setup = new QaSetup(db, { resolve: async () => env }, new QaPolicy(), gateway);
+  if (exercise) return exercise({ db, setup, launch, revision, env, origin, records });
   const start = input => setup.prepareReview(input);
   const a = await launch();
   assert.equal((await new QaSetup(db, {}, new QaPolicy()).prepareReview(a)).ready, false);
@@ -120,7 +121,8 @@ async function check(db) {
   assert.deepEqual(await start(a), one);
 }
 
-withCluster(async options => {
+module.exports = exercise => withCluster(async options => {
   const db = await new DataSource({ ...options, entities: [QaRun, FixtureLedger], synchronize: true }).initialize();
-  try { await check(db); } finally { await db.destroy(); }
-}).catch(error => { console.error(error); process.exitCode = 1; });
+  try { await check(db, exercise); } finally { await db.destroy(); }
+});
+if (require.main === module) module.exports().catch(error => { console.error(error); process.exitCode = 1; });

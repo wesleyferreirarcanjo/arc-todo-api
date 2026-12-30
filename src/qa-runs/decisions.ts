@@ -270,3 +270,28 @@ export class Decisions {
     }
   }
 }
+
+export type ReviewHandoff = ReviewObservation & {
+  token: string; userId: string; projectId: string; leaseId: string; decisionId: string;
+  fingerprint: string; checkpointBranchId: string; tabId: string; href: string; expiresAt: number;
+};
+
+export function currentHandoff(run: QaRun, token: string, userId: string) {
+  const { branches, control, revision, environment } = run.state;
+  const [branch] = branches;
+  const handoff = branch?.reviewHandoff;
+  const review = branch?.isolated?.review;
+  if (!run.active || branches.length !== 1 || !review || !handoff || !branch.lease ||
+      branch.status !== 'stopped' || control?.paused || control?.takeover ||
+      handoff.token !== token || run.id !== handoff.runId || run.userId !== userId ||
+      handoff.userId !== userId || run.projectId !== handoff.projectId ||
+      branch.id !== handoff.branchId || branch.seq !== handoff.seq || branch.stepId !== handoff.stepId ||
+      branch.persona !== handoff.persona || branch.lease.id !== handoff.leaseId ||
+      branch.lease.tabId !== handoff.tabId || revision?.id !== handoff.revisionId ||
+      revision.workflowId !== handoff.workflowId || environment.id !== handoff.environment ||
+      environment.deployedBuild !== handoff.build || handoff.decisionId !== review.binding.decisionId ||
+      handoff.fingerprint !== review.binding.fingerprint ||
+      !(Math.min(handoff.expiresAt, review.expiresAt, branch.lease.until) > Date.now()) ||
+      !reviewAttempt(review.binding, { ...handoff, branchId: handoff.checkpointBranchId })) return null;
+  return handoff;
+}

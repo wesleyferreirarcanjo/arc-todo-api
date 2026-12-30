@@ -19,7 +19,9 @@ import { Command, View, Viewers, held, activeBranch, change, parkVerification } 
 import { requestDecision } from './decisions';
 import { Events, safeLocalErrors } from './events';
 import { allowsEffects, approveCapture, localEvidence } from './local-evidence';
-import { QaSetup } from './setup';
+import { QaSetup, type ReviewStart } from './setup';
+import { prepareHandoff } from './review-handoff';
+import type { MessagePort } from 'node:worker_threads';
 import {
   HttpException,
   BadRequestException,
@@ -54,6 +56,11 @@ export class Runner {
     private events: Events,
     private verification: VerificationPolicy,
   ) {}
+
+  // Only the isolated launcher supplies a dedicated tab port. No HTTP or scheduled entry point.
+  prepareReview(start: ReviewStart, port: MessagePort) {
+    return prepareHandoff(this.db, this.setup, this.environments, { ...start }, port);
+  }
 
   private viewers = new Viewers();
   async shadow(projectId: string, userId: string, taskId: string, scope: ShadowScope) {
@@ -132,6 +139,11 @@ export class Runner {
       const run = await this.load(tx, id, { projectId });
       if (!input || run.userId !== userId) return { status: 'denied' };
       const b = activeBranch(run.state);
+      if (b.isolated?.review && ['stop', 'pause', 'take'].includes(input.command)) {
+        if (!isUUID(input.commandId) || input.expectedSeq !== (run.state.lastSeq ?? 0)) return { status: 'stale' };
+        await this.cancel(tx, run);
+        return { status: 'accepted', cancel: true };
+      }
       const verdict = change(run, b, input, this.viewers.get(id, b), () => {
         const ch = b.challenge!;
         ch.approval = this.policy.approve(
@@ -291,7 +303,7 @@ export class Runner {
       if (
         runs.some(
           (run) =>
-            run.state.options.browser === browser &&
+            !run.state.branches.some(b => b.isolated?.review) && run.state.options.browser === browser &&
             run.state.branches.some((b) => b.lease?.worker === worker && b.lease.until > now),
         )
       )
@@ -299,6 +311,7 @@ export class Runner {
       for (const run of runs) {
         const { state } = run;
         const { options, budgets, branches, revision, environment } = state;
+        if (branches.some(b => b.isolated?.review)) continue;
         if (options.browser !== browser || (state.viewportPlan && !capabilities.includes('viewports'))) continue;
         if (state.verification !== undefined) {
           if (!verificationEnabled || !capabilities.includes('verification-v1')) continue;
@@ -507,6 +520,7 @@ export class Runner {
       throw new BadRequestException('Invalid browser observation');
     return this.db.transaction(async (tx) => {
       const run = await this.load(tx, id, localUser ? { userId: localUser } : {});
+      if (run.state.branches.some(b => b.isolated?.review)) throw new ConflictException('Isolated review');
       const branch = run.state.branches.find((b) => b.id === body.branchId);
       if (
         !run.active ||
@@ -667,6 +681,7 @@ export class Runner {
       throw new BadRequestException('Invalid observation');
     const outcome = await this.db.transaction(async (tx) => {
       const run = await this.load(tx, runId, localUser ? { userId: localUser } : {});
+      if (run.state.branches.some(b => b.isolated?.review)) throw new ConflictException('Isolated review');
       const state = run.state;
       const branch = state.branches.find((b) => b.id === branchId);
       if (
@@ -1061,7 +1076,8 @@ export class Runner {
   }
   private async cancel(tx: EntityManager, run: QaRun) {
     for (const branch of run.state.branches) {
-      if (['passed', 'failed', 'stopped'].includes(branch.status)) continue;
+      if (['passed', 'failed', 'stopped'].includes(branch.status) && !branch.reviewHandoff) continue;
+      delete branch.reviewHandoff;
       delete branch.request;
       delete branch.decision;
       branch.status = run.state.verification && (branch.lease?.writePermitted || branch.status === 'uncertain')

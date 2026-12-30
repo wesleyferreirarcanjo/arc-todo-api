@@ -16,7 +16,7 @@ import type { ReviewBinding } from '../tasks/verification-plan';
 export type FixtureProfile = Dataset & {
   origin: string; role: string; permissions: string[];
   // Only the trusted, isolated launcher can pin a reviewed decision on a run.
-  review?: { binding: ReviewBinding; expiresAt: number };
+  review?: { binding: ReviewBinding; expiresAt: number; href?: string };
 };
 type Fixture = ReturnType<typeof fixtureDataset>[number];
 type IsolatedContext = { runId: string; branchId: string; leaseId: string };
@@ -359,7 +359,8 @@ export class QaSetup {
     const [branch] = run.state.branches;
     const binding = branch?.isolated?.review?.binding;
     return run.state.branches.length === 1 && run.userId === start.userId && run.projectId === start.projectId &&
-      branch.id === start.branchId && branch.status === 'leased' && branch.lease?.id === start.leaseId &&
+      branch.id === start.branchId &&
+      (branch.status === 'leased' || (start.intent === 'cancel' && branch.reviewHandoff)) && branch.lease?.id === start.leaseId &&
       branch.attempts.at(-1)?.action === 'reset' && binding?.version === 1 &&
       binding.decisionId === start.decisionId && binding.fingerprint === start.fingerprint;
   }
@@ -369,9 +370,10 @@ export class QaSetup {
       const run = await this.lock(tx, id);
       const [branch] = run.state.branches;
       const review = branch?.isolated?.review;
-      if (!run.active || run.state.branches.length !== 1 || !review || branch.status !== 'leased' ||
+      if (!run.active || run.state.branches.length !== 1 || !review || (branch.status !== 'leased' && !branch.reviewHandoff) ||
           !branch.lease || (start ? !this.matchesReview(run, start) :
             Math.min(review.expiresAt, branch.lease.until) > Date.now())) return false;
+      delete branch.reviewHandoff;
       branch.status = 'stopped';
       run.active = false;
       await tx.save(run);
