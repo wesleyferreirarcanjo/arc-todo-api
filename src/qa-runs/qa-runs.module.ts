@@ -1,3 +1,4 @@
+import { VerificationPolicy } from './verification-policy';
 import { Schedules } from './schedules';
 import { Reporting } from './reporting';
 import { TasksModule } from '../tasks/tasks.module';
@@ -16,7 +17,7 @@ import { Runner } from './runner';
 @Module({
   imports: [TasksModule, PushModule, ProjectAccessModule, QaPermissionsModule, WorkflowsModule],
   controllers: [QaRunsController, QaWorkerController],
-  providers: [Schedules, Reporting, Decisions, Runner, QaSetup, Events, Artifacts],
+  providers: [VerificationPolicy, Schedules, Reporting, Decisions, Runner, QaSetup, Events, Artifacts],
   exports: [Runner, QaSetup, Events],
 })
 export class QaRunsModule {}

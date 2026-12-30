@@ -1443,6 +1443,14 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     sortOrder: 267,
   },
   {
+    key: 'workflow_verification_capabilities',
+    group: 'qa',
+    displayName: 'Workflow verification capabilities',
+    description: 'Read verification permissions for a project task without starting a check.',
+    defaultEnabled: true,
+    sortOrder: 268,
+  },
+  {
     key: 'generation_plan',
     group: 'generation',
     displayName: 'Generation plan',

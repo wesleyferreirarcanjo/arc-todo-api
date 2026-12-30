@@ -76,6 +76,27 @@ export class Viewers {
     return true;
   }
 }
+export function parkVerification(run: QaRun) {
+  if (!run.state.verification) return false;
+  let changed = false;
+  for (const branch of run.state.branches) {
+    if (['passed', 'failed', 'budget', 'reset-failed', 'uncertain', 'stopped'].includes(branch.status)) continue;
+    // A worker may have sent a write before the stop. Never requeue its lease.
+    branch.status = branch.lease?.writePermitted ? 'uncertain' : 'stopped';
+    delete branch.lease;
+    delete branch.challenge;
+    delete branch.request;
+    delete branch.decision;
+    branch.seq++;
+    changed = true;
+  }
+  if (changed) {
+    run.active = false;
+    run.state.control = { ids: run.state.control?.ids ?? [], paused: true };
+  }
+  return changed;
+}
+
 export function change(
   run: QaRun,
   b: Branch,

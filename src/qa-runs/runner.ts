@@ -1,3 +1,4 @@
+import { VerificationPolicy } from './verification-policy';
 import { effectivePolicy, projectPolicy } from './evidence-policy';
 import { expand, viewportProgress } from './viewport-plan';
 import { judge } from './clef';
@@ -12,7 +13,7 @@ import {
 import { Candidate, learn, readiness, validatedAction } from './learn';
 import { exportSpec } from './export-spec';
 import { Exceptions } from './exceptions';
-import { Command, View, Viewers, held, activeBranch, change } from './control';
+import { Command, View, Viewers, held, activeBranch, change, parkVerification } from './control';
 import { requestDecision } from './decisions';
 import { Events, safeLocalErrors } from './events';
 import { allowsEffects, approveCapture, localEvidence } from './local-evidence';
@@ -49,12 +50,13 @@ export class Runner {
     private credentials: QaCredentials,
     private setup: QaSetup,
     private events: Events,
+    private verification: VerificationPolicy,
   ) {}
 
   private viewers = new Viewers();
   readonly exceptions = new Exceptions(
     this.db, this.access, this.environments, this.events, this.setup, this.viewers,
-    ready, (tx, run) => this.persist(tx, run),
+    ready, (tx, run) => this.persist(tx, run), this.verification,
   );
 
   async live(projectId: string, userId: string, id: string, leaseId?: string) {
@@ -172,7 +174,7 @@ export class Runner {
     const options = { strategy, mode, supervision, browser, clef, sourceBinding };
     const fingerprint = createHash('sha256')
       .update(
-        JSON.stringify([revisionRefs, goal, environmentRef, personas, options, limits, replay?.id, ...(request.viewportPlan === undefined ? [] : [request.viewportPlan])]),
+        JSON.stringify([revisionRefs, goal, environmentRef, personas, options, limits, replay?.id, ...(request.verification === undefined ? [] : [request.verification]), ...(request.viewportPlan === undefined ? [] : [request.viewportPlan])]),
       )
       .digest('hex');
     const enqueue = async (tx: EntityManager) => {
@@ -196,6 +198,20 @@ export class Runner {
       if (request.viewportPlan !== undefined && (browser !== 'remote' || environment.kind !== 'test'))
         throw new BadRequestException('Viewport runs require a remote test environment');
       const runs = buildRuns(where, selected, environment, options, limits, fingerprint, personas, goal, replay, request.viewportPlan);
+      if (request.verification !== undefined) {
+        if (runs.length !== 1 || scheduled) throw new BadRequestException('Select one pilot revision');
+        const [run] = runs;
+        if (!request.verification) throw new BadRequestException('Missing verification capabilities');
+        const { taskId, epoch, version, eligibility } = request.verification;
+        run.state.verification = { taskId, epoch, version, eligibility };
+        if (!await this.verification.current(tx, run, true)) throw new ConflictException('Stale verification');
+        const [pending] = await tx.query(
+          "SELECT id FROM qa_runs WHERE project_id=$1 AND state->'verification'->>'taskId'=$2 " +
+          "AND (active OR EXISTS (SELECT FROM jsonb_array_elements(state->'branches') b " +
+          "WHERE b->>'status' IN ('uncertain','manual','decision','pending-diagnosis','ai'))) LIMIT 1",
+          [projectId, request.verification.taskId]);
+        if (pending) throw new ConflictException('Reconcile the previous verification first');
+      }
       const evidencePolicy = await projectPolicy(tx, projectId);
       for (const run of runs) run.state.evidencePolicy = evidencePolicy;
       await tx.insert(QaRun, runs);
@@ -229,7 +245,18 @@ export class Runner {
       lock: { mode: 'pessimistic_write' },
     });
     if (!row) throw new NotFoundException();
+    if (row.state.verification !== undefined && !await this.verification.current(tx, row))
+      throw new ConflictException('Stale verification');
     return row;
+  }
+
+  async verifyLease(id: string, body: Authorization) {
+    return this.db.transaction(async tx => {
+      const run = await this.load(tx, id, {});
+      const b = run.state.branches.find(branch => branch.id === body.branchId);
+      return !!run.state.verification && run.active && !!b?.lease && b.seq === body.expectedSeq &&
+        b.lease.id === body.leaseId && b.lease.worker === body.worker && b.lease.until > Date.now();
+    });
   }
 
   async claim(worker: string, capabilities: string[], localUser?: string, target?: LocalTarget) {
@@ -266,6 +293,13 @@ export class Runner {
         const { state } = run;
         const { options, budgets, branches, revision, environment } = state;
         if (options.browser !== browser || (state.viewportPlan && !capabilities.includes('viewports'))) continue;
+        if (state.verification !== undefined) {
+          if (!capabilities.includes('verification-v1')) continue;
+          if (!await this.verification.current(tx, run)) {
+            if (parkVerification(run)) await tx.save(run);
+            continue;
+          }
+        }
         const control = state.control;
         const queued = control?.queued;
         if (!branches.some((b) => b.lease)) {
@@ -296,7 +330,7 @@ export class Runner {
           if (branch.lease.until > now) continue;
           const attempt = branch.attempts.at(-1)!;
           const step = current(branch, state);
-          const retryable = !branch.lease.manual && !branch.challenge && !branch.decision &&
+          const retryable = !branch.lease.writePermitted && !branch.lease.manual && !branch.challenge && !branch.decision &&
             !step.requiresAi && safeRead(attempt.action, step.sideEffects);
           branch.status = retryable
             ? now < deadline && branch.retries++ < budgets.maxRetries ? 'ready' : 'failed'
@@ -372,6 +406,7 @@ export class Runner {
         await this.persist(tx, run);
         return {
           runId: run.id,
+          ...(state.verification && { verification: true }),
           projectId: run.projectId,
           branchId: branch.id,
           seq: branch.seq,
@@ -540,6 +575,8 @@ export class Runner {
         };
       } else if (decision !== 'challenge') delete branch.challenge;
       branch.attempts[branch.attempts.length - 1].authorized = decision === 'allow';
+      if (run.state.verification && decision === 'allow' && !['navigate', 'redirect'].includes(body.operation))
+        branch.lease.writePermitted = true;
       const capture = localUser ? approveCapture(run, branch, env, body, decision) : undefined;
       await this.persist(tx, run);
       if (!capture) return { decision };
@@ -648,6 +685,7 @@ export class Runner {
           result,
           errors: localUser ? safeLocalErrors(page.errors) : page.errors,
         };
+      const writePermitted = branch.lease.writePermitted;
       Object.assign(attempt, { result, cost, evidenceRef, equivalentProofRef, nextStepId });
       delete branch.lease;
       delete branch.challenge;
@@ -750,7 +788,7 @@ export class Runner {
           ready(branch, state);
         }
       } else if (result === 'retry' || result === 'no-progress') {
-        if (!safeRead(step.action, step.sideEffects)) branch.status = 'uncertain';
+        if (writePermitted || !safeRead(step.action, step.sideEffects)) branch.status = 'uncertain';
         else if (!page?.errors.includes('unstable')) branch.status = 'failed';
         else if (
           (result === 'retry' && ++branch.retries > state.budgets.maxRetries) ||
@@ -830,7 +868,7 @@ export class Runner {
           ));
           request.allowedActions = [...classifications];
           if (
-            diagnosis.reason === 'unstable' &&
+            !writePermitted && diagnosis.reason === 'unstable' &&
             safeRead(step.action, step.sideEffects) &&
             branch.retries < state.budgets.maxRetries
           )
@@ -892,6 +930,7 @@ export class Runner {
         summary,
         candidate: branch?.candidate,
         persona: branch?.persona,
+        verification: state.verification,
         environmentRef: state.environment.id,
         budgets: state.budgets,
       };
@@ -906,7 +945,7 @@ export class Runner {
     requestId: string,
     clef = false,
   ) {
-    const { candidate, persona, environmentRef, budgets } = await this.offline(
+    const { candidate, persona, environmentRef, budgets, verification } = await this.offline(
       projectId,
       userId,
       id,
@@ -918,6 +957,7 @@ export class Runner {
         projectId,
         userId,
         revisionRefs: [candidate.revisionId],
+        verification,
         environmentRef,
         personas: [persona],
         budgets,
@@ -1017,7 +1057,8 @@ export class Runner {
       if (['passed', 'failed', 'stopped'].includes(branch.status)) continue;
       delete branch.request;
       delete branch.decision;
-      branch.status = 'stopped';
+      branch.status = run.state.verification && (branch.lease?.writePermitted || branch.status === 'uncertain')
+        ? 'uncertain' : 'stopped';
       branch.seq++;
       delete branch.lease;
       delete branch.challenge;

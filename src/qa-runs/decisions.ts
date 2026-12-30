@@ -1,3 +1,4 @@
+import { VerificationPolicy } from './verification-policy';
 import { requestHuman } from './exceptions';
 import { classifications } from './diagnosis';
 import { QaSetup } from './setup';
@@ -65,6 +66,7 @@ export class Decisions {
     private events: Events,
     private push: PushService,
     private setup: QaSetup,
+    private verification: VerificationPolicy,
   ) {}
   onModuleInit() {
     const poll = async () => {
@@ -137,6 +139,8 @@ export class Decisions {
         },
         lock: { mode: 'pessimistic_write' },
       });
+      if (run?.state.verification !== undefined && !await this.verification.current(tx, run))
+        return { status: 'stale' };
       const b = run?.state.branches.find((branch) => branch.request?.requestId === id);
       const req = b?.request;
       if (
@@ -210,7 +214,7 @@ export class Decisions {
     for (const { id } of due) {
       const alert = await this.db.transaction(async (tx) => {
         const run = await tx.findOne(QaRun, { where: { id }, lock: { mode: 'pessimistic_write' } });
-        if (!run) return;
+        if (!run || (run.state.verification !== undefined && !await this.verification.current(tx, run))) return;
         const expired = run.state.branches.filter(
           (b) => b.status === 'decision' && b.request && b.request.expiresAt <= Date.now(),
         );

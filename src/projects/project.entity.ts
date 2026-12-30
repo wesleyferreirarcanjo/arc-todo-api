@@ -33,6 +33,9 @@ export class Project {
   @Column({ type: 'varchar', length: 3, unique: true })
   acronym: string;
 
+  @Column({ name: 'verification_policy', type: 'jsonb', nullable: true, select: false })
+  verificationPolicy: import('../qa-runs/verification-policy').Policy | null;
+
   @Column({ name: 'next_task_number', type: 'int', default: 1 })
   nextTaskNumber: number;
 
