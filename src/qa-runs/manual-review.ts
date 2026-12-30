@@ -14,10 +14,14 @@ import { ProjectAccessService } from '../projects/project-access.service';
 type User = { user: { id: string } };
 const steps = [
   { id: 'priority', target: 'Ao abrir a lista, qual conversa você atenderia primeiro?',
+    humanDecision: 'Está claro qual conversa precisa de atenção primeiro?',
+    acceptanceCriteria: 'Aprove se a prioridade ficou clara à primeira vista.',
     preparation: 'Abrir a lista com conversas fictícias.', stoppingPoint: 'Lista de conversas visível.',
     continuation: 'Avançar para a descoberta das respostas automáticas.',
     expected: ['você consegue apontar a conversa e explicar qual sinal visual ajudou na escolha.'] },
   { id: 'discovery', target: 'Tente encontrar as respostas automáticas sem ajuda.',
+    humanDecision: 'Tente encontrar as respostas automáticas.',
+    acceptanceCriteria: 'Aprove se conseguiu chegar sem ajuda.',
     preparation: 'Manter a caixa de entrada aberta.', stoppingPoint: 'Tela de respostas automáticas ou dificuldade para encontrá-la.',
     continuation: 'Concluir a revisão.',
     expected: ['você chega à tela certa sem precisar adivinhar. Se ficar em dúvida, registre onde se perdeu.'] },
@@ -148,9 +152,9 @@ export class ManualReview {
           ready: false, reason: 'Check the review task and checklist.' };
       }
       const version = createHash('sha256').update(JSON.stringify([scope, card])).digest('hex');
-      const prompts = registered ? workflow.steps.map(step => ({ ...step, target: step.humanDecision,
-        expected: [step.acceptanceCriteria] })) : steps.map(step => ({ ...step, humanDecision: step.target,
-        acceptanceCriteria: step.expected[0] }));
+      const prompts = (registered ? workflow.steps : steps).map(step => ({
+        ...step, target: step.humanDecision, expected: [step.acceptanceCriteria],
+      }));
       const row = { ...scope, steps: prompts, version, ready: true, title: card.title,
         displayId: '#' + project.acronym.toLowerCase() + '-' + card.task_number };
       const keys = [taskId, projectId, userId, version];
