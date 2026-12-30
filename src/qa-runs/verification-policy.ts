@@ -6,6 +6,8 @@ import { Project } from '../projects/project.entity';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { EligibilitySnapshot, evaluateEligibility } from '../tasks/verification-eligibility';
 import { parkVerification } from './control';
+import { taskVerification } from '../tasks/verification-plan';
+import type { ShadowBinding, ShadowScope } from './shadow';
 import { QaEnvironment } from './environment.entity';
 import { QaRun } from './qa-run.entity';
 
@@ -26,6 +28,7 @@ export abstract class VerificationInventory {
     granted: boolean;
     guidedReview: boolean;
     planning?: import('../tasks/verification-plan').PlanImpact;
+    shadow?: ShadowBinding;
     // Present only for a server-authorized, successful run with a verified recovery window.
     completion?: import('../tasks/verification-journal').Completion;
   } | null>;
@@ -38,6 +41,32 @@ export class VerificationPolicy {
     private access: ProjectAccessService,
     @Optional() private inventory?: VerificationInventory,
   ) {}
+
+  async shadowPlan(projectId: string, userId: string, taskId: string, scope: ShadowScope) {
+    await this.access.assertProjectAccess(userId, projectId);
+    return this.db.transaction(async tx => {
+      // taskVerification checks project policy before consulting the private inventory.
+      let binding: ShadowBinding | undefined;
+      const result = await taskVerification(tx, { read: async (...args) => {
+        const facts = await this.inventory?.read(...args);
+        if (!facts?.shadow || facts.granted !== true) return null;
+        binding = facts.shadow;
+        return facts;
+      } }, projectId, userId, taskId);
+      const authorize = (grant?: ShadowBinding) => {
+        if (!grant || !result.verificationCoverage.saved || result.verificationPlan.revision !== scope.planRevision ||
+            !scope.dataVersion?.trim() || !scope.build?.trim() || !isUUID(scope.environment) ||
+            grant.planRevision !== scope.planRevision || grant.dataVersion !== scope.dataVersion ||
+            grant.environment !== scope.environment || grant.build !== scope.build) throw new ForbiddenException();
+        return grant;
+      };
+      const grant = authorize(binding);
+      const environment = await tx.findOneBy(QaEnvironment, { id: scope.environment, projectId });
+      if (environment?.kind !== 'test' || environment.deployedBuild !== scope.build ||
+          !environment.origins[0]) throw new ForbiddenException();
+      return { plan: result.verificationPlan, environment, grant };
+    });
+  }
 
   private async project(tx: EntityManager, id: string, write = false) {
     const project = await tx.findOne(Project, {

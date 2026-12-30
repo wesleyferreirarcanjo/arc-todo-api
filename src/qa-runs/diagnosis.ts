@@ -1,6 +1,26 @@
 import type { WorkflowDraft } from '../workflows/workflow.entity';
 import type { Branch } from './run-state';
 import type { Evaluation } from './clef';
+import { observedText } from '../workflows/revisions';
+
+export function shadowDiagnosis(step: WorkflowDraft['steps'][number], pin: Pin,
+  sample: { observed: string; issue?: 'missing-fixture' | 'environment' | 'stale-expectation' | 'ambiguous' }) {
+  const expected = step.outcome.expected.filter(observedText);
+  const observed = observedText(sample.observed) ? sample.observed : '[masked]';
+  const result = (classification: string) => ({ classification, expected, observed });
+  if (sample.issue !== undefined)
+    return result(['missing-fixture', 'environment', 'stale-expectation'].includes(sample.issue) ? sample.issue : 'ambiguous');
+  if (observed === '[masked]') return result('ambiguous');
+  const matches = (value: string) => value === observed || value === 'HTTP ' + observed;
+  const pass = expected.some(matches);
+  if (pin) {
+    const control = pin.stepId === step.id && !pass && (pin.observedValue ?? 'missing') === observed &&
+      (pin.errorCode !== 'api-check' || /^[1-5]\d\d$/.test(observed));
+    return result(control ? 'negative-control' : 'ambiguous');
+  }
+  const fail = step.outcome.forbidden.some(matches);
+  return result(pass === fail ? 'ambiguous' : pass ? 'passed' : 'product');
+}
 type Pin = WorkflowDraft['expectedFailure'];
 export type Verdict = 'matched' | 'unexpected-pass' | 'wrong-failure' | 'inconclusive';
 export type Comparison = {

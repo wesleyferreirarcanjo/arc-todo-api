@@ -21,6 +21,7 @@ import { QaRun } from './qa-run.entity';
 import { QaFinding } from './finding.entity';
 import { Artifacts } from './artifacts';
 import type { RunState } from './runner';
+import { recordedShadow, ShadowScope } from './shadow';
 
 export type Routing = {
   decision: 'report' | 'dismiss' | 'defer' | 'auto';
@@ -383,4 +384,45 @@ export function volumeReport(samples: VolumeSample[], durationMs: number, recove
     ? 'failed' : checks.every(c => c.verdict === 'passed') ? 'passed' : 'inconclusive';
   return { count, durationMs, errors, correct: complete && correct, memoryPeak: peak('memory'),
     storagePeak: peak('storage'), checks, verdict };
+}
+
+type ManualResult = ShadowScope & {
+  outcomeId: string; verdict: 'pass' | 'fail'; steps: number; elapsedMs: number;
+};
+
+export function compareShadow(handle: Parameters<typeof recordedShadow>[0], manual: ManualResult[]) {
+  const run = recordedShadow(handle);
+  let agreement = 0, missedDefects = 0, falseAlarms = 0, avoidedSteps = 0, timeSavedMs = 0;
+  const results = run.results.map(result => {
+    const observations = manual.filter(m => m.outcomeId === result.outcomeId && m.planRevision === run.planRevision &&
+      m.environment === run.environment && m.build === run.build && m.dataVersion === run.dataVersion);
+    const first = observations[0];
+    const independent = first && observations.every(m => m.verdict === first.verdict && m.steps === first.steps &&
+      m.elapsedMs === first.elapsedMs) && ['pass', 'fail'].includes(first.verdict) &&
+      [first.steps, first.elapsedMs].every(n => Number.isSafeInteger(n) && n >= 0);
+    const human = independent ? first.verdict : 'unresolved';
+    let difference = 'unresolved';
+    if (human !== 'unresolved' && result.verdict !== 'unresolved') {
+      if (human === result.verdict) {
+        agreement++;
+        difference = 'agree';
+        if (human === 'pass') {
+          avoidedSteps += first.steps;
+          timeSavedMs += Math.max(0, first.elapsedMs - result.checks.reduce((sum, c) => sum + c.elapsedMs, 0));
+        }
+      } else if (human === 'fail') {
+        missedDefects++;
+        difference = 'missed-defect';
+      } else {
+        falseAlarms++;
+        difference = 'false-alarm';
+      }
+    }
+    return { ...result, human, difference };
+  });
+  const untestedBranches = results.flatMap(r => r.checks.filter(c =>
+    !['passed', 'product', 'negative-control'].includes(c.classification)));
+  const compared = agreement + missedDefects + falseAlarms;
+  return { ...run, runId: handle.id, results, agreement, missedDefects, falseAlarms, compared, total: results.length,
+    unresolved: results.length - compared, untestedBranches, avoidedSteps, timeSavedMs };
 }

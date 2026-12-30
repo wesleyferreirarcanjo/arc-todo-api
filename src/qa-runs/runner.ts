@@ -1,4 +1,5 @@
 import { VerificationPolicy } from './verification-policy';
+import { executeShadow, ShadowScope } from './shadow';
 import { effectivePolicy, projectPolicy } from './evidence-policy';
 import { expand, viewportProgress } from './viewport-plan';
 import { judge } from './clef';
@@ -54,6 +55,10 @@ export class Runner {
   ) {}
 
   private viewers = new Viewers();
+  async shadow(projectId: string, userId: string, taskId: string, scope: ShadowScope) {
+    const input = await this.verification.shadowPlan(projectId, userId, taskId, scope);
+    return executeShadow(input, ids => this.revisions.resolve(projectId, userId, ids));
+  }
   readonly exceptions = new Exceptions(
     this.db, this.access, this.environments, this.events, this.setup, this.viewers,
     ready, (tx, run) => this.persist(tx, run), this.verification,

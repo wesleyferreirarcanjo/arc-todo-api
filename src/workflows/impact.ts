@@ -10,6 +10,15 @@ import { DataSource } from 'typeorm';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { Impact, ImpactReview, Delivery } from './impact.entity';
 import { WorkflowRevision } from './workflow.entity';
+import type { VerificationPlan } from '../tasks/verification-plan';
+
+export function shadowChecks(plan: VerificationPlan, widerApproved = false) {
+  return plan.outcomes.map(({ id, checks }) => ({
+    outcomeId: id,
+    checks: [...new Map(checks.filter(c => c.state !== 'inapplicable').map(c => [c.fingerprint, c])).values()]
+      .map(check => ({ check, selected: check.state === 'reuse' && (check.affected || widerApproved === true) })),
+  }));
+}
 
 const key = (v: unknown) =>
   typeof v === 'string' && /^[a-zA-Z0-9_.:/-]{1,200}$/.test(v);
