@@ -1,3 +1,4 @@
+import { ManualReview } from './manual-review';
 import { verificationEnabled } from '../qa-runs/verification-enabled';
 import { ProductIdeas } from '../tasks/product-ideas';
 import { DesignModule } from '../design/design.module';
@@ -21,7 +22,7 @@ import { Runner } from './runner';
 
 @Module({
   imports: [...(verificationEnabled ? [DesignModule, GenerationModule] : []), TasksModule, PushModule, ProjectAccessModule, QaPermissionsModule, WorkflowsModule],
-  controllers: [...(verificationEnabled ? [ProductIdeas, ReviewInboxController] : []), QaRunsController, QaWorkerController],
+  controllers: [...(verificationEnabled ? [ProductIdeas, ReviewInboxController] : []), QaRunsController, QaWorkerController, ManualReview],
   providers: [...(verificationEnabled ? [ReviewInbox] : []), VerificationPolicy, Schedules, Reporting, Decisions, Runner, QaSetup, Events, Artifacts],
   exports: [Runner, QaSetup, Events],
 })
