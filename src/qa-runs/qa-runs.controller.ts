@@ -214,6 +214,12 @@ export class QaRunsController {
     return this.reporting.routeFinding(project, req.user.id, id, findingId, input);
   }
 
+  @Get('reviews')
+  @Header('Cache-Control', 'private, no-store')
+  reviews(@Param('projectId', ParseUUIDPipe) project: string, @Req() req: User) {
+    return this.runner.exceptions.reviews(project, req.user.id);
+  }
+
   @Get('exceptions')
   @Header('Cache-Control', 'private, no-store')
   exceptions(@Param('projectId', ParseUUIDPipe) project: string, @Req() req: User) {

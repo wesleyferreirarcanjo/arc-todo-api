@@ -30,6 +30,16 @@ export abstract class VerificationInventory {
     repository: string;
     granted: boolean;
     guidedReview: boolean;
+    // The isolated viewer owns sign-in and setup. Its URL is not a bearer credential.
+    // Read back the effective session independently of the approved launch recipe.
+    reviews?: {
+      exceptionId: string; runId: string; branchId: string; seq: number;
+      accountId: string; role: string; screen: string; dataVersion: string;
+      observed: { accountId: string; role: string; screen: string; dataVersion: string;
+        tabId: string; stateRef: string };
+      exploreUrl: string; evidenceRef: string;
+      discoverability: boolean; goal: string;
+    }[];
     planning?: import('../tasks/verification-plan').PlanImpact;
     shadow?: ShadowBinding;
     // Current observation only, projected by the approved inventory for this task and actor.
@@ -94,7 +104,7 @@ export class VerificationPolicy {
     const result = evaluateEligibility(data.snapshot);
     if (!result.eligibleIds.includes(taskId)) return null;
     return { version: data.version, eligibility: result.version, repository: data.repository,
-      guidedReview: data.guidedReview === true, progress: data.progress };
+      guidedReview: data.guidedReview === true, reviews: data.reviews, progress: data.progress };
   }
 
   async board(projectId: string, userId: string) {
@@ -171,6 +181,35 @@ export class VerificationPolicy {
       for (const run of runs) if (parkVerification(run)) await tx.save(run);
       return next;
     });
+  }
+
+  async reviewEpoch(tx: EntityManager, projectId: string) {
+    const policy = await this.project(tx, projectId);
+    return this.inventory && !policy.stopped && ['assisted', 'automated'].includes(policy.mode)
+      ? policy.epoch : undefined;
+  }
+
+  async review(tx: EntityManager, run: QaRun, branch: QaRun['state']['branches'][number],
+    item: import('./exceptions').Human) {
+    const tag = run.state.verification;
+    if (!tag || !await this.current(tx, run)) return;
+    const facts = await this.facts(tx, run.projectId, run.userId, tag.taskId);
+    if (!facts?.guidedReview || facts.version !== tag.version || facts.eligibility !== tag.eligibility) return;
+    const matches = facts.reviews?.filter(g => g.exceptionId === item.exceptionId && g.runId === run.id &&
+      g.branchId === branch.id && g.seq === item.seq && g.accountId === branch.persona);
+    const grant = matches?.length === 1 ? matches[0] : undefined;
+    if (!grant || !grant.goal?.trim() || typeof grant.discoverability !== 'boolean' ||
+        !grant.role?.trim() || !grant.screen?.trim() || !grant.dataVersion?.trim() ||
+        typeof grant.evidenceRef !== 'string' || !/^[\w.:-]{1,200}$/.test(grant.evidenceRef) || !URL.canParse(grant.exploreUrl)) return;
+    const url = new URL(grant.exploreUrl);
+    if (url.protocol !== 'https:' || url.origin !== run.state.environment.origins[0] ||
+        url.username || url.password || url.hash || url.search) return;
+    const { observed, role, screen, dataVersion, discoverability, goal, evidenceRef } = grant;
+    if (!observed || observed.role !== role || observed.screen !== screen ||
+        observed.dataVersion !== dataVersion || observed.accountId !== branch.persona ||
+        observed.tabId !== item.tabId || observed.stateRef !== item.stateRef ||
+        branch.page?.tabId !== item.tabId || branch.page.state !== item.stateRef) return;
+    return { role, screen, dataVersion, discoverability, goal, evidenceRef, exploreUrl: url.href };
   }
 
   async current(tx: EntityManager, run: QaRun, starting = false) {

@@ -11,10 +11,13 @@ import type { QaSetup } from './setup';
 import type { QaEnvironments } from './qa-permissions.module';
 
 type Branch = RunState['branches'][number];
-type Context = { tabId?: string; stateRef?: string };
+type Context = {
+  tabId?: string; stateRef?: string; guided?: boolean; expectedSeq?: number;
+  role?: string; screen?: string; dataVersion?: string;
+};
 export type Reply = Context & {
   expectedSeq: number;
-  result: 'confirmed' | 'issue';
+  result: 'confirmed' | 'issue' | 'change';
   evidenceRefs?: string[];
 };
 export type Human = {
@@ -68,6 +71,7 @@ function summary(run: QaRun, b: Branch, item: Human) {
   const { revision, options } = run.state;
   return {
     exceptionId: item.exceptionId,
+    ...(run.state.verification && { guided: true }),
     link: '?projectId=' + run.projectId + '&qaException=' + item.exceptionId,
     runId: run.id,
     branchId: b.id,
@@ -93,6 +97,25 @@ export class Exceptions {
     private persist: (tx: EntityManager, run: QaRun) => Promise<void>,
     private verification: VerificationPolicy,
   ) {}
+  async reviews(projectId: string, userId: string) {
+    await this.access.assertProjectAccess(userId, projectId);
+    const tx = this.db.manager;
+    const epoch = await this.verification.reviewEpoch(tx, projectId);
+    if (epoch === undefined) return [];
+    const runs = await tx.find(QaRun, {
+      where: { projectId, userId, state: JsonContains({ verification: { epoch }, branches: [{ status: 'manual' }] }) },
+    });
+    const rows = [];
+    for (const run of runs) for (const b of run.state.branches) for (const item of b.human ?? []) {
+      if (status(run, b, item) !== 'pending') continue;
+      const review = await this.verification.review(tx, run, b, item);
+      if (!review) continue;
+      const { role, screen, dataVersion, discoverability } = review;
+      rows.push({ ...summary(run, b, item), role, screen, dataVersion, discoverability, stateRef: item.stateRef });
+    }
+    return rows;
+  }
+
   async list(projectId: string, userId: string) {
     await this.access.assertProjectAccess(userId, projectId);
     const runs = await this.db.manager.find(QaRun, {
@@ -112,7 +135,7 @@ export class Exceptions {
   async resolveHuman(projectId: string, userId: string, id: string, reply: Reply) {
     const refs = reply?.evidenceRefs ?? [];
     if (
-      !['confirmed', 'issue'].includes(reply?.result) ||
+      !['confirmed', 'issue', 'change'].includes(reply?.result) ||
       !Number.isSafeInteger(reply.expectedSeq) ||
       !Array.isArray(refs) ||
       refs.length > 10 ||
@@ -140,8 +163,6 @@ export class Exceptions {
         },
         lock: { mode: 'pessimistic_write' },
       });
-      if (run?.state.verification !== undefined && !await this.verification.current(tx, run))
-        return { status: 'stale' };
       const b = run?.state.branches.find((branch) =>
         branch.human?.some((item) => item.exceptionId === id),
       );
@@ -149,8 +170,16 @@ export class Exceptions {
       if (!run || !b || !item) throw new NotFoundException();
       const current = status(run, b, item);
       if (current !== 'pending')
-        return { status: reply && current !== 'stopped' ? 'stale' : current };
+        return { status: reply && (context.guided || current !== 'stopped') ? 'stale' : current };
       const { state } = run;
+      const guided = state.verification !== undefined;
+      if (guided !== (context?.guided === true) || (!guided && reply?.result === 'change'))
+        return { status: 'stale' };
+      const review = guided ? await this.verification.review(tx, run, b, item) : undefined;
+      if (guided && (!review || context.expectedSeq !== item.seq || context.stateRef !== item.stateRef ||
+          context.role !== review.role || context.screen !== review.screen || context.dataVersion !== review.dataVersion ||
+          (reply && (reply.evidenceRefs?.length !== 1 || reply.evidenceRefs[0] !== review.evidenceRef))))
+        return { status: 'stale' };
       const remote = state.options.browser === 'remote';
       const key = run.id + ':' + b.id;
       if (remote) this.viewers.watch(key);
@@ -165,14 +194,16 @@ export class Exceptions {
         status(run, b, item) !== 'pending'
       )
         return { status: reply ? 'stale' : 'unavailable' };
+      if (review && !view?.frame) return { status: reply ? 'stale' : 'unavailable' };
       if (!reply)
         return {
           ...summary(run, b, item),
           status: 'pending',
-          prompt: item.prompt,
+          ...(review ?? {}),
+          prompt: review?.discoverability ? review.goal : item.prompt,
           tabId: item.tabId,
           stateRef: item.stateRef,
-          allowed: ['confirmed', 'issue'],
+          allowed: review ? ['confirmed', 'change', 'issue'] : ['confirmed', 'issue'],
           frame: view?.frame,
         };
       if (reply.expectedSeq !== b.seq) return { status: 'stale' };
