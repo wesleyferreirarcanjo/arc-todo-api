@@ -271,7 +271,7 @@ export class Reporting {
         }
       }
       const summary = [
-        `Replay ${revision.draft.journey} as ${branch.persona} through ${path.join(' ? ')}.`,
+        `Replay ${revision.draft.journey} as ${branch.persona} through ${path.join(' → ')}.`,
         `Revision ${revision.revision}, build ${environment.deployedBuild ?? 'unknown'}, run ${runId}.`,
         `Expected: ${step.outcome.expected.join(', ') || a.action}. Forbidden: ${step.outcome.forbidden.join(', ') || 'none'}.`,
         `Actual: ${a.result} (${d.reason}). Errors: ${a.observation?.errors.filter((e) => ['hidden', 'clipped', 'disabled', 'text', 'viewport', 'occluded', 'api-check', 'unstable', 'action', 'missing'].includes(e)).join(', ') || 'none'}.`,
