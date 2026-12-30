@@ -1,0 +1,313 @@
+{
+  "observedAt": "2026-12-30T07:15:00.157Z",
+  "revisions": {
+    "api": "a43dd30ccec08a892e91bc19a5aa0d09511a245c",
+    "extension": "8409d8921c25ee0a5fb5769dc7009512a2b80787",
+    "prior": "5d63c901d8115dec784a1a76783d4e7675e0283a",
+    "script": "ebf98412a0cadc5762b2a3f242def6ab1c5c5b0156c047f5e9f5bdbd11846723"
+  },
+  "browser": "161.0.8219.4",
+  "ui": {
+    "ideaCount": 1,
+    "explanation": "ready",
+    "review": {
+      "pending": [
+        "design",
+        "ux"
+      ],
+      "wrongReviewer": "human-decision"
+    }
+  },
+  "matrix": [
+    {
+      "build": "dc59ea1909e28c84cdd1d8a7c59c2e47ba0e48d7",
+      "revisionId": "21a42f1b-6c9e-459e-8561-ac4bc368abe8",
+      "seed": "ready",
+      "mapping": [
+        "existing",
+        "ambiguous"
+      ],
+      "excluded": [
+        "activity",
+        "activity",
+        "activity",
+        "not-relevant",
+        "protected",
+        "protected",
+        "protected",
+        "protected",
+        "unknown-owner"
+      ],
+      "inactive": 10,
+      "before": {
+        "status": "dev_test",
+        "qa": "f0f9dfe8ccf7b1119888b7951f6389dadd0fdd86e9e90a41c261d408ebcaab64",
+        "legacy": "a2c06b163a3fab048c2c1ef41f679c45934aea7bf26ce6829e0990ab064889cf",
+        "checklist": {
+          "buggedItemIds": [
+            "item-1"
+          ],
+          "checkedItemIds": [
+            "item-0"
+          ],
+          "buggedItemNotes": {
+            "item-1": [
+              "retry"
+            ]
+          }
+        },
+        "queue": [
+          [
+            "new",
+            0
+          ],
+          [
+            "legacy",
+            1
+          ]
+        ]
+      },
+      "released": {
+        "status": "done",
+        "qa": "f0f9dfe8ccf7b1119888b7951f6389dadd0fdd86e9e90a41c261d408ebcaab64",
+        "legacy": "a2c06b163a3fab048c2c1ef41f679c45934aea7bf26ce6829e0990ab064889cf",
+        "checklist": {
+          "buggedItemIds": [
+            "item-1"
+          ],
+          "checkedItemIds": [
+            "item-0"
+          ],
+          "buggedItemNotes": {
+            "item-1": [
+              "retry"
+            ]
+          }
+        },
+        "queue": [
+          [
+            "legacy",
+            0
+          ]
+        ]
+      },
+      "after": {
+        "status": "dev_test",
+        "qa": "f0f9dfe8ccf7b1119888b7951f6389dadd0fdd86e9e90a41c261d408ebcaab64",
+        "legacy": "a2c06b163a3fab048c2c1ef41f679c45934aea7bf26ce6829e0990ab064889cf",
+        "checklist": {
+          "buggedItemIds": [
+            "item-1"
+          ],
+          "checkedItemIds": [
+            "item-0"
+          ],
+          "buggedItemNotes": {
+            "item-1": [
+              "retry"
+            ]
+          }
+        },
+        "queue": [
+          [
+            "new",
+            0
+          ],
+          [
+            "legacy",
+            1
+          ]
+        ]
+      },
+      "restored": {
+        "mode": "classic",
+        "stopped": false,
+        "epoch": 4
+      },
+      "outage": "unresolved",
+      "mismatch": "coverage",
+      "reference": {
+        "elapsedMs": 222,
+        "verdict": "pass",
+        "steps": 2
+      },
+      "shadow": {
+        "observed": "ready",
+        "classification": "passed",
+        "elapsedMs": 183,
+        "digest": "3fb0a6765540e7fd8656aa62ab6a8b563893b348f65f57297bf5581e92a257a0"
+      },
+      "assisted": "complete",
+      "automated": "complete",
+      "compared": 1,
+      "falsePasses": 0,
+      "falseFailures": 0,
+      "disagreements": 0,
+      "untested": 0,
+      "potentiallyAvoidedSteps": 2
+    },
+    {
+      "build": "aef17c1f3f407aa789bbb5340166f54201eba126",
+      "revisionId": "21a42f1b-6c9e-459e-8561-ac4bc368abe8",
+      "seed": "broken",
+      "mapping": [
+        "existing",
+        "ambiguous"
+      ],
+      "excluded": [
+        "activity",
+        "activity",
+        "activity",
+        "not-relevant",
+        "protected",
+        "protected",
+        "protected",
+        "protected",
+        "unknown-owner"
+      ],
+      "inactive": 10,
+      "before": {
+        "status": "dev_test",
+        "qa": "f0f9dfe8ccf7b1119888b7951f6389dadd0fdd86e9e90a41c261d408ebcaab64",
+        "legacy": "a2c06b163a3fab048c2c1ef41f679c45934aea7bf26ce6829e0990ab064889cf",
+        "checklist": {
+          "buggedItemIds": [
+            "item-1"
+          ],
+          "checkedItemIds": [
+            "item-0"
+          ],
+          "buggedItemNotes": {
+            "item-1": [
+              "retry"
+            ]
+          }
+        },
+        "queue": [
+          [
+            "new",
+            0
+          ],
+          [
+            "legacy",
+            1
+          ]
+        ]
+      },
+      "released": {
+        "status": "dev_test",
+        "qa": "f0f9dfe8ccf7b1119888b7951f6389dadd0fdd86e9e90a41c261d408ebcaab64",
+        "legacy": "a2c06b163a3fab048c2c1ef41f679c45934aea7bf26ce6829e0990ab064889cf",
+        "checklist": {
+          "buggedItemIds": [
+            "item-1"
+          ],
+          "checkedItemIds": [
+            "item-0"
+          ],
+          "buggedItemNotes": {
+            "item-1": [
+              "retry"
+            ]
+          }
+        },
+        "queue": [
+          [
+            "new",
+            0
+          ],
+          [
+            "legacy",
+            1
+          ]
+        ]
+      },
+      "after": {
+        "status": "dev_test",
+        "qa": "f0f9dfe8ccf7b1119888b7951f6389dadd0fdd86e9e90a41c261d408ebcaab64",
+        "legacy": "a2c06b163a3fab048c2c1ef41f679c45934aea7bf26ce6829e0990ab064889cf",
+        "checklist": {
+          "buggedItemIds": [
+            "item-1"
+          ],
+          "checkedItemIds": [
+            "item-0"
+          ],
+          "buggedItemNotes": {
+            "item-1": [
+              "retry"
+            ]
+          }
+        },
+        "queue": [
+          [
+            "new",
+            0
+          ],
+          [
+            "legacy",
+            1
+          ]
+        ]
+      },
+      "restored": {
+        "mode": "classic",
+        "stopped": false,
+        "epoch": 4
+      },
+      "outage": "unresolved",
+      "mismatch": "ambiguous",
+      "reference": {
+        "elapsedMs": 203,
+        "verdict": "fail",
+        "steps": 2
+      },
+      "shadow": {
+        "observed": "broken",
+        "classification": "product",
+        "elapsedMs": 179,
+        "digest": "dca1464c30d0db1413c25280f63e75ca8fc31ade3b591ef61fa49c5688304133"
+      },
+      "assisted": "finding",
+      "automated": "finding",
+      "compared": 1,
+      "falsePasses": 0,
+      "falseFailures": 0,
+      "disagreements": 0,
+      "untested": 0,
+      "potentiallyAvoidedSteps": 0
+    }
+  ],
+  "volume": {
+    "stop": "capacity",
+    "samples": 1,
+    "verdict": "inconclusive",
+    "cleaned": true
+  },
+  "legacyItems": {
+    "lf": 2,
+    "crlf": 2
+  },
+  "checks": [
+    {
+      "name": "2-1",
+      "scenario": "Git revision reuse and stale pin rejection",
+      "exit": 0
+    },
+    {
+      "name": "5-1",
+      "scenario": "Guided review role, stale screen and answer guards",
+      "exit": 0
+    },
+    {
+      "name": "6-2",
+      "scenario": "Interrupted job, prior reader, late publication, human conflict and uncertain write",
+      "exit": 0
+    }
+  ],
+  "gaps": [
+    "Scripted browser reference only. Human verdict, design approval and actual saved labor unmeasured.",
+    "Synthetic inventory, pin resolver, outage and private inbox. No installed extension, live provider or production bindings."
+  ],
+  "recommendation": "HOLD"
+}
