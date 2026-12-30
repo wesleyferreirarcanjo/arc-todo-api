@@ -1,8 +1,12 @@
 import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get,
-  Header, Param, ParseUUIDPipe, Post, Req, UseGuards } from '@nestjs/common';
+  Header, Param, ParseUUIDPipe, Post, Req, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { MinioStorageService } from '../storage/minio-storage.service';
+import { buildTaskEvidenceObjectKey } from '../storage/storage.utils';
+import { parseQaChecklistItems } from '../tasks/task-qa-checklist.util';
 import { isUUID } from 'class-validator';
 import { createHash, randomUUID } from 'node:crypto';
-import { DataSource } from 'typeorm';
+import { DataSource, EntityManager } from 'typeorm';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { ProjectAccessService } from '../projects/project-access.service';
 
@@ -19,7 +23,18 @@ export const checklist = `Use somente a demonstração isolada com conversas fic
 - [ ] **Prioridade visual** — ${steps[0].target} Esperado: ${steps[0].expected[0]}
 - [ ] **Descoberta** — ${steps[1].target} Esperado: ${steps[1].expected[0]}`;
 
-export function validateAnswer(input: Record<string, unknown>) {
+function mediaExtension({ buffer, mimetype }: Express.Multer.File) {
+  if (mimetype === 'image/png' && buffer.length > 45 && buffer.subarray(0, 8).toString('hex') === '89504e470d0a1a0a' &&
+      buffer.toString('latin1', 12, 16) === 'IHDR' && buffer.subarray(-8).toString('hex') === '49454e44ae426082') return 'png';
+  if (mimetype === 'image/jpeg' && buffer.length > 32 && buffer.subarray(0, 3).toString('hex') === 'ffd8ff' &&
+      buffer.subarray(-2).toString('hex') === 'ffd9') return 'jpg';
+  if (mimetype === 'video/webm' && buffer.length > 64 && buffer.readUInt32BE() === 0x1a45dfa3 &&
+      buffer.subarray(4, 128).includes(Buffer.from('4282847765626d', 'hex')) &&
+      buffer.includes(Buffer.from('18538067', 'hex'))) return 'webm';
+  throw new BadRequestException();
+}
+
+export function validateAnswer(input: Record<string, unknown>, file?: Express.Multer.File) {
   const { exercise, result, results } = input;
   if (!Array.isArray(exercise) || exercise.length !== 4 ||
       !exercise.every(x => typeof x === 'string' && x.length <= 500 && !x.includes('\0')) ||
@@ -31,7 +46,21 @@ export function validateAnswer(input: Record<string, unknown>) {
       (exercise[2] === 'lost' ? !exercise[3].trim() || discovery !== 'fail' : exercise[3] !== '') ||
       result !== (priority === 'pass' && discovery === 'pass' ? 'pass' : 'fail'))
     throw new BadRequestException();
-  return { exercise, results: { priority, discovery }, result };
+  const { errors = [], evidenceStep } = input;
+  if (!Array.isArray(errors) || errors.length > 10 || 'evidenceId' in input || 'evidence' in input ||
+      (file ? (evidenceStep !== 'priority' && evidenceStep !== 'discovery') ||
+        (evidenceStep === 'priority' ? priority : discovery) !== 'fail' : evidenceStep !== undefined))
+    throw new BadRequestException();
+  const seen = new Set<string>();
+  for (const item of errors) {
+    if (!item || Object.keys(item).length !== 3 || !['priority', 'discovery'].includes(item.step) ||
+        !['runtime', 'promise', 'resource', 'console', 'network'].includes(item.kind) ||
+        !Number.isInteger(item.count) || item.count < 1 || item.count > 999 ||
+        seen.has(item.step + ':' + item.kind)) throw new BadRequestException();
+    seen.add(item.step + ':' + item.kind);
+  }
+  return { exercise, results: { priority, discovery }, result, ...(errors.length && { errors }),
+    ...(file && { evidenceId: randomUUID(), evidenceStep }) };
 }
 
 // This grant authorizes only the embedded fictional workflow. No external navigation or task transitions.
@@ -48,7 +77,7 @@ function grant(userId: string, taskId?: string) {
 @UseGuards(JwtAuthGuard)
 @Controller('qa-runs/manual-review')
 export class ManualReview {
-  constructor(private db: DataSource, private access: ProjectAccessService) {}
+  constructor(private db: DataSource, private access: ProjectAccessService, private storage: MinioStorageService) {}
 
   @Get()
   @Header('Cache-Control', 'private, no-store')
@@ -71,18 +100,33 @@ export class ManualReview {
   }
 
   @Post(':taskId/answer')
+  @UseInterceptors(FileInterceptor('evidence', {
+    limits: { fileSize: 20 * 1024 * 1024, files: 1, fields: 1, fieldSize: 16384 },
+  }))
   @Header('Cache-Control', 'private, no-store')
-  answer(@Req() req: User, @Param('taskId', ParseUUIDPipe) taskId: string, @Body() body: Record<string, unknown>) {
-    return this.perform(req.user.id, taskId, 'answer', body);
+  answer(@Req() req: User, @Param('taskId', ParseUUIDPipe) taskId: string, @Body() body: Record<string, unknown>,
+    @UploadedFile() file?: Express.Multer.File) {
+    if (file) {
+      if (typeof body?.answer !== 'string' || !(file.size > 0 && file.size <= this.storage.getMaxUploadBytes()))
+        throw new BadRequestException();
+      try { body = JSON.parse(body.answer); } catch { throw new BadRequestException(); }
+    }
+    return this.perform(req.user.id, taskId, 'answer', body, file);
   }
 
   private async perform(userId: string, taskId: string, action: 'read' | 'launch' | 'answer',
-    body?: Record<string, unknown>) {
+    body?: Record<string, unknown>, file?: Express.Multer.File) {
     const scope = grant(userId, taskId);
     if (!scope) throw new ForbiddenException();
     const { projectId } = scope;
     const project = await this.access.assertProjectAccess(userId, projectId);
-    return this.db.transaction(async tx => {
+    const receipt = (answer: ReturnType<typeof validateAnswer>) => ({
+      result: answer.result, errorCount: answer.errors?.reduce((n, e) => n + e.count, 0) ?? 0,
+      ...(answer.evidenceId && { evidenceId: answer.evidenceId, evidenceStep: answer.evidenceStep,
+        evidencePath: `/organizations/${project.organizationId}/projects/${projectId}/tasks/${taskId}/evidence/${answer.evidenceId}/download` }),
+    });
+    let uploaded: { key: string; bucket: string } | undefined;
+    const work = async (tx: EntityManager, bucket?: string) => {
       const [card] = await tx.query(`SELECT title, task_number, test_description, qa_checklist_state, updated_at
         FROM tasks WHERE id=$1 AND project_id=$2 AND status='qa_test' AND parent_task_id IS NULL
         AND archived_in_cycle_id IS NULL AND NOT is_bug FOR SHARE`, [taskId, projectId]);
@@ -100,10 +144,11 @@ export class ManualReview {
         displayId: '#' + project.acronym.toLowerCase() + '-' + card.task_number };
       const keys = [taskId, projectId, userId, version];
       if (action === 'read') {
-        const [saved] = await tx.query(`SELECT receipt_id AS "receiptId", answer->>'result' AS result
+        const [saved] = await tx.query(`SELECT receipt_id AS "receiptId", answer
           FROM manual_review_launches WHERE task_id=$1 AND project_id=$2 AND user_id=$3 AND version=$4
           AND receipt_id IS NOT NULL`, keys);
-        return saved ? { ...row, ready: false, reason: 'Review saved.', ...saved } : row;
+        return saved ? { ...row, ready: false, reason: 'Review saved.', receiptId: saved.receiptId,
+          ...receipt(saved.answer) } : row;
       }
       if (!body || body.version !== version) throw new ConflictException();
       if (action === 'launch') {
@@ -117,14 +162,32 @@ export class ManualReview {
         return { ...row, ...launch };
       }
       if (!isUUID(body.launchId)) throw new BadRequestException();
-      const answer = validateAnswer(body);
+      const answer = validateAnswer(body, file);
       const [saved] = await tx.query(`WITH saved AS (UPDATE manual_review_launches SET
         receipt_id=$6, answer=$7, answered_at=now() WHERE task_id=$1 AND project_id=$2 AND user_id=$3
-        AND version=$4 AND launch_id=$5 AND receipt_id IS NULL AND launched_at > now()-interval '15 minutes'
+        AND version=$4 AND launch_id=$5 AND receipt_id IS NULL AND launched_at > clock_timestamp()-interval '15 minutes'
         RETURNING receipt_id) SELECT receipt_id AS "receiptId" FROM saved`,
       [...keys, body.launchId, randomUUID(), JSON.stringify(answer)]);
       if (!saved) throw new ConflictException();
-      return { ...saved, result: answer.result };
-    });
+      if (file && answer.evidenceId && bucket) {
+        const item = parseQaChecklistItems(card.test_description)[answer.evidenceStep === 'priority' ? 0 : 1];
+        if (!item) throw new ConflictException();
+        const name = 'review-' + answer.evidenceStep + '.' + mediaExtension(file);
+        const key = buildTaskEvidenceObjectKey(taskId, answer.evidenceId, name);
+        await tx.query(`INSERT INTO task_evidence (id,task_id,bucket,object_key,original_filename,mime_type,
+          size_bytes,uploaded_by_id,checklist_item_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+        [answer.evidenceId, taskId, bucket, key, name, file.mimetype, file.size, userId, item.id]);
+        await this.storage.putObject(key, file.buffer, file.mimetype, bucket);
+        uploaded = { key, bucket };
+      }
+      return { ...saved, ...receipt(answer) };
+    };
+    if (!file) return this.db.transaction(work);
+    try {
+      return await this.storage.withR2Space(file.size, (bucket, tx) => work(tx, bucket));
+    } catch (error) {
+      if (uploaded) await this.storage.deleteObject(uploaded.key, uploaded.bucket);
+      throw error;
+    }
   }
 }
