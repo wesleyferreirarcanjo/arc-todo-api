@@ -1,6 +1,9 @@
 import { DesignReview, reviewProjection } from '../generation/design-review.entity';
 import { requireInput } from '../generation/plan';
-import { forwardRef, Inject, Injectable, Logger } from '@nestjs/common';
+import { forwardRef, Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { VerificationInventory } from '../qa-runs/verification-policy';
+import { DecisionChange, VerificationJournal } from './verification-journal';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, EntityManager, In, Repository, SelectQueryBuilder } from 'typeorm';
 import {
@@ -143,7 +146,28 @@ export class TasksService {
     private readonly qaQueueService: QaQueueService,
     @Inject(forwardRef(() => BugRuntimeEvidenceService))
     private readonly bugRuntimeEvidence: BugRuntimeEvidenceService,
+    private readonly config: ConfigService,
+    @Optional() private readonly verificationInventory?: VerificationInventory,
   ) {}
+
+  private async journal<T>(projectId: string, actorId: string, action: (journal: VerificationJournal) => Promise<T>) {
+    await this.projectAccessService.assertProjectAccess(actorId, projectId);
+    return this.dataSource.transaction(tx => action(
+      new VerificationJournal(tx, projectId, actorId, this.config, this.verificationInventory),
+    ));
+  }
+
+  recordDecision(change: DecisionChange) {
+    return this.journal(change.projectId, change.actorId, journal => journal.recordDecision(change));
+  }
+
+  previewUndo(projectId: string, actorId: string, decisionId: string) {
+    return this.journal(projectId, actorId, journal => journal.undo(decisionId, false));
+  }
+
+  applyUndo(projectId: string, actorId: string, decisionId: string) {
+    return this.journal(projectId, actorId, journal => journal.undo(decisionId, true));
+  }
 
   async findAll(
     userId: string,
