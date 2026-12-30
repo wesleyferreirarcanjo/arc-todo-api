@@ -9,7 +9,7 @@ export class BoardCycleSchedulerService implements OnModuleInit {
   constructor(private readonly boardCyclesService: BoardCyclesService) {}
 
   onModuleInit(): void {
-    void this.tick();
+    if (process.env.ARC_SKIP_TASK_BOOT_SWEEP !== '1') void this.tick();
     setInterval(() => void this.tick(), this.intervalMs);
   }
 

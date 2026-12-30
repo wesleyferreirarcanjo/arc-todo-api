@@ -1,3 +1,4 @@
+import { verificationRoute } from '../qa-runs/verification-enabled';
 import {
   Body,
   Controller,
@@ -118,7 +119,7 @@ export class WorkflowsController {
     return this.service.readMap(project, req.user.id, query);
   }
 
-  @Get('tests')
+  @verificationRoute(Get('tests'))
   @Header('Cache-Control', 'private, no-store')
   tests(
     @Param('projectId', ParseUUIDPipe) project: string,
@@ -128,7 +129,7 @@ export class WorkflowsController {
     return this.service.discoverTests(project, commit, req.user.id);
   }
 
-  @Post('tests/import')
+  @verificationRoute(Post('tests/import'))
   importTest(
     @Param('projectId', ParseUUIDPipe) project: string,
     @Body('commit') commit: string,
@@ -138,7 +139,7 @@ export class WorkflowsController {
     return this.service.importTest(project, commit, journeyId, req.user.id);
   }
 
-  @Get(':workflowId/revisions/:revision/export-preview')
+  @verificationRoute(Get(':workflowId/revisions/:revision/export-preview'))
   @Header('Cache-Control', 'private, no-store')
   previewTest(
     @Param('projectId', ParseUUIDPipe) project: string,

@@ -1,3 +1,4 @@
+import { verificationEnabled } from '../qa-runs/verification-enabled';
 export interface McpToolRegistryEntry {
   key: string;
   group: string;
@@ -1442,30 +1443,32 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     defaultEnabled: true,
     sortOrder: 267,
   },
-  {
-    key: 'workflow_verification_capabilities',
-    group: 'qa',
-    displayName: 'Workflow verification capabilities',
-    description: 'Read verification permissions for a project task without starting a check.',
-    defaultEnabled: true,
-    sortOrder: 268,
-  },
-  {
-    key: 'workflow_tests',
-    group: 'qa',
-    displayName: 'Workflow tests',
-    description: 'List reviewed project journeys at a full Git commit without importing them.',
-    defaultEnabled: true,
-    sortOrder: 269,
-  },
-  {
-    key: 'workflow_export_preview',
-    group: 'qa',
-    displayName: 'Workflow export preview',
-    description: 'Preview a portable workflow revision without changing Git or publication.',
-    defaultEnabled: true,
-    sortOrder: 280,
-  },
+  ...(verificationEnabled ? [
+    {
+      key: 'workflow_verification_capabilities',
+      group: 'qa',
+      displayName: 'Workflow verification capabilities',
+      description: 'Read verification permissions for a project task without starting a check.',
+      defaultEnabled: false,
+      sortOrder: 268,
+    },
+    {
+      key: 'workflow_tests',
+      group: 'qa',
+      displayName: 'Workflow tests',
+      description: 'List reviewed project journeys at a full Git commit without importing them.',
+      defaultEnabled: false,
+      sortOrder: 269,
+    },
+    {
+      key: 'workflow_export_preview',
+      group: 'qa',
+      displayName: 'Workflow export preview',
+      description: 'Preview a portable workflow revision without changing Git or publication.',
+      defaultEnabled: false,
+      sortOrder: 280,
+    },
+  ] : []),
   {
     key: 'generation_plan',
     group: 'generation',

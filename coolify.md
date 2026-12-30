@@ -2,6 +2,11 @@
 
 NestJS API deployed in Coolify project **`arc-todo`** on server **`main`** (`201.23.65.113`).
 
+## Dormant QA release
+
+Keep `ARC_QA_VERIFICATION` off. Only an isolated rehearsal may set it to `on`.
+For this release set `ARC_SKIP_TASK_BOOT_SWEEP=1` before deployment to skip the immediate board cycle and evidence/log maintenance sweeps. Both hourly intervals continue normally. Once the replacement is healthy and the rollout is complete, remove the temporary setting from Coolify without restarting the service. The next normal restart restores startup sweeps.
+
 ## Project
 
 | Field | Value |

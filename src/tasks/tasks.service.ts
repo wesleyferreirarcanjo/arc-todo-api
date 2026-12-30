@@ -2,6 +2,7 @@ import { DesignReview, reviewProjection } from '../generation/design-review.enti
 import { requireInput } from '../generation/plan';
 import { forwardRef, Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { verificationEnabled } from '../qa-runs/verification-enabled';
 import { VerificationInventory } from '../qa-runs/verification-policy';
 import { classicInstructions, requestedPlan, taskVerification } from './verification-plan';
 import { DecisionChange, VerificationJournal } from './verification-journal';
@@ -483,7 +484,7 @@ export class TasksService {
       includeSubtasks: true,
     });
     await this.includeReview(enriched,userId);
-    if (version !== undefined) {
+    if (verificationEnabled && version !== undefined) {
       requireInput(version === '1');
       Object.assign(enriched, await this.dataSource.transaction('REPEATABLE READ', tx =>
         taskVerification(tx, this.verificationInventory, projectId, userId, taskId)));
@@ -512,7 +513,8 @@ export class TasksService {
     }
     const previousStatus = task.status;
     // Reject combined move/bug patches before any family side effects.
-    if (dto.status === TaskStatus.DONE)
+    const guardedDone = verificationEnabled && !!this.verificationInventory && dto.status === TaskStatus.DONE;
+    if (guardedDone)
       await this.guardManualDone(this.dataSource.manager, projectId, taskId);
 
     const nextDescriptions = resolveDescriptionFields(dto, {
@@ -693,7 +695,7 @@ export class TasksService {
           const verification = await taskVerification(tx, this.verificationInventory, projectId, userId, taskId, dto);
           return { saved, verification };
         })
-      : dto.status === TaskStatus.DONE
+      : guardedDone
         ? await this.dataSource.transaction(async tx => {
             await tx.query('SELECT id FROM projects WHERE id=$1 FOR UPDATE', [projectId]);
             await this.guardManualDone(tx, projectId, taskId);
@@ -735,6 +737,10 @@ export class TasksService {
         }),
       );
       await this.historyRepository.save(entries);
+    }
+
+    if (!guardedDone && !task.parentTaskId && dto.status === TaskStatus.DONE) {
+      await this.completeAllSubtasks(taskId);
     }
 
     const [enriched] = await this.enrichTaskResponses([saved], {

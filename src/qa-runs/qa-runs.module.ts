@@ -1,3 +1,4 @@
+import { verificationEnabled } from '../qa-runs/verification-enabled';
 import { ProductIdeas } from '../tasks/product-ideas';
 import { DesignModule } from '../design/design.module';
 import { GenerationModule } from '../generation/generation.module';
@@ -18,8 +19,8 @@ import { QaPermissionsModule } from './qa-permissions.module';
 import { Runner } from './runner';
 
 @Module({
-  imports: [DesignModule, GenerationModule, TasksModule, PushModule, ProjectAccessModule, QaPermissionsModule, WorkflowsModule],
-  controllers: [ProductIdeas, QaRunsController, QaWorkerController],
+  imports: [...(verificationEnabled ? [DesignModule, GenerationModule] : []), TasksModule, PushModule, ProjectAccessModule, QaPermissionsModule, WorkflowsModule],
+  controllers: [...(verificationEnabled ? [ProductIdeas] : []), QaRunsController, QaWorkerController],
   providers: [VerificationPolicy, Schedules, Reporting, Decisions, Runner, QaSetup, Events, Artifacts],
   exports: [Runner, QaSetup, Events],
 })

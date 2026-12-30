@@ -49,7 +49,7 @@ export async function run(
       const claim: Claim | null = await post('claim', {
         capabilities: [
           'remote',
-          'verification-v1',
+          ...(process.env.ARC_QA_VERIFICATION === 'on' ? ['verification-v1'] : []),
           'viewports',
           ...Array.from(sessions.values(), (item) => 'tab:' + item.session.tabId),
           'offline',

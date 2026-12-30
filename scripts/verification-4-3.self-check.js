@@ -16,7 +16,7 @@ async function check(db) {
     tasks: [task, { ...task, id: dead, relevant: false, createdAt: new Date() }],
     protection: { approved: true, projectId: randomUUID(), roots: { 1: randomUUID(), 79: randomUUID() } } };
   const before = { id, title: 'Older work', createdAt: '2019-01-01',
-    testDescription: '- Check\n- Retest\n- Access\n- Inspect\n- Unclear',
+    testDescription: '- Check\r\n- Retest\r\n- Access\r\n- Inspect\r\n- Unclear',
     qaChecklistState: { checkedItemIds: ['item-0'], buggedItemIds: ['item-1'], buggedItemNotes: { 'item-1': ['note'] },
       improvementItemTasks: { 'item-1': [{ id: randomUUID() }] } }, evidenceIds: [randomUUID()],
     historyIds: [randomUUID()], queue: [{ id: randomUUID(), position: 3 }, { id: randomUUID(), position: 9 }] };

@@ -177,6 +177,7 @@ export class VerificationPolicy {
   }
 
   async change(projectId: string, userId: string, input: PolicyChange) {
+    if (!this.inventory) throw new ForbiddenException();
     await this.access.assertAdmin(userId);
     if (!input || !isUUID(input.requestId) || typeof input.stopped !== 'boolean' ||
         !['classic', 'assisted', 'automated'].includes(input.mode) ||

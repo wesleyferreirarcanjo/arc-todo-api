@@ -59,7 +59,7 @@ export async function inspectSelection(scope: UpgradeScope, projectId: string, a
     }
     const { before, contributions, planning, links, familyVersion, queueVersion } = detail;
     const plan = buildVerificationPlan({ projectId, id, contributions }, planning);
-    const cases = parseQaChecklistItems(before.testDescription).map(item => {
+    const cases = parseQaChecklistItems(before.testDescription?.replace(/\r\n/g, '\n')).map(item => {
       const keys = links[item.id] ?? [];
       const outcome = keys.length === 1 ? plan.outcomes.find(o => o.key === keys[0]) : undefined;
       const checks = outcome?.checks.filter(c => c.required) ?? [];

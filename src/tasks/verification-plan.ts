@@ -1,3 +1,4 @@
+import { verificationEnabled } from '../qa-runs/verification-enabled';
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { isUUID } from 'class-validator';
 import { EntityManager } from 'typeorm';
@@ -141,6 +142,7 @@ export type PlanRequest = { verificationPlanVersion?: number; verificationOutcom
 
 export function requestedPlan(input: PlanRequest) {
   if (input.verificationPlanVersion === undefined && input.verificationOutcomes === undefined) return false;
+  if (!verificationEnabled) throw new BadRequestException();
   if (input.verificationPlanVersion !== 1) throw new BadRequestException('Expected verification plan version 1');
   if (input.verificationOutcomes !== undefined) acceptance(input.verificationOutcomes);
   return true;

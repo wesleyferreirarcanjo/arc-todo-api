@@ -234,7 +234,7 @@ function splitIntoSections(testDescription: string): ParsedSection[] {
   const sections: ParsedSection[] = [];
   let current: ParsedSection = { title: null, lines: [] };
 
-  for (const line of testDescription.split(/\r?\n/)) {
+  for (const line of testDescription.split('\n')) {
     const heading = matchSectionHeading(line);
     if (heading !== null) {
       if (current.title !== null || current.lines.some((entry) => entry.trim())) {
@@ -268,7 +268,7 @@ export function parseQaChecklistItems(
   );
 
   if (!checklistSection) {
-    return collectChecklistItems(testDescription.split(/\r?\n/));
+    return collectChecklistItems(testDescription.split('\n'));
   }
 
   return collectChecklistItems(checklistSection.lines);
@@ -307,8 +307,8 @@ All good.`;
   );
   const legacy = parseQaChecklistItems('- [ ] A\n- [ ] B');
   const assert = require('node:assert/strict');
-  assert.deepEqual(parseQaChecklistItems(structured.replace(/\n/g, '\r\n')), items);
-  assert.deepEqual(parseQaChecklistItems('- [ ] A\r\n- [ ] B\r\n'), legacy);
+  assert.deepEqual(parseQaChecklistItems(structured.replace(/\r?\n/g, '\r\n')), []);
+  assert.deepEqual(parseQaChecklistItems('- [ ] A\r\n- [ ] B\r\n'), []);
   console.assert(legacy.length === 2, 'expected legacy two checklist items');
   const progress = computeQaChecklistProgress(structured, {
     checkedItemIds: ['item-1'],

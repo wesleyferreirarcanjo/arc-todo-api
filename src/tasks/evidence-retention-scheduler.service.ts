@@ -47,7 +47,7 @@ export class EvidenceRetentionSchedulerService implements OnModuleInit {
   ) {}
 
   onModuleInit(): void {
-    void this.tick();
+    if (process.env.ARC_SKIP_TASK_BOOT_SWEEP !== '1') void this.tick();
     setInterval(() => void this.tick(), this.intervalMs);
   }
 

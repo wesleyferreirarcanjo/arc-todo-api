@@ -1,3 +1,4 @@
+import { verificationRoute } from '../qa-runs/verification-enabled';
 import { VerificationPolicy, PolicyChange, Recovery } from './verification-policy';
 import type { UpgradeSelection } from '../tasks/verification-preview';
 import { Schedules } from './schedules';
@@ -46,32 +47,32 @@ export class QaRunsController {
     private verification: VerificationPolicy,
   ) {}
 
-  @Get('verification')
+  @verificationRoute(Get('verification'))
   @Header('Cache-Control', 'private, no-store')
   verificationBoard(@Param('projectId', ParseUUIDPipe) project: string, @Req() req: User) {
     return this.verification.board(project, req.user.id);
   }
 
-  @Post('verification/preview')
+  @verificationRoute(Post('verification/preview'))
   @Header('Cache-Control', 'private, no-store')
   previewUpgrade(@Param('projectId', ParseUUIDPipe) project: string, @Req() req: User, @Body() input: UpgradeSelection) {
     return this.verification.previewUpgrade(project, req.user.id, input);
   }
 
-  @Post('verification/enrollment')
+  @verificationRoute(Post('verification/enrollment'))
   @Header('Cache-Control', 'private, no-store')
   applySelection(@Param('projectId', ParseUUIDPipe) project: string, @Req() req: User,
     @Body() input: import('../tasks/verification-enrollment').EnrollmentRequest) {
     return this.verification.applySelection(project, req.user.id, input);
   }
 
-  @Post('verification/recovery')
+  @verificationRoute(Post('verification/recovery'))
   @Header('Cache-Control', 'private, no-store')
   recovery(@Param('projectId', ParseUUIDPipe) project: string, @Req() req: User, @Body() input: Recovery) {
     return this.verification.recovery(project, req.user.id, input);
   }
 
-  @Get('verification/:taskId')
+  @verificationRoute(Get('verification/:taskId'))
   @Header('Cache-Control', 'private, no-store')
   capabilities(
     @Param('projectId', ParseUUIDPipe) project: string,
@@ -81,7 +82,7 @@ export class QaRunsController {
     return this.verification.verificationCapabilities(project, req.user.id, task);
   }
 
-  @Put('verification')
+  @verificationRoute(Put('verification'))
   changeVerification(
     @Param('projectId', ParseUUIDPipe) project: string,
     @Req() req: User,
@@ -227,7 +228,7 @@ export class QaRunsController {
     return this.reporting.routeFinding(project, req.user.id, id, findingId, input);
   }
 
-  @Get('reviews')
+  @verificationRoute(Get('reviews'))
   @Header('Cache-Control', 'private, no-store')
   reviews(@Param('projectId', ParseUUIDPipe) project: string, @Req() req: User) {
     return this.runner.exceptions.reviews(project, req.user.id);
@@ -434,7 +435,7 @@ export class QaWorkerController {
     return this.runner.claim(body.worker, body.capabilities);
   }
 
-  @Post(':id/verification')
+  @verificationRoute(Post(':id/verification'))
   verifyLease(
     @Headers('authorization') header: string,
     @Param('id', ParseUUIDPipe) id: string,

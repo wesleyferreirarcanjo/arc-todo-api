@@ -7,6 +7,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { isUUID } from 'class-validator';
+import { verificationEnabled } from '../qa-runs/verification-enabled';
 import { TestRepositories } from './import';
 import { isDeepStrictEqual } from 'node:util';
 import { DataSource, EntityManager } from 'typeorm';
@@ -287,7 +288,7 @@ export class WorkflowRevisions {
         baseRevision >= 0,
     );
     validateDraft(draft);
-    if (!gitImport) {
+    if (verificationEnabled && !gitImport) {
       if (draft.provenance.startsWith('git-test:'))
         throw new BadRequestException('Reserved Git provenance');
       if (baseRevision) {
@@ -373,7 +374,7 @@ export class WorkflowRevisions {
   }
 
   async verifyPin(project: string, row: WorkflowRevision) {
-    if (!row.draft.provenance.startsWith('git-test:')) return;
+    if (!verificationEnabled || !row.draft.provenance.startsWith('git-test:')) return;
     const { readTests } = await import('./test-manifest');
     const commit = row.draft.provenance.split(':')[2];
     const tests = await readTests(this.repositories, project, commit);

@@ -1,3 +1,4 @@
+import { verificationEnabled } from '../qa-runs/verification-enabled';
 import { VerificationPolicy } from './verification-policy';
 import { executeShadow, ShadowScope } from './shadow';
 import { effectivePolicy, projectPolicy } from './evidence-policy';
@@ -158,6 +159,7 @@ export class Runner {
       check: (environment: QaEnvironment, revisions: RunState['revision'][]) => Promise<void>;
     },
   ): Promise<string[]> {
+    if (!verificationEnabled && request.verification !== undefined) throw new BadRequestException();
     if (!scheduled && typeof requestId === 'string' && requestId.startsWith('schedule:'))
       throw new BadRequestException('Reserved request ID');
     const {
@@ -299,7 +301,7 @@ export class Runner {
         const { options, budgets, branches, revision, environment } = state;
         if (options.browser !== browser || (state.viewportPlan && !capabilities.includes('viewports'))) continue;
         if (state.verification !== undefined) {
-          if (!capabilities.includes('verification-v1')) continue;
+          if (!verificationEnabled || !capabilities.includes('verification-v1')) continue;
           if (!await this.verification.current(tx, run)) {
             if (parkVerification(run)) await tx.save(run);
             continue;
