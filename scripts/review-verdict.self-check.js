@@ -8,7 +8,7 @@ const { Reporting } = require('../dist/qa-runs/reporting');
 const fixture = require('./review-preflight.self-check');
 
 assert.equal(typeof createReviewResponder, 'function');
-fixture(async ({ db, launch, env, origin }) => {
+fixture(async ({ db, setup, launch, env, origin }) => {
   env.grants[0].operations.push('navigate');
   const scope = await launch();
   const { userId, projectId } = scope;
@@ -87,6 +87,27 @@ fixture(async ({ db, launch, env, origin }) => {
   assert.deepEqual(await respond(ok)(ok,yes),approved);
   assert.equal(approved.disposition,'approved');
   assert.ok(approved.blockers.includes('missing-evidence'));
+  const proven = await prepare();
+  const complete = await respond(proven, { authorize: async () => ({
+    expiresAt: proven.expiresAt, evidence: { before: randomUUID(), after: ref }, machineBlockers: [],
+  }) })(proven, yes);
+  assert.deepEqual(complete.blockers, []);
+  await setup.prepareReview({ ...proven, intent: 'cancel' });
+  const closed = await read(proven);
+  assert.equal(closed.active, false);
+  assert.equal(closed.state.branches[0].reviewHandoff, undefined);
+  assert.deepEqual(await respond(proven)(proven, yes), complete);
+  assert.deepEqual(complete.evidence, { after: ref });
+  assert.equal(complete.response.evidence, undefined);
+  assert.deepEqual(closed.state.branches[0].reviewReceipt.evidence, { after: ref });
+  await assert.rejects(respond(proven)(proven, issue));
+  await assert.rejects(respond(proven, { userId: randomUUID() })(proven, yes));
+  for (const delta of [{ seq: 2 }, { token: randomUUID() }, { build: 'new' }])
+    await assert.rejects(respond(proven)({ ...proven, ...delta }, yes));
+  env.deployedBuild = 'new';
+  await assert.rejects(respond(proven)(proven, yes));
+  env.deployedBuild = build;
+  assert.deepEqual(await read(proven), closed);
   const idea = await prepare();
   const suggestion = { result:'change', note:'Sort by sender', assisted:false };
   await assert.rejects(respond(idea, { map: 'missing' })(idea,suggestion));

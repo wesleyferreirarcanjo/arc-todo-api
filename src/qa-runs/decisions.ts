@@ -1,6 +1,6 @@
 import { isUUID } from 'class-validator';
 import { isDeepStrictEqual } from 'node:util';
-import { only, requireInput } from '../generation/plan';
+import { digest, only, requireInput } from '../generation/plan';
 import type { ProductIdeas } from '../tasks/product-ideas';
 import type { QaEnvironments } from './qa-permissions.module';
 import { QaFinding } from './finding.entity';
@@ -309,6 +309,7 @@ type ReviewResponse = {
   evidence?: ReviewReply['evidence'];
 };
 export type ReviewReceipt = {
+  handoffDigest: string; evidence: ReviewReply['evidence'];
   id: string; userId: string; at: number; stepId: string; attempt: ReviewReply['attempt'];
   disposition: 'approved' | 'rejected' | 'suggested' | 'pause' | 'skip';
   response: ReviewResponse; assisted: boolean; followUp?: string; blockers: string[];
@@ -340,19 +341,20 @@ export function createReviewResponder(db: DataSource, environments: Pick<QaEnvir
         where: { id: runId, projectId, userId }, lock: { mode: 'pessimistic_write' },
       });
       const [branch] = run.state.branches;
-      requireInput(isDeepStrictEqual(branch?.reviewHandoff, h));
+      const prior = branch?.reviewReceipt;
+      // Cleanup revokes the tab capability. Only a read of the exact committed reply survives.
+      if (prior) requireInput(prior.userId === userId && prior.handoffDigest === digest(h) &&
+        isDeepStrictEqual(prior.response, answer));
+      else requireInput(isDeepStrictEqual(branch?.reviewHandoff, h) &&
+        branch.reviewStarted && currentHandoff(run, h.token, userId));
       const live = await environments.resolve(projectId, userId, h.environment);
-      if (branch.reviewReceipt) {
-        requireInput(isDeepStrictEqual(branch.reviewReceipt.response, answer));
-        return branch.reviewReceipt;
-      }
-      requireInput(branch.reviewStarted && currentHandoff(run, h.token, userId));
-      const binding = branch.isolated!.review!.binding;
       const origin = new URL(h.href).origin;
       requireInput([live, run.state.environment].every(env => env.kind === 'test' && env.projectId === projectId &&
         env.id === h.environment && env.deployedBuild === h.build && env.origins.includes(origin) &&
         env.grants.some(g => g.workflowId === h.workflowId && g.accountId === h.persona &&
           g.origin === origin && g.operations.includes('navigate'))));
+      if (prior) return prior;
+      const binding = branch.isolated!.review!.binding;
       const grant = await scope.authorize(structuredClone(h));
       requireInput(grant.expiresAt > Date.now() && currentHandoff(run, h.token, userId));
       if (result === 'help') {
@@ -376,9 +378,15 @@ export function createReviewResponder(db: DataSource, environments: Pick<QaEnvir
       const attempt = reviewAttempt(binding, { ...h, branchId: h.checkpointBranchId })!;
       const blockers = [...(grant.machineBlockers ?? ['machine-unverified'])];
       if (result !== 'confirmed') blockers.push(result === 'issue' ? 'change-required' : 'human-review');
-      if (binding.evidence.some(key => run.state.evidencePolicy?.mode === 'off' || !isUUID(grant.evidence?.[key]) ||
+      const required: ReviewReply['evidence'] = {};
+      for (const key of binding.evidence) {
+        const ref = grant.evidence?.[key];
+        if (run.state.evidencePolicy?.mode !== 'off' && isUUID(ref)) required[key] = ref;
+      }
+      if (binding.evidence.some(key => !required[key] ||
           (result === 'issue' && !evidence?.[key]))) blockers.push('missing-evidence');
       const receipt: ReviewReceipt = {
+        handoffDigest: digest(h), evidence: result === 'confirmed' ? required : {},
         id: randomUUID(), userId, at: Date.now(), stepId: h.stepId, attempt,
         disposition: result === 'confirmed' ? 'approved' : result === 'change' ? 'suggested' :
           result === 'issue' ? 'rejected' : result,
