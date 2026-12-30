@@ -58,6 +58,7 @@
     "test:project-purge": "npm run build && node dist/projects/project-storage-purge.js"
   },
   "dependencies": {
+    "@googleapis/searchconsole": "7.1.0",
     "@nestjs/common": "^11.0.0",
     "@nestjs/config": "^4.0.0",
     "@nestjs/core": "^11.0.0",
@@ -72,7 +73,6 @@
     "crawlee": "^3.18.1",
     "dotenv": "^16.4.7",
     "google-auth-library": "^11.0.1",
-    "googleapis": "^178.0.0",
     "lighthouse": "^13.4.1",
     "minio": "^8.0.7",
     "open-graph-scraper": "^6.12.0",

@@ -2,7 +2,7 @@ import { createHmac, timingSafeEqual } from 'crypto';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
-import { google } from 'googleapis';
+import * as google from '@googleapis/searchconsole';
 import { Repository } from 'typeorm';
 import { appError } from '../errors/app-errors';
 import { SeoKeywordsDto } from './dto/seo-keywords.dto';
