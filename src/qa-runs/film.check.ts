@@ -22,9 +22,10 @@ assert.equal(allowsEffects(run(env('test', true)), member, env('test', true), or
 assert.equal(allowsEffects(run(env('test', true)), member, env('test', true), origin, ['delete']), false);
 assert.equal(allowsEffects(run(env('test')), member, env('test'), origin, ['create']), false);
 
-// One `:id` segment of a reviewed test page stands for a new record. Everything else stays exact.
+// One `:id` of a reviewed test page stands for a new record. Everything else stays exact.
 const recordSite = { id: 'e', kind: 'test', projectId: 'p', deployedBuild: 'b', origins: [origin], grants: [{ workflowId: 'w',
-  accountId: 'member', origin, operations: ['submit'], reviewedPages: [{ path: '/clients/:id?tab=a', mask: [] }] }] } as unknown as QaEnvironment;
+  accountId: 'member', origin, operations: ['submit'], reviewedPages: [{ path: '/clients/:id?tab=a', mask: [] },
+  { path: '/crm?negocio=:id', mask: [] }, { path: '/bad/:id?b=:id', mask: [] }] }] } as unknown as QaEnvironment;
 const recordRun = { projectId: 'p', state: { environment: recordSite, revision: { workflowId: 'w', projectId: 'p' } } } as unknown as QaRun;
 const lands = (path: string) => {
   const branch = { persona: 'member', lease: { worker: 'local:x:7' },
@@ -37,6 +38,11 @@ const lands = (path: string) => {
 assert.equal(lands('/clients/42?tab=a'), true);
 assert.equal(lands('/clients/8f14e45f-ceea-467a-9575-7f0e0f0e0f0e?tab=a'), true);
 for (const path of ['/clients/new?tab=a', '/clients/42', '/clients/42?tab=b', '/clients/42/edit?tab=a', '/clients/x/../42?tab=a'])
+  assert.equal(lands(path), false, path);
+assert.equal(lands('/crm?negocio=42'), true);
+assert.equal(lands('/crm?negocio=8f14e45f-ceea-467a-9575-7f0e0f0e0f0e'), true);
+for (const path of ['/crm?negocio=new', '/crm?negocio=', '/crm', '/crm?x=42', '/crm?negocio=42&x=1', '/crm?x=1&negocio=42',
+  '/crm/1?negocio=42', '/bad/1?b=2', '/bad/1?b=:id'])
   assert.equal(lands(path), false, path);
 
 // Text a filming run may type: option labels of real screens, and test addresses only.

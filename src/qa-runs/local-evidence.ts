@@ -8,14 +8,18 @@ const everyPath = '/*';
 type ReviewedPage = { path: string; mask: string[]; skip?: string[] };
 
 const newId = /^(\d{1,20}|[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12})$/i;
-/** One `:id` segment of a listed test page stands for the id of a record the run just created. */
+/**
+ * One `:id` of a listed test page, as a whole path segment or the whole value of one query parameter, stands for
+ * the id of a record the run just created. The same rule as the extension's `reviewedPage`.
+ */
 function newRecord(listed: string, origin: string, path?: string) {
   if (!path?.startsWith('/') || !URL.canParse(path, origin) || new URL(path, origin).href !== origin + path) return false;
-  const route = listed.split('?')[0], at = path.split('?')[0];
-  const want = route.split('/'), got = at.split('/');
-  return listed.slice(route.length) === path.slice(at.length) && want.length === got.length &&
-    want.filter((part) => part === ':id').length === 1 &&
-    want.every((part, i) => part === ':id' ? newId.test(got[i]) : part === got[i]);
+  const [head, tail, more] = listed.split(':id');
+  if (tail === undefined || more !== undefined) return false;
+  const whole = head.includes('?') ? /[?&][^=&#]+=$/.test(head) && /^(&|$)/.test(tail)
+    : head.endsWith('/') && /^([/?]|$)/.test(tail);
+  return whole && path.startsWith(head) && path.endsWith(tail) &&
+    newId.test(path.slice(head.length, path.length - tail.length));
 }
 
 function covers(page: ReviewedPage, origin: string, path: string | undefined, test: boolean) {
