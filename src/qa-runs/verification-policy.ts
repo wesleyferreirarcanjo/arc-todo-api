@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { VerificationJournal } from '../tasks/verification-journal';
+import { applySelection, EnrollmentRequest, Rehearsal } from '../tasks/verification-enrollment';
 import { isUUID } from 'class-validator';
 import { isDeepStrictEqual } from 'node:util';
 import { DataSource, EntityManager, JsonContains } from 'typeorm';
@@ -25,6 +26,7 @@ const classic: Policy = { mode: 'classic', stopped: false, epoch: 0 };
 // Only a server-owned inventory may supply these facts. No provider until enrollment.
 // Re-read membership, ownership, activity, plan and grants on every invocation.
 export abstract class VerificationInventory {
+  rehearsal?: Rehearsal;
   upgradeOwner?(tx: EntityManager, projectId: string, userId: string): Promise<boolean>;
   upgradeScope?(tx: EntityManager, projectId: string, userId: string): Promise<UpgradeScope | null>;
   abstract read(tx: EntityManager, projectId: string, userId: string, taskId: string): Promise<{
@@ -126,7 +128,23 @@ export class VerificationPolicy {
         state: JsonContains({ verification: {}, branches: [{ status: 'uncertain' }] }) }) : 0;
     return { ...policy, affectedRunCount, available: !!this.inventory, ...(pending && { pending }),
       ...(this.inventory?.upgradeScope && await this.inventory.upgradeOwner?.(tx, projectId, userId) === true &&
-        { canPreviewUpgrade: true }) };
+        { canPreviewUpgrade: true, ...(this.inventory.rehearsal?.projectId === projectId &&
+          policy.mode === 'classic' && !policy.stopped && { rehearsal: true }) }) };
+  }
+
+  async applySelection(projectId: string, userId: string, input: EnrollmentRequest) {
+    await this.access.assertProjectAccess(userId, projectId);
+    return this.db.transaction('SERIALIZABLE', async tx => {
+      const policy = await this.project(tx, projectId, true);
+      const inventory = this.inventory;
+      if (!inventory?.rehearsal || inventory.rehearsal.projectId !== projectId ||
+          !inventory.upgradeScope || await inventory.upgradeOwner?.(tx, projectId, userId) !== true)
+        throw new ForbiddenException();
+      if (policy.mode !== 'classic' || policy.epoch !== input?.expectedEpoch || (policy.stopped !== false && !input?.undo))
+        throw new ConflictException('Check verification mode and epoch');
+      return applySelection(tx, projectId, userId, inventory.rehearsal, input,
+        () => inventory.upgradeScope!(tx, projectId, userId));
+    });
   }
 
   async previewUpgrade(projectId: string, userId: string, input: UpgradeSelection) {
@@ -178,7 +196,7 @@ export class VerificationPolicy {
       }
       if (previous.epoch !== input.expectedEpoch) throw new ConflictException('Stale verification epoch');
       if (!next.stopped && next.mode !== 'classic' &&
-          (!input.taskId || !await this.facts(tx, projectId, userId, input.taskId)))
+          (this.inventory?.rehearsal || !input.taskId || !await this.facts(tx, projectId, userId, input.taskId)))
         throw new ForbiddenException();
       await tx.update(Project, projectId, { verificationPolicy: next });
       await tx.query('INSERT INTO verification_policy_audit(project_id, request_id, actor_id, policy) VALUES ($1,$2,$3,$4)',

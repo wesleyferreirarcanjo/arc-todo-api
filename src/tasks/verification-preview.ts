@@ -36,6 +36,18 @@ export async function previewUpgrade(tx: EntityManager, scope: UpgradeScope | nu
       (!Array.isArray(selected) || !selected.length || !selected.every(id => isUUID(id)) ||
        new Set(selected).size !== selected.length || typeof input.revision !== 'string'))
     throw new BadRequestException();
+  const { revision, eligible, excluded, snapshots } = await inspectSelection(scope, projectId, actorId, epoch);
+  if (!selected) return { revision, eligible, excluded };
+  const chosen = snapshots.filter(s => selected.includes(s.id));
+  if (input.revision !== revision || chosen.length !== selected.length)
+    throw new ConflictException('Refresh the upgrade preview');
+  const reviewId = randomUUID();
+  await tx.query(`INSERT INTO verification_reviews(id, project_id, actor_id, revision, selection)
+    VALUES ($1,$2,$3,$4,$5::jsonb)`, [reviewId, projectId, actorId, revision, JSON.stringify(chosen)]);
+  return { reviewId, revision, count: chosen.length };
+}
+
+export async function inspectSelection(scope: UpgradeScope, projectId: string, actorId: string, epoch: number) {
   const { eligibleIds, exclusions: excluded, version } = evaluateEligibility(scope.snapshot);
   const eligible = [];
   const snapshots = [];
@@ -63,16 +75,12 @@ export async function previewUpgrade(tx: EntityManager, scope: UpgradeScope | nu
       continue;
     }
     eligible.push({ id, title: before.title, cases, planRevision: plan.revision });
-    snapshots.push({ id, before, familyVersion, queueVersion, plan, links, cases });
+    const members = scope.snapshot.tasks.filter(t => t.id === id || t.parentTaskId === id)
+      .map(({ id, parentTaskId, originProjectId, ownerId, status }) =>
+        ({ id, parentTaskId, originProjectId, ownerId, status })).sort((a, b) => a.id.localeCompare(b.id));
+    snapshots.push({ id, before, familyVersion, queueVersion, plan, links, cases, members });
   }
   const revision = createHash('sha256').update(JSON.stringify(
     [projectId, actorId, epoch, version, excluded, snapshots])).digest('hex');
-  if (!selected) return { revision, eligible, excluded };
-  const chosen = snapshots.filter(s => selected.includes(s.id));
-  if (input.revision !== revision || chosen.length !== selected.length)
-    throw new ConflictException('Refresh the upgrade preview');
-  const reviewId = randomUUID();
-  await tx.query(`INSERT INTO verification_reviews(id, project_id, actor_id, revision, selection)
-    VALUES ($1,$2,$3,$4,$5::jsonb)`, [reviewId, projectId, actorId, revision, JSON.stringify(chosen)]);
-  return { reviewId, revision, count: chosen.length };
+  return { revision, eligible, excluded, snapshots };
 }

@@ -58,6 +58,13 @@ export class QaRunsController {
     return this.verification.previewUpgrade(project, req.user.id, input);
   }
 
+  @Post('verification/enrollment')
+  @Header('Cache-Control', 'private, no-store')
+  applySelection(@Param('projectId', ParseUUIDPipe) project: string, @Req() req: User,
+    @Body() input: import('../tasks/verification-enrollment').EnrollmentRequest) {
+    return this.verification.applySelection(project, req.user.id, input);
+  }
+
   @Post('verification/recovery')
   @Header('Cache-Control', 'private, no-store')
   recovery(@Param('projectId', ParseUUIDPipe) project: string, @Req() req: User, @Body() input: Recovery) {
