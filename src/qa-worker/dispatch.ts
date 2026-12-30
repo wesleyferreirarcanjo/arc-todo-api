@@ -427,3 +427,51 @@ export async function dispatch(
     session.route = undefined;
   }
 }
+
+export type VolumeScope = {
+  kind: 'test'; isolated: true; synthetic: true; dedicated?: boolean; heavyApproved?: boolean;
+  runId: string; build: string; revision: string; signal: AbortSignal;
+  // Storage is measured in rows, cost in prepaid journey units.
+  limits: { workers: number; durationMs: number; requests: number; storage: number; cost: number; memory: number };
+};
+
+export function volumeDispatch(scope: VolumeScope, revision: string) {
+  const { limits, signal } = scope;
+  const bounded = (n: number, max: number) => Number.isSafeInteger(n) && n > 0 && n <= max;
+  const heavy = scope.dedicated === true && scope.heavyApproved === true;
+  if (scope.kind !== 'test' || scope.isolated !== true || scope.synthetic !== true ||
+      ![scope.build, scope.runId, revision].every(s => typeof s === 'string' && s.trim()) ||
+      revision !== scope.revision || !(signal instanceof AbortSignal) ||
+      !bounded(limits.workers, heavy ? 128 : 8) || !bounded(limits.requests, heavy ? 100000 : 1000) ||
+      !bounded(limits.durationMs, heavy ? 3600000 : 60000) ||
+      !bounded(limits.storage, heavy ? 10000000 : 10000) ||
+      !bounded(limits.memory, Number.MAX_SAFE_INTEGER) || !bounded(limits.cost, Number.MAX_SAFE_INTEGER))
+    throw Error('Volume scope denied');
+
+  const started = performance.now();
+  const controller = new AbortController();
+  const stop = (reason: string) => controller.abort(reason);
+  const cancel = () => stop('cancelled');
+  signal.addEventListener('abort', cancel, { once: true });
+  const timer = setTimeout(() => stop('duration'), limits.durationMs);
+  let requests = 0;
+  return {
+    signal: controller.signal, stop,
+    allowed() {
+      if (signal.aborted) cancel();
+      if (performance.now() - started >= limits.durationMs) stop('duration');
+      return !controller.signal.aborted;
+    },
+    reserve(workers: number, rows: number) {
+      if (workers > limits.workers || rows > limits.storage ||
+          requests + workers > Math.min(limits.requests, limits.cost)) stop('capacity');
+      if (!this.allowed()) return false;
+      requests += workers;
+      return true;
+    },
+    close() {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', cancel);
+    },
+  };
+}
