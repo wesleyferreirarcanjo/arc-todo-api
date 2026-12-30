@@ -60,15 +60,18 @@ export class ReviewInbox {
       WHERE r.project_id=$1 AND r.user_id=$2 AND r.state->'verification'->>'taskId'=$3
         AND h->>'exceptionId'=ANY($4::text[]) AND h->>'result' IS NOT NULL`,
       [projectId, userId, taskId, assigned.map(d => d.exceptionId)]);
-    const decisions = plan.review.decisions.flatMap(({ decisionId, fingerprint, label, mode }) => {
+    const decisions = plan.review.decisions.flatMap(({ decisionId, fingerprint, label, mode, checkpoint }) => {
       const match = assigned.find(d => d.fingerprint === fingerprint);
       if (!match || resolved.some(r => r.id === match.exceptionId)) return [];
-      return [{ decisionId, fingerprint, exceptionId: match.exceptionId, label, mode }];
+      const branch = createHash('sha256').update(JSON.stringify([checkpoint.workflowId,
+        checkpoint.revisionId, checkpoint.branchId, checkpoint.persona])).digest('hex');
+      return [{ decisionId, fingerprint, exceptionId: match.exceptionId, label, mode, branch }];
     });
     if (!decisions.length) return;
     return { projectId, taskId, revision: plan.revision, title: task.title as string,
       displayId: '#' + task.acronym + '-' + task.task_number,
       readiness: 'ready' as const, decisions, decisionCount: decisions.length,
+      verifiedMachine: facts.transition.results.length,
       position: task.position as number | null, token: task.token as string | null,
       state: (task.state ?? 'ready') as 'ready' | 'skipped' | 'deferred' };
   }

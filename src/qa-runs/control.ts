@@ -2,6 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { isUUID } from 'class-validator';
 import type { QaRun } from './qa-run.entity';
 import type { RunState } from './runner';
+import type { ReviewCursor } from './run-state';
+import type { ReviewHandoff, createReviewResponder } from './decisions';
+import type { QaSetup } from './setup';
+import { isDeepStrictEqual } from 'node:util';
 type Branch = RunState['branches'][number];
 export type Command = {
   command: string;
@@ -37,6 +41,49 @@ export function activeBranch(state: RunState) {
 }
 export function held(c?: Control) {
   return c?.takeover && c.takeover.until > Date.now() ? c.takeover : undefined;
+}
+
+// Private rehearsal capability. The launcher captures the chosen rows at the
+// deliberate start and supplies a fresh, actor-scoped ReviewInbox read each time.
+export function reviewContinuation<T extends ReviewCursor & {
+  readiness: string; skipped: boolean; deferred: boolean;
+}>(userId: string, selected: ReviewCursor[], read: (actor: string) => Promise<T[]>,
+  setup: Pick<QaSetup, 'prepareReview'>) {
+  const scope = structuredClone(selected);
+  async function next(item: ReviewCursor, id: string) {
+    const matches = (row: ReviewCursor) => row.projectId === item.projectId &&
+      row.taskId === item.taskId && row.revision === item.revision;
+    const pin = scope.find(matches)?.decisions.find(d => d.decisionId === id);
+    const row = (await read(userId)).find(matches);
+    const live = row?.decisions.find(d => d.decisionId === id);
+    if (!row || row.readiness !== 'ready' || row.skipped || row.deferred || !pin || !live ||
+        live.fingerprint !== pin.fingerprint || live.exceptionId !== pin.exceptionId)
+      throw Error('Refresh review scope');
+    return { ...row, decisions: [live, ...row.decisions.filter(d => d !== live)] };
+  }
+  function respond(item: ReviewCursor, handoff: ReviewHandoff, send: ReturnType<typeof createReviewResponder>) {
+    const h = structuredClone(handoff);
+    let released = false;
+    return async (actual: ReviewHandoff, response: Parameters<typeof send>[1]) => {
+      if (!isDeepStrictEqual(actual, h) || h.userId !== userId || h.projectId !== item.projectId ||
+          (await next(item, h.decisionId)).decisions[0].fingerprint !== h.fingerprint)
+        throw Error('Review changed');
+      const receipt = await send(h, response);
+      if (response.result === 'help') return;
+      const a = receipt?.attempt;
+      if (!receipt || receipt.userId !== userId || !a || a.runId !== h.runId || a.seq !== h.seq ||
+          a.decisionId !== h.decisionId || a.fingerprint !== h.fingerprint || a.stateRef !== h.stateRef ||
+          a.build !== h.build || a.fixtureRevision !== h.fixtureRevision) throw Error('Stale review receipt');
+      const { projectId, runId, branchId, leaseId, decisionId, fingerprint } = h;
+      if (!released) {
+        const result = await setup.prepareReview({ intent: 'cancel', userId, projectId, runId,
+          branchId, leaseId, decisionId, fingerprint });
+        if (!result.ready && result.blocker === 'cancelled') released = true;
+      }
+      return { ...receipt, cleanup: { runId, released } };
+    };
+  }
+  return { next, respond };
 }
 
 // ponytail: ephemeral masked frames require API affinity. Use a TTL cache for multiple replicas.

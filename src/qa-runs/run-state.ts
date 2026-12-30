@@ -80,6 +80,12 @@ export type Observation = {
   technicalProof?: TechnicalProof;
   equivalentProofRef?: string;
 };
+// A cursor is a selection, never authority to run a checkpoint.
+export type ReviewCursor = {
+  projectId: string; taskId: string; revision: string;
+  decisions: { decisionId: string; fingerprint: string; exceptionId: string }[];
+};
+
 export type Branch = {
   // Installed only by a trusted, isolated fixture launcher.
   isolated?: import('./setup').FixtureProfile;
