@@ -13,15 +13,16 @@ import { Artifacts } from './artifacts';
 import { QaSetup } from './setup';
 import { Module } from '@nestjs/common';
 import { ProjectAccessModule } from '../projects/project-access.module';
-import { QaRunsController, QaWorkerController } from './qa-runs.controller';
+import { QaRunsController, QaWorkerController, ReviewInboxController } from './qa-runs.controller';
+import { ReviewInbox } from './review-inbox';
 import { WorkflowsModule } from '../workflows/workflows.module';
 import { QaPermissionsModule } from './qa-permissions.module';
 import { Runner } from './runner';
 
 @Module({
   imports: [...(verificationEnabled ? [DesignModule, GenerationModule] : []), TasksModule, PushModule, ProjectAccessModule, QaPermissionsModule, WorkflowsModule],
-  controllers: [...(verificationEnabled ? [ProductIdeas] : []), QaRunsController, QaWorkerController],
-  providers: [VerificationPolicy, Schedules, Reporting, Decisions, Runner, QaSetup, Events, Artifacts],
+  controllers: [...(verificationEnabled ? [ProductIdeas, ReviewInboxController] : []), QaRunsController, QaWorkerController],
+  providers: [...(verificationEnabled ? [ReviewInbox] : []), VerificationPolicy, Schedules, Reporting, Decisions, Runner, QaSetup, Events, Artifacts],
   exports: [Runner, QaSetup, Events],
 })
 export class QaRunsModule {}

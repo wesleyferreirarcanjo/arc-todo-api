@@ -26,6 +26,8 @@ const classic: Policy = { mode: 'classic', stopped: false, epoch: 0 };
 // Only a server-owned inventory may supply these facts. No provider until enrollment.
 // Re-read membership, ownership, activity, plan and grants on every invocation.
 export abstract class VerificationInventory {
+  // Only approved disposable review candidates. Never enumerate shared projects.
+  reviewScope?(tx: EntityManager, userId: string): Promise<{ projectId: string; taskId: string }[]>;
   rehearsal?: Rehearsal;
   upgradeOwner?(tx: EntityManager, projectId: string, userId: string): Promise<boolean>;
   upgradeScope?(tx: EntityManager, projectId: string, userId: string): Promise<UpgradeScope | null>;

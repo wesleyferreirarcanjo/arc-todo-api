@@ -216,7 +216,7 @@ export function requestedPlan(input: PlanRequest) {
 
 // Called inside the task transaction. No scheduling, checklist edits or decision authority.
 export async function taskVerification(tx: EntityManager, inventory: VerificationInventory | undefined,
-  projectId: string, actorId: string, taskId: string, write?: PlanRequest) {
+  projectId: string, actorId: string, taskId: string, write?: PlanRequest, reviewRead = false) {
   if (!inventory) throw new ForbiddenException('Verification inventory unavailable');
   const [project] = await tx.query(
     'SELECT acronym, verification_policy AS policy FROM projects WHERE id=$1 FOR SHARE', [projectId]);
@@ -225,7 +225,7 @@ export async function taskVerification(tx: EntityManager, inventory: Verificatio
     throw new ForbiddenException('Verification unavailable');
   const facts = await inventory.read(tx, projectId, actorId, taskId);
   if (!facts || facts.snapshot.project.id !== projectId || !facts.version?.trim() ||
-      !evaluateEligibility(facts.snapshot).eligibleIds.includes(taskId))
+      !evaluateEligibility(facts.snapshot, reviewRead && !write).eligibleIds.includes(taskId))
     throw new ForbiddenException('Task is not eligible');
   const family: (Contribution & {
     testDescription: string | null;
