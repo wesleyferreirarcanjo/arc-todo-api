@@ -1,4 +1,5 @@
 import { VerificationPolicy, PolicyChange } from './verification-policy';
+import type { UpgradeSelection } from '../tasks/verification-preview';
 import { Schedules } from './schedules';
 import type { Reply } from './exceptions';
 import { Command, View } from './control';
@@ -49,6 +50,12 @@ export class QaRunsController {
   @Header('Cache-Control', 'private, no-store')
   verificationBoard(@Param('projectId', ParseUUIDPipe) project: string, @Req() req: User) {
     return this.verification.board(project, req.user.id);
+  }
+
+  @Post('verification/preview')
+  @Header('Cache-Control', 'private, no-store')
+  previewUpgrade(@Param('projectId', ParseUUIDPipe) project: string, @Req() req: User, @Body() input: UpgradeSelection) {
+    return this.verification.previewUpgrade(project, req.user.id, input);
   }
 
   @Get('verification/:taskId')

@@ -7,6 +7,7 @@ import { ProjectAccessService } from '../projects/project-access.service';
 import { EligibilitySnapshot, evaluateEligibility } from '../tasks/verification-eligibility';
 import { parkVerification } from './control';
 import { taskVerification } from '../tasks/verification-plan';
+import { previewUpgrade, UpgradeScope, UpgradeSelection } from '../tasks/verification-preview';
 import type { ShadowBinding, ShadowScope } from './shadow';
 import { QaEnvironment } from './environment.entity';
 import { QaRun } from './qa-run.entity';
@@ -21,6 +22,8 @@ const classic: Policy = { mode: 'classic', stopped: false, epoch: 0 };
 // Only a server-owned inventory may supply these facts. No provider until enrollment.
 // Re-read membership, ownership, activity, plan and grants on every invocation.
 export abstract class VerificationInventory {
+  upgradeOwner?(tx: EntityManager, projectId: string, userId: string): Promise<boolean>;
+  upgradeScope?(tx: EntityManager, projectId: string, userId: string): Promise<UpgradeScope | null>;
   abstract read(tx: EntityManager, projectId: string, userId: string, taskId: string): Promise<{
     snapshot: EligibilitySnapshot;
     version: string;
@@ -102,7 +105,20 @@ export class VerificationPolicy {
       await tx.countBy(QaRun, {
         projectId, active: true, state: JsonContains({ verification: { epoch: policy.epoch } }),
       });
-    return { ...policy, affectedRunCount, available: !!this.inventory };
+    return { ...policy, affectedRunCount, available: !!this.inventory,
+      ...(this.inventory?.upgradeScope && await this.inventory.upgradeOwner?.(tx, projectId, userId) === true &&
+        { canPreviewUpgrade: true }) };
+  }
+
+  async previewUpgrade(projectId: string, userId: string, input: UpgradeSelection) {
+    await this.access.assertProjectAccess(userId, projectId);
+    return this.db.transaction('SERIALIZABLE', async tx => {
+      const policy = await this.project(tx, projectId);
+      if (!this.inventory?.upgradeScope || await this.inventory.upgradeOwner?.(tx, projectId, userId) !== true)
+        throw new ForbiddenException();
+      const scope = await this.inventory.upgradeScope(tx, projectId, userId);
+      return previewUpgrade(tx, scope, projectId, userId, policy.epoch, input);
+    });
   }
 
   async verificationCapabilities(projectId: string, userId: string, taskId: string) {
