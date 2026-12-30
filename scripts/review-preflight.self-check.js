@@ -7,8 +7,8 @@ const { FixtureLedger } = require('../dist/qa-runs/fixture-ledger.entity');
 const { QaSetup } = require('../dist/qa-runs/setup');
 const { QaPolicy } = require('../dist/qa-runs/policy');
 
-async function check(db, exercise) {
-  const projectId = randomUUID(), userId = randomUUID(), workflowId = randomUUID();
+async function check(db, exercise, owner) {
+  const projectId = owner?.projectId ?? randomUUID(), userId = owner?.userId ?? randomUUID(), workflowId = randomUUID();
   const origin = 'https://inbox.test', persona = 'tester', environment = randomUUID();
   const build = 'a'.repeat(40), fixtureRevision = '1', expiresAt = Date.now() + 60000;
   process.env.QA_SECRET_INBOX = randomUUID();
@@ -18,9 +18,9 @@ async function check(db, exercise) {
   const revision = { id: randomUUID(), workflowId, projectId, draft: {
     environmentRef: environment, setupRef: 'inbox', personaRefs: [persona],
     steps: [{ id: 'priority', action: 'manual', checkpoint: 'manual' }] } };
-  async function launch(profile = 'small') {
+  async function launch(profile = 'small', point) {
     const runId = randomUUID(), branchId = randomUUID(), leaseId = randomUUID();
-    const decisionId = randomUUID(), fingerprint = randomUUID();
+    const decisionId = point?.decisionId ?? randomUUID(), fingerprint = point?.fingerprint ?? randomUUID();
     const binding = { version: 1, decisionId, fingerprint, checkpoint: { persona, environment, workflowId,
       revisionId: revision.id, branchId: 'main', build, fixtureRevision, stepId: 'priority', expectedState: 'inbox' } };
     const isolated = { origin, profile, maxRecords: 4, seed: 42, role: 'agent', permissions: ['read'],
@@ -121,9 +121,9 @@ async function check(db, exercise) {
   assert.deepEqual(await start(a), one);
 }
 
-module.exports = exercise => withCluster(async options => {
+module.exports = (exercise, owner) => withCluster(async options => {
   const db = await new DataSource({ ...options, entities: [QaRun, FixtureLedger,
     require('../dist/qa-runs/finding.entity').QaFinding], synchronize: true }).initialize();
-  try { await check(db, exercise); } finally { await db.destroy(); }
+  try { await check(db, exercise, owner); } finally { await db.destroy(); }
 });
 if (require.main === module) module.exports().catch(error => { console.error(error); process.exitCode = 1; });

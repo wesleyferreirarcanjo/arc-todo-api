@@ -12,10 +12,10 @@ const { ReviewInboxController } = require('../dist/qa-runs/qa-runs.controller');
 assert.equal(Reflect.getMetadata('controllers', QaRunsModule).includes(ReviewInboxController),
   process.env.ARC_QA_VERIFICATION === 'on');
 
-async function check(db) {
+async function check(db, exercise) {
   const userId = uuid();
   await db.query('INSERT INTO users VALUES ($1)', [userId]);
-  const records = [await fixture(db, userId, 'alpha'), await fixture(db, userId, 'beta')];
+  const records = [await fixture(db, userId, 'alpha'), ...(exercise ? [] : [await fixture(db, userId, 'beta')])];
   const scope = records.map(({ projectId, taskId }) => ({ projectId, taskId }));
   const inventory = { reviewScope: async () => [...scope, scope[0]],
     read: async (_, projectId, actor, taskId) => {
@@ -27,6 +27,7 @@ async function check(db) {
   const list = (offset, limit) => new ReviewInbox(db, inventory).list(userId, offset, limit);
   const act = (page, item, action, position) => new ReviewInbox(db, inventory).change(userId,
     { expectedVersion: page.version, ...item, action, position });
+  if (exercise) return exercise({ db, userId, list, act, row: records[0] });
   const page = await list();
   await assert.rejects(new ReviewInbox(db).list(userId), { status: 403 });
   assert.equal((await new ReviewInbox(db, inventory).list(uuid())).taskCount, 0);
@@ -134,7 +135,7 @@ async function fixture(db, ownerId, acronym) {
         parentTaskId: null, producerTaskId: null, relevant: true, archivedInCycleId: null, childIds: [], isBug: false }] } };
 }
 
-withCluster(async options => {
+module.exports = exercise => withCluster(async options => {
   const db = await new DataSource({ ...options, entities: [QaEnvironment], synchronize: true }).initialize();
   try {
     await db.query(`CREATE TABLE projects(id uuid PRIMARY KEY, acronym text, verification_policy jsonb);
@@ -146,9 +147,10 @@ withCluster(async options => {
       CREATE TABLE qa_runs(project_id uuid,user_id uuid,state jsonb);
       CREATE TABLE qa_queue_items AS SELECT generate_series(1,5) AS id;`);
     await new ReviewInbox1790902142000().up(db);
-    await check(db);
+    await check(db, exercise);
     await new ReviewInbox1790902142000().down(db);
   } finally {
     await db.destroy();
   }
-}).catch(error => { console.error(error); process.exitCode = 1; });
+});
+if (require.main === module) module.exports().catch(error => { console.error(error); process.exitCode = 1; });

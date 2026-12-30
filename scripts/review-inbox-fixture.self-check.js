@@ -8,7 +8,7 @@ const { inboxDraft, inboxHref, inboxCheckpoint: pin, inboxDataset } = require('.
 const fixture = require('./review-preflight.self-check');
 
 validateDraft(inboxDraft());
-fixture(async ({ db, setup, launch, revision, env, records }) => {
+module.exports = (exercise, owner) => fixture(async ({ db, setup, launch, revision, env, records }) => {
   const origin = new URL(inboxHref).origin;
   const grant = env.grants[0];
   Object.assign(grant, { origin, accountId: pin.persona });
@@ -42,18 +42,19 @@ fixture(async ({ db, setup, launch, revision, env, records }) => {
       },
     };
   } };
-  async function begin(mode = 'observe', href = inboxHref) {
-    const start = await launch();
+  async function begin(mode = 'observe', href = inboxHref, point) {
+    const start = await launch(undefined, point);
     const run = await db.manager.findOneByOrFail(QaRun, { id: start.runId });
     const b = run.state.branches[0];
     Object.assign(b, { persona: pin.persona, stepId: revision.draft.entry, seq: 0 });
     b.lease.tabId = '7';
     Object.assign(b.isolated, { origin, role: 'member' });
     b.isolated.review.href = href;
-    Object.assign(b.isolated.review.binding, { checkpoint, mode, hints: 'hidden' });
+    Object.assign(b.isolated.review.binding, { checkpoint, mode, hints: 'hidden', answers: ['confirmed', 'issue', 'change'], evidence: ['after'] });
     await db.manager.save(run);
     return start;
   }
+  if (exercise) return exercise({ db, setup, begin, records, env, checkpoint });
   const prepare = start => setup.prepareReview(start);
   assert.equal((await prepare(await begin('observe', 'https://production.invalid/inbox'))).ready, false);
   for (override of [{ authorizedRevision: null }, { inboundOnly: false }, { disposable: false },
@@ -93,4 +94,5 @@ fixture(async ({ db, setup, launch, revision, env, records }) => {
     await prepare({ ...start, intent: 'cancel' });
     assert.equal(records.size, 0);
   }
-}).catch(error => { console.error(error); process.exitCode = 1; });
+}, owner);
+if (require.main === module) module.exports().catch(error => { console.error(error); process.exitCode = 1; });

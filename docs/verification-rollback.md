@@ -43,3 +43,11 @@ The 6.2 check without an argument runs the same three current-API scenarios with
 | Skills | `0dac074` and `ff08505` | Loaded the previous create, execute and workflow SKILL.md entry points from an archive and verified their names and absence of QA 4.1 routing. In the newer archive, `node skills/arc-todo/qa/arc-todo-workflows/references/verification-check.js` passed legacy preservation, old bundle fallback and stale pin holds. |
 
 These are local module and fixture checks. They do not authorize deployment, live pilot traffic, external writes or an agent session.
+
+## Offline Inbox review rehearsal
+
+From a built API checkout with sibling web and extension sources, run `node scripts/review-pilot.self-check.js`. For separate worktrees set `PILOT_WEB` and `PILOT_EXTENSION` to their absolute source directories. Set `PILOT_BROWSER=msedge` to use installed Edge instead of Playwright Chromium. Use only trusted local checkouts with dependencies already available. The command starts disposable PostgreSQL clusters and a fresh headless browser. Every page request is fulfilled from memory or denied. No server, enrolled project, persistent browser profile or installed extension is required.
+
+The report fingerprints the two bundled clients and each displayed decision. It checks passive delivery, priority, explicit panel opening, two scripted responses, rejection, suggestion, skip, offline retry, duplicate delivery, stale inputs, cleanup and exact task and Classic queue restoration. It reuses the current API rollback scenarios above. The board and runner use separate disposable databases linked by the selected actor, project and decision identifiers. The pilot supplies the draft binding, private browser transport, launcher and synthetic Inbox DOM. It does not verify a published binding, release compatibility with an older client or native panel installation.
+
+A successful run still reports **HOLD**. The automated Settings click cannot establish discoverability. Human assessment of priority and unaided discovery, approved evidence, real grants, installed client compatibility and a separate release decision remain outstanding.

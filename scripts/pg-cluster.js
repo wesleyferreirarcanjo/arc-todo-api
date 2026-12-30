@@ -1,7 +1,9 @@
 // Boots a throwaway local PostgreSQL cluster and passes TypeORM connection options to fn.
 // Windows uses the newest Program Files install; elsewhere initdb/pg_ctl come from PATH.
 const { execFileSync } = require('node:child_process');
-const { randomInt, randomUUID } = require('node:crypto');
+const { randomUUID } = require('node:crypto');
+const { createServer } = require('node:net');
+const { once } = require('node:events');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -27,9 +29,14 @@ exports.withCluster = async function withCluster(fn) {
   const password = randomUUID();
   const pwFile = path.join(root, 'password');
   fs.writeFileSync(pwFile, password, { mode: 0o600 });
-  const port = randomInt(49152, 65535);
   try {
     pg('initdb', '-U', 'postgres', '-A', 'scram-sha-256', '--pwfile', pwFile, '-E', 'UTF8', '--no-locale');
+    // Let the OS avoid ports reserved by Windows or occupied by other parallel pilots.
+    const probe = createServer().listen(0, '127.0.0.1');
+    await once(probe, 'listening');
+    const { port } = probe.address();
+    probe.close();
+    await once(probe, 'close');
     pg('pg_ctl', '-l', path.join(root, 'log'), '-o', '-h 127.0.0.1 -p ' + port, '-w', 'start');
     try {
       return await fn({
