@@ -14,6 +14,7 @@ import {
 } from '../common/utils/acronym.util';
 import { appError } from '../errors/app-errors';
 import { ProjectAccessService } from '../projects/project-access.service';
+import { assistedEnabled } from '../projects/assisted-project';
 import { Project } from '../projects/project.entity';
 import { ProjectsService } from '../projects/projects.service';
 import { MinioStorageService } from '../storage/minio-storage.service';
@@ -119,6 +120,7 @@ export interface TaskWithContextResponse extends TaskResponse {
     organizationId: string;
     color: string;
     acronym: string;
+    assistedEnabled: boolean;
   };
   organization: {
     id: string;
@@ -264,6 +266,7 @@ export class TasksService {
         organizationId: task.project.organizationId,
         color: task.project.color,
         acronym: task.project.acronym,
+        assistedEnabled: assistedEnabled(task.project),
       },
       organization: {
         id: task.project.organization.id,

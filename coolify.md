@@ -87,6 +87,18 @@ Secrets are stored in Coolify only. Do not commit real values.
 | `VAPID_PRIVATE_KEY` | Web Push VAPID private key *(redacted — Coolify secret; never expose to web)* |
 | `VAPID_SUBJECT` | VAPID contact URI, e.g. `mailto:wesleyferreirarcanjo@gmail.com` |
 
+## Manual Assisted view
+
+Set `ASSISTED_PROJECT_IDS` on the API runtime only. The owner approved these 15 project UUIDs on 2026-12-30. The list is explicit because projects have no active flag. New projects stay in Classic until approved. An empty list or any invalid UUID disables the view. FotoEntrega and Arjus are excluded by ID, acronym and normalized name even if listed.
+
+```dotenv
+ASSISTED_PROJECT_IDS=19ddb729-90ce-4d00-8374-7e15745cb39e,c9753c83-f6c4-47c6-bb1b-f9eee9503696,a1cac695-53f2-47c3-9b27-002e6e9d9063,95969c36-922e-4f3c-9769-b589a96dd2ea,82417f25-f317-4fca-9c98-ee35a359d141,053c992e-75ce-4588-b557-3a3e66e8eeb9,302b2bb6-1608-406d-ba08-2f3f17a19567,599c25d5-c8ea-4435-abd9-e511ed39609b,d576e04d-f683-4b88-a374-0aab28a4be10,81eb86a9-2b69-401f-8a5a-a08c5d10e9c2,8c96623f-8c45-4021-ba7f-3653210f2034,bc7d3850-8aab-47ca-8ee8-c26c3b9dac5d,a97fe26b-ee4a-430b-be34-58014a354047,ea8b856d-2518-4289-8c09-2067281367a2,aa5f1eb3-c368-4e8a-b2c4-905d19f79035
+```
+
+Keep `ARC_QA_VERIFICATION=off` and use `ARC_SKIP_TASK_BOOT_SWEEP=1` during the release and rollback. Redeploy API replicas, check Coolify health and `GET /health`, then inspect `assistedEnabled` on authenticated `GET /organizations/:orgId/projects` without querying any tasks. Only approved projects should return true. The web app separately checks individual cards. This view grants no engine access and writes no data. See the [engine release hold](docs/verification-rollout.md).
+
+To roll back, clear `ASSISTED_PROJECT_IDS`, redeploy all API replicas and repeat the same checks. Confirm every project reports false and reload the web app for Classic. No database reversal is needed.
+
 ## Optional Clef checkpoints
 
 Leave `QA_CLEF_FREE_ACCOUNTS` unset until release approval, encrypted transfer and free-only eligibility are all confirmed. The API ignores legacy `QA_CLEF_ACCOUNT_ID` and `QA_CLEF_TOKEN`. Remove both before rollout so reverting the image cannot restore a fallback.

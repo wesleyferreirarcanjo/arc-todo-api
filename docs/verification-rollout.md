@@ -1,5 +1,7 @@
 # One-board verification rehearsal
 
+This HOLD covers the verification engine, persisted plans, enrollment and automated decisions. The separately approved [manual Assisted view](../coolify.md#manual-assisted-view) reads existing task data. Its project flag cannot enable rehearsal routes, supply evidence or change the Classic engine policy.
+
 **Live decision — HOLD.** The pinned [7.1 evidence](verification-pilot.json) compared a working and a broken synthetic case. Both agreed with their scripted reference, with zero false passes, false failures, disagreements or untested cases. Capacity stopped after one sample. Volume remains inconclusive. Human judgments, actual labor savings, installed clients and live inventory remain unverified. The report permits only this isolated rehearsal. No deployed provider, production test, activation, cleanup, installation or global switch is part of this procedure.
 
 ## Reproduce locally
