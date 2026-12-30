@@ -1,4 +1,9 @@
 import { isUUID } from 'class-validator';
+import { isDeepStrictEqual } from 'node:util';
+import { only, requireInput } from '../generation/plan';
+import type { ProductIdeas } from '../tasks/product-ideas';
+import type { QaEnvironments } from './qa-permissions.module';
+import { QaFinding } from './finding.entity';
 import type { ReviewBinding } from '../tasks/verification-plan';
 import { VerificationPolicy } from './verification-policy';
 import { matchesReview, requestHuman, ReviewReply } from './exceptions';
@@ -282,7 +287,7 @@ export function currentHandoff(run: QaRun, token: string, userId: string) {
   const handoff = branch?.reviewHandoff;
   const review = branch?.isolated?.review;
   if (!run.active || branches.length !== 1 || !review || !handoff || !branch.lease ||
-      branch.status !== 'stopped' || control?.paused || control?.takeover ||
+      branch.status !== 'stopped' || branch.reviewReceipt || control?.paused || control?.takeover || control?.queued ||
       handoff.token !== token || run.id !== handoff.runId || run.userId !== userId ||
       handoff.userId !== userId || run.projectId !== handoff.projectId ||
       branch.id !== handoff.branchId || branch.seq !== handoff.seq || branch.stepId !== handoff.stepId ||
@@ -294,4 +299,106 @@ export function currentHandoff(run: QaRun, token: string, userId: string) {
       !(Math.min(handoff.expiresAt, review.expiresAt, branch.lease.until) > Date.now()) ||
       !reviewAttempt(review.binding, { ...handoff, branchId: handoff.checkpointBranchId })) return null;
   return handoff;
+}
+
+type ReviewResponse = {
+  result: ReviewReply['result'] | 'help' | 'pause' | 'skip';
+  assisted: boolean;
+  note?: string;
+  element?: string;
+  evidence?: ReviewReply['evidence'];
+};
+export type ReviewReceipt = {
+  id: string; userId: string; at: number; stepId: string; attempt: ReviewReply['attempt'];
+  disposition: 'approved' | 'rejected' | 'suggested' | 'pause' | 'skip';
+  response: ReviewResponse; assisted: boolean; followUp?: string; blockers: string[];
+};
+
+// Private capability for a disposable launcher. Authorization reads the current
+// masked references and capture permissions independently of the submitted draft.
+export function createReviewResponder(db: DataSource, environments: Pick<QaEnvironments, 'resolve'>, scope: {
+  projectId: string; userId: string; runId: string; ideas?: ProductIdeas; map?: string;
+  authorize: (handoff: ReviewHandoff) => Promise<{
+    expiresAt: number; evidence?: ReviewReply['evidence']; elements?: string[]; machineBlockers?: string[];
+  }>;
+}) {
+  const { projectId, userId, runId } = scope;
+  return async (handoff: ReviewHandoff, response: ReviewResponse) => {
+    const h = structuredClone(handoff);
+    const answer = structuredClone(response);
+    only(answer, ['result', 'assisted', 'note', 'element', 'evidence']);
+    const { result, note, element, evidence } = answer;
+    requireInput(typeof answer.assisted === 'boolean' && h.runId === runId &&
+      h.userId === userId && h.projectId === projectId);
+    if (result === 'change' || result === 'issue') {
+      requireInput(typeof note === 'string' && note.trim() && note.length <= 1500 &&
+        !/[:][/][/]|@|bearer\s|(?:authorization|cookie|senha|password|secret|token|api[_ -]?key)\s*["']?\s*[:=]|(?:sk-|ghp_|eyJ)[\w.-]{12,}|[a-z\d_+-]{40,}/i.test(note));
+    } else requireInput(note === undefined);
+    if (result !== 'issue') requireInput(element === undefined && evidence === undefined);
+    return db.transaction(async tx => {
+      const run = await tx.findOneOrFail(QaRun, {
+        where: { id: runId, projectId, userId }, lock: { mode: 'pessimistic_write' },
+      });
+      const [branch] = run.state.branches;
+      requireInput(isDeepStrictEqual(branch?.reviewHandoff, h));
+      const live = await environments.resolve(projectId, userId, h.environment);
+      if (branch.reviewReceipt) {
+        requireInput(isDeepStrictEqual(branch.reviewReceipt.response, answer));
+        return branch.reviewReceipt;
+      }
+      requireInput(branch.reviewStarted && currentHandoff(run, h.token, userId));
+      const binding = branch.isolated!.review!.binding;
+      const origin = new URL(h.href).origin;
+      requireInput([live, run.state.environment].every(env => env.kind === 'test' && env.projectId === projectId &&
+        env.id === h.environment && env.deployedBuild === h.build && env.origins.includes(origin) &&
+        env.grants.some(g => g.workflowId === h.workflowId && g.accountId === h.persona &&
+          g.origin === origin && g.operations.includes('navigate'))));
+      const grant = await scope.authorize(structuredClone(h));
+      requireInput(grant.expiresAt > Date.now() && currentHandoff(run, h.token, userId));
+      if (result === 'help') {
+        requireInput(answer.assisted);
+        branch.reviewAssisted = true;
+        await tx.save(run);
+        return;
+      }
+      requireInput(result === 'pause' || result === 'skip' || binding.answers.includes(result));
+      if (element !== undefined || evidence !== undefined) requireInput(run.state.evidencePolicy?.mode !== 'off');
+      if (element !== undefined) requireInput(typeof element === 'string' &&
+        /^(button|a|input|select|textarea|label|img|heading|section|p|div):[1-9]\d{0,4}$/.test(element) &&
+        grant.elements?.includes(element));
+      if (evidence !== undefined) {
+        only(evidence, ['before', 'after']);
+        for (const key of ['before', 'after'] as const) {
+          if (key in evidence) requireInput(binding.evidence.includes(key) &&
+            isUUID(evidence[key]) && evidence[key] === grant.evidence?.[key]);
+        }
+      }
+      const attempt = reviewAttempt(binding, { ...h, branchId: h.checkpointBranchId })!;
+      const blockers = [...(grant.machineBlockers ?? ['machine-unverified'])];
+      if (result !== 'confirmed') blockers.push(result === 'issue' ? 'change-required' : 'human-review');
+      if (binding.evidence.some(key => run.state.evidencePolicy?.mode === 'off' || !isUUID(grant.evidence?.[key]) ||
+          (result === 'issue' && !evidence?.[key]))) blockers.push('missing-evidence');
+      const receipt: ReviewReceipt = {
+        id: randomUUID(), userId, at: Date.now(), stepId: h.stepId, attempt,
+        disposition: result === 'confirmed' ? 'approved' : result === 'change' ? 'suggested' :
+          result === 'issue' ? 'rejected' : result,
+        response: answer, assisted: !!branch.reviewAssisted || answer.assisted, blockers,
+      };
+      if (result === 'issue') {
+        receipt.followUp = randomUUID();
+        await tx.insert(QaFinding, { findingId: receipt.followUp, runId, status: 'deferred',
+          audit: { userId, projectId, branchId: branch.id, decision: 'defer', routingReason: 'human-review' } });
+      } else if (result === 'change') {
+        requireInput(scope.ideas && scope.map);
+        receipt.followUp = randomUUID();
+        await scope.ideas.saveReview(tx, projectId, scope.map, userId, {
+          id: receipt.followUp, note: note!, runId, decisionId: h.decisionId, screen: h.stepId, role: h.persona,
+        });
+      }
+      requireInput(grant.expiresAt > Date.now() && currentHandoff(run, h.token, userId));
+      branch.reviewReceipt = receipt;
+      await tx.save(run);
+      return receipt;
+    });
+  };
 }

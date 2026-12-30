@@ -40,6 +40,15 @@ export class ProductIdeas {
     return { ...scope, epoch };
   }
 
+  // The isolated launcher supplies the product. Review ideas have no tour chapter.
+  async saveReview(tx: EntityManager, project: string, map: string, owner: string,
+    draft: { id: string; note: string; decisionId: string; runId: string; screen: string; role: string }) {
+    requireInput(draft.note.trim() && !sensitive.test(draft.note));
+    await this.access(tx, project, map, owner, true);
+    await tx.query(`INSERT INTO product_ideas(project_id,map_id,owner_id,id,draft)
+      VALUES ($1,$2,$3,$4,$5)`, [project,map,owner,draft.id,draft]);
+  }
+
   @Get()
   @Header('Cache-Control', 'private, no-store')
   list(@Param('projectId', ParseUUIDPipe) project: string, @Param('map') map: string, @Req() req: Request) {

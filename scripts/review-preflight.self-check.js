@@ -122,7 +122,8 @@ async function check(db, exercise) {
 }
 
 module.exports = exercise => withCluster(async options => {
-  const db = await new DataSource({ ...options, entities: [QaRun, FixtureLedger], synchronize: true }).initialize();
+  const db = await new DataSource({ ...options, entities: [QaRun, FixtureLedger,
+    require('../dist/qa-runs/finding.entity').QaFinding], synchronize: true }).initialize();
   try { await check(db, exercise); } finally { await db.destroy(); }
 });
 if (require.main === module) module.exports().catch(error => { console.error(error); process.exitCode = 1; });

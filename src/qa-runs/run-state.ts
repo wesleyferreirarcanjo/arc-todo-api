@@ -84,6 +84,8 @@ export type Branch = {
   // Installed only by a trusted, isolated fixture launcher.
   isolated?: import('./setup').FixtureProfile;
   reviewStarted?: boolean;
+  reviewAssisted?: boolean;
+  reviewReceipt?: import('./decisions').ReviewReceipt;
   reviewHandoff?: import('./decisions').ReviewHandoff;
   verdict?: Verdict;
   viewport?: Viewport;

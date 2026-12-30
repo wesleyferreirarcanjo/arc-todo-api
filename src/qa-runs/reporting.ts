@@ -163,14 +163,21 @@ export class Reporting {
     const { run, org } = await this.owner(projectId, userId, runId);
     const { revision, branches, environment, options } = run.state;
     const branch = branches.find((b) =>
+      (b.reviewReceipt?.disposition === 'rejected' && b.reviewReceipt.followUp === findingId) ||
       b.attempts.some((a) => a.diagnosis?.findingId === findingId),
     );
-    const a = branch?.attempts.find((item) => item.diagnosis?.findingId === findingId);
+    const human = branch?.reviewReceipt?.followUp === findingId ? branch.reviewReceipt : undefined;
+    // Project an explicit report into the existing evidence path without rewriting machine history.
+    const a: Attempt | undefined = human ? {
+      seq: human.attempt.seq, stepId: human.stepId, action: 'manual', at: human.at, worker: human.userId,
+      result: 'rejected', diagnosis: { findingId, classification: 'product', reason: human.response.note!,
+        evidenceRef: human.response.evidence?.after ?? human.response.evidence?.before },
+    } : branch?.attempts.find((item) => item.diagnosis?.findingId === findingId);
     const d = a?.diagnosis;
     if (!branch || !a || !d) throw new NotFoundException();
     const step = revision?.draft.steps.find((s) => s.id === a.stepId);
     const path = branch.attempts
-      .slice(0, branch.attempts.indexOf(a) + 1)
+      .slice(0, human ? branch.attempts.length : branch.attempts.indexOf(a) + 1)
       .map((t) => t.stepId)
       .filter((s, i, p) => i === 0 || s !== p[i - 1]);
     // Branch UUIDs are per run. Use the pinned path and persona across runs.
@@ -217,7 +224,7 @@ export class Reporting {
               threshold: decision === 'auto' ? threshold : undefined,
               comparison: a.comparison,
               branchId: branch.id,
-              sourceBinding: options.sourceBinding,
+              sourceBinding: options?.sourceBinding,
               classification: d.classification,
               reason: d.reason,
             },
@@ -239,7 +246,7 @@ export class Reporting {
         !destinationProjectId ||
         !revision ||
         !step ||
-        branch.status !== 'failed' ||
+        (human ? decision !== 'report' || human.blockers.includes('missing-evidence') : branch.status !== 'failed') ||
         !['product', 'workflow', 'improvement'].includes(d.classification) ||
         !isUUID(d.evidenceRef)
       )
