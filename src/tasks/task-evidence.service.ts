@@ -5,6 +5,7 @@ import {
 import { ModuleRef } from '@nestjs/core';
 import { DesignAuditService } from '../generation/design-audit.service';
 import { ConfigService } from '@nestjs/config';
+import { retentionDays } from './retention-days';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Response } from 'express';
 import { LessThan, Repository } from 'typeorm';
@@ -23,7 +24,6 @@ import { TaskEvidence } from './task-evidence.entity';
 import { TasksService } from './tasks.service';
 
 const ALLOWED_MIME_PREFIXES = ['image/', 'video/'];
-const DEFAULT_EVIDENCE_RETENTION_DAYS = 30;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 export interface TaskEvidenceResponse {
@@ -68,15 +68,7 @@ export class TaskEvidenceService {
   ) {}
 
   getRetentionDays(): number {
-    const raw = this.configService.get<string>(
-      'EVIDENCE_RETENTION_DAYS',
-      String(DEFAULT_EVIDENCE_RETENTION_DAYS),
-    );
-    const parsed = Number.parseInt(raw, 10);
-    if (Number.isNaN(parsed) || parsed < 0) {
-      return DEFAULT_EVIDENCE_RETENTION_DAYS;
-    }
-    return parsed;
+    return retentionDays(this.configService);
   }
 
   async getEvidenceUsage(): Promise<EvidenceStorageUsage> {

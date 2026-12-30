@@ -3,12 +3,15 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  ForbiddenException,
 } from '@nestjs/common';
 import { isUUID } from 'class-validator';
 import { randomUUID } from 'node:crypto';
 import { DataSource, EntityManager } from 'typeorm';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { recordingDraft } from './import';
+import { isDeepStrictEqual } from 'node:util';
+import { portableDraft, readTests } from './test-manifest';
 import { WorkflowRevisions } from './revisions';
 import { parseTestEnvironment, type TestEnvironmentInput } from './test-environment';
 
@@ -88,6 +91,60 @@ export class WorkflowsService {
     private readonly access: ProjectAccessService,
     private readonly revisions: WorkflowRevisions,
   ) {}
+
+  async discoverTests(project: string, commit: string, user: string) {
+    await this.access.assertProjectAccess(user, project);
+    const tests = await readTests(this.revisions.repositories, project, commit);
+    return tests.map(({ journeyId, draft }) => ({ journeyId, intent: draft.journey }));
+  }
+
+  async previewTest(project: string, workflowId: string, revision: number, user: string) {
+    await this.access.assertProjectAccess(user, project);
+    if ((await this.revisions.repositories?.approved(project))?.projectId !== project)
+      throw new ForbiddenException('No approved test repository');
+    const row = await this.revisions.getRevision(project, workflowId, revision, user);
+    return { version: 1, projectId: project, workflowId, revision, draft: portableDraft(row.draft) };
+  }
+
+  async importTest(project: string, commit: string, journeyId: string, user: string) {
+    await this.revisions.assertOwner(user);
+    return this.pinnedTest(project, commit, journeyId, user, true);
+  }
+
+  async resolveTest(project: string, commit: string, journeyId: string, user: string) {
+    return this.pinnedTest(project, commit, journeyId, user, false);
+  }
+
+  private async pinnedTest(project: string, commit: string, journeyId: string, user: string, save: boolean) {
+    await this.access.assertProjectAccess(user, project);
+    const tests = await readTests(this.revisions.repositories, project, commit);
+    const test = tests.find(t => t.journeyId === journeyId);
+    if (!test) throw new NotFoundException('Unknown test journey');
+    const { workflowId, draft, repository, dependencies } = test;
+    const revision = await this.db.transaction(async manager => {
+      // Serialize retries, including the first insert where no workflow row exists yet.
+      await manager.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [workflowId]);
+      const prefix = 'git-test:' + workflowId + ':';
+      const rows: { revision: number; source: string }[] = await manager.query(
+        `SELECT r.revision,r.draft->>'provenance' AS source
+         FROM workflow_revisions r WHERE workflow_id=$1 ORDER BY revision DESC`, [workflowId]);
+      if (rows.some(row => !row.source?.startsWith(prefix)))
+        throw new ConflictException('Local workflow draft conflicts with Git test');
+      const prior = rows.find(row => row.source.startsWith(prefix + commit + ':'));
+      if (prior) {
+        const linked = await manager.query(
+          'SELECT 1 FROM workflow_projects WHERE project_id=$1 AND workflow_id=$2', [project, workflowId]);
+        if (!linked.length) throw new NotFoundException('Test workflow is not linked');
+        const row = await manager.findOneByOrFail(WorkflowRevision, { workflowId, revision: prior.revision });
+        if (!isDeepStrictEqual(row.draft, draft)) throw new ConflictException('Inconsistent test import');
+        row.projectId = project;
+        return row;
+      }
+      if (!save) throw new NotFoundException('Test commit not imported');
+      return this.revisions.write(manager, project, workflowId, rows[0]?.revision ?? 0, draft, user, true);
+    });
+    return { revision, dependencies, repository, commit, journeyId };
+  }
 
   async listWorkflows(
     projectId: string,
@@ -382,6 +439,7 @@ export class WorkflowsService {
   async publish(userId: string, projectId: string, workflowId: string, revision: unknown) {
     await this.revisions.assertOwner(userId);
     const row = await this.revisions.getRevision(projectId, workflowId, Number(revision), userId);
+    await this.revisions.verifyPin(projectId, row);
     const [run] = await this.db.query(
       `SELECT NOT active AND jsonb_array_length(state->'branches') > 0 AND NOT EXISTS (
          SELECT 1 FROM jsonb_array_elements(state->'branches') b

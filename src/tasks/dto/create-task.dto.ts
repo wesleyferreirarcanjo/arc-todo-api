@@ -1,5 +1,7 @@
 import {
+  IsArray,
   IsDateString,
+  IsIn,
   IsEnum,
   IsNotEmpty,
   IsObject,
@@ -30,6 +32,14 @@ export class CreateTaskDto {
   @IsOptional()
   @IsString()
   testDescription?: string;
+
+  @ValidateIf((_, value) => value !== undefined)
+  @IsIn([1])
+  verificationPlanVersion?: 1;
+
+  @ValidateIf((_, value) => value !== undefined)
+  @IsArray()
+  verificationOutcomes?: import('../verification-plan').AcceptanceOutcome[];
 
   @IsOptional()
   @IsEnum(TaskStatus)

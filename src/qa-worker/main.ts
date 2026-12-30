@@ -27,6 +27,7 @@ export async function run(
       headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
       body: JSON.stringify({ worker, ...body }),
     });
+    if (response.status === 409 && path.endsWith('/verification')) return false;
     if (response.status === 409 && path.endsWith('/advance')) return { status: 'stopped' };
     if (!response.ok) throw Error('Runner rejected request');
     const data = await response.text();
@@ -48,6 +49,7 @@ export async function run(
       const claim: Claim | null = await post('claim', {
         capabilities: [
           'remote',
+          'verification-v1',
           'viewports',
           ...Array.from(sessions.values(), (item) => 'tab:' + item.session.tabId),
           'offline',
@@ -62,6 +64,7 @@ export async function run(
       const { runId, branchId, seq, leaseId, environment, step } = claim;
       if (!/^[a-zA-Z0-9-]+$/.test(runId)) throw Error('Invalid run');
       const scope = { branchId, expectedSeq: seq, leaseId };
+      const valid = async () => !claim.verification || await post(runId + '/verification', scope) === true;
       const key = JSON.stringify([runId, branchId]);
       const matches = recipes.filter(
         (r) =>
@@ -109,7 +112,7 @@ export async function run(
         Number.isFinite(claim.until) &&
         environment.kind === 'test' &&
         ['offline', 'assisted'].includes(claim.mode) &&
-        Date.now() < claim.until
+        Date.now() < claim.until && await valid()
       ) {
         if (step.action === 'reset' && !session && sessions.size < 2) {
           session = await browser(claim.viewport);
@@ -147,6 +150,7 @@ export async function run(
             directory,
             undefined,
             async () => publish(post, session!, claim, recipe.steps[step.id]),
+            valid,
           );
         }
       }

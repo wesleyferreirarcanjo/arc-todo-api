@@ -47,6 +47,7 @@ type Options = {
   sourceBinding?: string;
 };
 export type Start = Options & {
+  verification?: import('./verification-policy').Verification;
   viewportPlan?: ViewportPlan;
   projectId: string;
   userId: string;
@@ -80,6 +81,8 @@ export type Observation = {
   equivalentProofRef?: string;
 };
 export type Branch = {
+  // Installed only by a trusted, isolated fixture launcher.
+  isolated?: import('./setup').FixtureProfile;
   verdict?: Verdict;
   viewport?: Viewport;
   candidate?: Candidate;
@@ -115,6 +118,7 @@ export type Branch = {
     id: string;
     until: number;
     refused?: boolean;
+    writePermitted?: boolean;
     capture?: { origin: string; operation: Operation };
     manual?: boolean;
     tabId?: string;
@@ -142,6 +146,7 @@ export type Branch = {
   approvals: { seq: number; userId: string; at: number }[];
 };
 export type RunState = {
+  verification?: import('./verification-policy').Verification;
   evidencePolicy?: EvidencePolicy;
   viewportPlan?: Matrix;
   replay?: Candidate;

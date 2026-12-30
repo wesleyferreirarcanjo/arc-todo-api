@@ -4,8 +4,11 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { isUUID } from 'class-validator';
+import { TestRepositories } from './import';
+import { isDeepStrictEqual } from 'node:util';
 import { DataSource, EntityManager } from 'typeorm';
 import { ProjectAccessService } from '../projects/project-access.service';
 import {
@@ -220,6 +223,7 @@ export class WorkflowRevisions {
   constructor(
     private readonly db: DataSource,
     private readonly access: ProjectAccessService,
+    @Optional() readonly repositories?: TestRepositories,
   ) {}
 
   /** Fails closed: exactly one admin carries the owner SSO association and it is this user. */
@@ -275,6 +279,7 @@ export class WorkflowRevisions {
     baseRevision: number,
     draft: WorkflowDraft,
     userId: string,
+    gitImport = false,
   ) {
     requireValid(
       isUUID(workflowId) &&
@@ -282,6 +287,15 @@ export class WorkflowRevisions {
         baseRevision >= 0,
     );
     validateDraft(draft);
+    if (!gitImport) {
+      if (draft.provenance.startsWith('git-test:'))
+        throw new BadRequestException('Reserved Git provenance');
+      if (baseRevision) {
+        const previous = await manager.findOneBy(WorkflowRevision, { workflowId, revision: baseRevision });
+        if (previous?.draft.provenance.startsWith('git-test:'))
+          throw new ConflictException('Edit the enrolled test in Git');
+      }
+    }
     const created: unknown[] = baseRevision
       ? []
       : await manager.query(
@@ -358,6 +372,15 @@ export class WorkflowRevisions {
     return row;
   }
 
+  async verifyPin(project: string, row: WorkflowRevision) {
+    if (!row.draft.provenance.startsWith('git-test:')) return;
+    const { readTests } = await import('./test-manifest');
+    const commit = row.draft.provenance.split(':')[2];
+    const tests = await readTests(this.repositories, project, commit);
+    if (!tests.some(test => test.workflowId === row.workflowId && isDeepStrictEqual(test.draft, row.draft)))
+      throw new ConflictException('Inconsistent test import');
+  }
+
   /** Revisions runnable in a project: only workflows linked to it. */
   async resolve(projectId: string, userId: string, refs: string[] | 'all') {
     await this.access.assertProjectAccess(userId, projectId);
@@ -370,8 +393,10 @@ export class WorkflowRevisions {
         'p.workflowId=r.workflowId AND p.projectId=:projectId',
         { projectId },
       );
-    const inProject = (rows: WorkflowRevision[]) =>
-      rows.map((row) => Object.assign(row, { projectId }));
+    const inProject = async (rows: WorkflowRevision[]) => {
+      for (const row of rows) await this.verifyPin(projectId, row);
+      return rows.map((row) => Object.assign(row, { projectId }));
+    };
     if (refs === 'all')
       return inProject(
         await scoped
@@ -397,7 +422,7 @@ export class WorkflowRevisions {
       rows.some((row) => row.draft.provenance.startsWith('extension-review:'))
     )
       throw new BadRequestException('Review imported workflows before running');
-    const byId = new Map(inProject(rows).map((row) => [row.id, row]));
+    const byId = new Map((await inProject(rows)).map((row) => [row.id, row]));
     return refs.map((id) => byId.get(id)!);
   }
 }

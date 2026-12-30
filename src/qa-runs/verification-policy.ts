@@ -1,0 +1,125 @@
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Optional } from '@nestjs/common';
+import { isUUID } from 'class-validator';
+import { isDeepStrictEqual } from 'node:util';
+import { DataSource, EntityManager, JsonContains } from 'typeorm';
+import { Project } from '../projects/project.entity';
+import { ProjectAccessService } from '../projects/project-access.service';
+import { EligibilitySnapshot, evaluateEligibility } from '../tasks/verification-eligibility';
+import { parkVerification } from './control';
+import { QaEnvironment } from './environment.entity';
+import { QaRun } from './qa-run.entity';
+
+export type Policy = { mode: 'classic' | 'assisted' | 'automated'; stopped: boolean; epoch: number };
+export type Verification = { taskId: string; epoch: number; version: string; eligibility: string };
+export type PolicyChange = Omit<Policy, 'epoch'> & {
+  requestId: string; expectedEpoch: number; taskId?: string;
+};
+const classic: Policy = { mode: 'classic', stopped: false, epoch: 0 };
+
+// Only a server-owned inventory may supply these facts. No provider until enrollment.
+// Re-read membership, ownership, activity, plan and grants on every invocation.
+export abstract class VerificationInventory {
+  abstract read(tx: EntityManager, projectId: string, userId: string, taskId: string): Promise<{
+    snapshot: EligibilitySnapshot;
+    version: string;
+    repository: string;
+    granted: boolean;
+    guidedReview: boolean;
+    planning?: import('../tasks/verification-plan').PlanImpact;
+    // Present only for a server-authorized, successful run with a verified recovery window.
+    completion?: import('../tasks/verification-journal').Completion;
+  } | null>;
+}
+
+@Injectable()
+export class VerificationPolicy {
+  constructor(
+    private db: DataSource,
+    private access: ProjectAccessService,
+    @Optional() private inventory?: VerificationInventory,
+  ) {}
+
+  private async project(tx: EntityManager, id: string, write = false) {
+    const project = await tx.findOne(Project, {
+      where: { id }, select: ['id', 'acronym', 'verificationPolicy'],
+      ...(write && { lock: { mode: 'pessimistic_write' as const } }),
+    });
+    if (!project || project.acronym.trim().toLowerCase() === 'arj') throw new ForbiddenException();
+    return project.verificationPolicy ?? classic;
+  }
+
+  private async facts(tx: EntityManager, projectId: string, userId: string, taskId: string) {
+    if (!isUUID(taskId)) return null;
+    const data = await this.inventory?.read(tx, projectId, userId, taskId);
+    if (!data || data.snapshot.project.id !== projectId || data.granted !== true ||
+        !data.version?.trim() || !data.repository?.trim()) return null;
+    const result = evaluateEligibility(data.snapshot);
+    if (!result.eligibleIds.includes(taskId)) return null;
+    return { version: data.version, eligibility: result.version, repository: data.repository,
+      guidedReview: data.guidedReview === true };
+  }
+
+  async verificationCapabilities(projectId: string, userId: string, taskId: string) {
+    await this.access.assertProjectAccess(userId, projectId);
+    const tx = this.db.manager;
+    const policy = await this.project(tx, projectId);
+    const facts = policy.mode !== 'classic' && !policy.stopped
+      ? await this.facts(tx, projectId, userId, taskId) : null;
+    return {
+      mode: facts ? policy.mode : 'classic', epoch: policy.epoch, stopped: policy.stopped,
+      version: facts?.version ?? null, repository: facts?.repository ?? null,
+      eligibility: facts?.eligibility ?? null, guidedReview: facts?.guidedReview ?? false,
+      legacyFallback: !facts, canTransition: false,
+    };
+  }
+
+  async change(projectId: string, userId: string, input: PolicyChange) {
+    await this.access.assertAdmin(userId);
+    if (!input || !isUUID(input.requestId) || typeof input.stopped !== 'boolean' ||
+        !['classic', 'assisted', 'automated'].includes(input.mode) ||
+        !Number.isSafeInteger(input.expectedEpoch)) throw new BadRequestException();
+    return this.db.transaction(async tx => {
+      const previous = await this.project(tx, projectId, true);
+      if (!Number.isSafeInteger(previous.epoch) || previous.epoch >= Number.MAX_SAFE_INTEGER)
+        throw new ConflictException('Invalid verification epoch');
+      const next = { mode: input.mode, stopped: input.stopped, epoch: input.expectedEpoch + 1 };
+      const [prior] = await tx.query(
+        'SELECT policy, actor_id FROM verification_policy_audit WHERE project_id=$1 AND request_id=$2',
+        [projectId, input.requestId]);
+      if (prior) {
+        if (prior.actor_id !== userId || !isDeepStrictEqual(prior.policy, next))
+          throw new ConflictException('Request ID already used');
+        return prior.policy as Policy;
+      }
+      if (previous.epoch !== input.expectedEpoch) throw new ConflictException('Stale verification epoch');
+      if (!next.stopped && next.mode !== 'classic' &&
+          (!input.taskId || !await this.facts(tx, projectId, userId, input.taskId)))
+        throw new ForbiddenException();
+      await tx.update(Project, projectId, { verificationPolicy: next });
+      await tx.query('INSERT INTO verification_policy_audit(project_id, request_id, actor_id, policy) VALUES ($1,$2,$3,$4)',
+        [projectId, input.requestId, userId, next]);
+      const runs = await tx.find(QaRun, {
+        where: { projectId, state: JsonContains({ verification: { epoch: previous.epoch } }) },
+        lock: { mode: 'pessimistic_write' },
+      });
+      for (const run of runs) if (parkVerification(run)) await tx.save(run);
+      return next;
+    });
+  }
+
+  async current(tx: EntityManager, run: QaRun, starting = false) {
+    const { verification: tag, environment, revision, branches, options } = run.state;
+    if (tag === undefined) return true;
+    if (!tag || !revision || environment.kind !== 'test' || options.browser !== 'remote' ||
+        options.clef || !['none', 'fresh', 'guest'].includes(revision.draft.setupRef)) return false;
+    const policy = await this.project(tx, run.projectId, starting);
+    if (policy.stopped !== false || !Number.isSafeInteger(tag.epoch) || policy.epoch !== tag.epoch || !['assisted','automated'].includes(policy.mode)) return false;
+    const facts = await this.facts(tx, run.projectId, run.userId, tag.taskId);
+    if (!facts || tag.version !== facts.version || tag.eligibility !== facts.eligibility) return false;
+    const live = await tx.findOneBy(QaEnvironment, { projectId: run.projectId, id: environment.id });
+    return live?.kind === 'test' && live.deployedBuild === environment.deployedBuild &&
+      isDeepStrictEqual(live.origins, environment.origins) && isDeepStrictEqual(live.grants, environment.grants) &&
+      branches.every(b => live.grants.some(g => g.workflowId === revision.workflowId &&
+        g.accountId === b.persona && g.origin === live.origins[0] && g.operations.includes('navigate')));
+  }
+}

@@ -1,4 +1,32 @@
+import { bindResources, type ResourceRun, type ResourceScenario } from './resource-scenario';
 import type { Action } from './dispatch';
+
+export type Dataset = {
+  profile: 'empty' | 'small' | 'medium' | 'large' | 'extreme';
+  seed: number;
+  maxRecords: number;
+  extremeCount?: number;
+};
+
+export function fixtureDataset({ profile, seed, maxRecords, extremeCount }: Dataset, runId: string) {
+  const sizes = { empty: 0, small: 4, medium: 20, large: 60, extreme: extremeCount };
+  const size = sizes[profile];
+  if (typeof runId !== 'string' || !/^[a-zA-Z0-9_-]{1,40}$/.test(runId) ||
+      !Number.isSafeInteger(seed) || seed < 0 || seed > 0xffffffff || !Number.isSafeInteger(maxRecords) ||
+      maxRecords < 0 || maxRecords > 100 || size === undefined || !Number.isSafeInteger(size) ||
+      size > maxRecords || (profile === 'extreme' && size <= sizes.large))
+    throw new Error('Invalid fixture limits');
+  let state = seed >>> 0;
+  return Array.from({ length: size }, (_, index) => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return {
+      customer: 'customer-' + (index + 1) + '+' + runId + '@example.test',
+      amountCents: 100 + state % 100000,
+      status: index === 0 ? 'pending' : state % 5 ? 'approved' : 'declined',
+      editable: index === 1,
+    };
+  });
+}
 
 export interface Recipe {
   projectId: string;
@@ -115,5 +143,18 @@ export function preflight(recipe: Recipe, steps: ReviewedStep[]): boolean {
     });
   } catch {
     return false;
+  }
+}
+
+export async function withResources<T>(
+  run: ResourceRun,
+  scenario: ResourceScenario,
+  backend: (resources: Awaited<ReturnType<typeof bindResources>>) => Promise<T>,
+) {
+  const resources = await bindResources(run, scenario);
+  try {
+    return await backend(resources);
+  } finally {
+    resources.cleanup();
   }
 }

@@ -2,6 +2,17 @@ import { BadRequestException } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { WorkflowDraft } from './workflow.entity';
 
+// Only trusted server inventory may enroll a dedicated local repository or attest review.
+export abstract class TestRepositories {
+  abstract approved(projectId: string): Promise<{
+    projectId: string;
+    repository: string;
+    root: string;
+    reviewed: ReadonlySet<string>;
+    dependencies: string[];
+  } | null>;
+}
+
 type Step = WorkflowDraft['steps'][number];
 const actions = new Map<string, Step['action']>([
   ['click', 'click'],
@@ -36,7 +47,7 @@ function ref(value: unknown): asserts value is string {
 }
 
 // Reuse the workflow primary key as the atomic import key, including on concurrent retries.
-function importId(project: string, source: string, revision: number) {
+export function importId(project: string, source: string, revision: number) {
   const hex = createHash('sha256')
     .update(JSON.stringify([project.toLowerCase(), source, revision]))
     .digest('hex');

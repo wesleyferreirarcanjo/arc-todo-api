@@ -2,6 +2,13 @@ import { BadRequestException } from '@nestjs/common';
 import { isUUID } from 'class-validator';
 import { operations, type QaEnvironment } from '../qa-runs/environment.entity';
 
+export function allowsFixtureSetup(env: QaEnvironment, origin: string, workflowId: string, accountId: string) {
+  return env.kind === 'test' && origin.startsWith('https://') && new URL(origin).origin === origin &&
+    env.origins.includes(origin) && env.grants.some(g =>
+      g.origin === origin && g.workflowId === workflowId && g.accountId === accountId &&
+      Array.isArray(g.operations) && (['setup', 'create', 'delete'] as const).every(op => g.operations.includes(op)));
+}
+
 export interface TestEnvironmentInput {
   environmentRef?: string;
   origin: string;

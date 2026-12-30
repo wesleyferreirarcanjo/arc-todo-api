@@ -1,5 +1,7 @@
 import { Column, Entity, PrimaryColumn, Unique } from 'typeorm';
 
+export type CleanupReceipt = { runId: string; keys: string[] };
+
 @Entity('qa_fixture_ledger')
 @Unique(['runId', 'branchId', 'position'])
 export class FixtureLedger {

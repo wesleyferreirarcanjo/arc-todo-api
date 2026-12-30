@@ -1,3 +1,5 @@
+import type { ContractCheck } from '../qa-worker/resource-scenario';
+import { isDeepStrictEqual } from 'node:util';
 import {
   BadRequestException,
   ForbiddenException,
@@ -326,4 +328,59 @@ export class Reporting {
     }
     return { findingId, runId, status: 'deferred', reason: 'queued' };
   }
+}
+
+export function resourceReport(checks: ContractCheck[], applicationPassed: boolean) {
+  const drift = checks.filter(c => c.revision !== c.expected.revision || !isDeepStrictEqual(c.expected, c.actual)).map(c => c.name);
+  const reason = drift.length ? 'contract-mismatch'
+    : !checks.length || checks.some(c => !c.exercised) ? 'missing-evidence'
+    : applicationPassed === true ? 'passed' : 'application-failure';
+  return { reason, drift, certifiable: reason === 'passed' };
+}
+
+export type VolumeSample = {
+  latencyMs: number;
+  error: boolean;
+  correct: boolean;
+  memory: number;
+  storage: number;
+};
+export type VolumeBudgets = {
+  p95Ms: number;
+  p99Ms: number;
+  errorRate: number;
+  memoryGrowth: number;
+  recoveryMs: number;
+  minRps: number;
+};
+
+export function volumeReport(samples: VolumeSample[], durationMs: number, recoveryMs: number | undefined,
+  budgets: VolumeBudgets) {
+  const valid = (n?: number) => typeof n === 'number' && Number.isFinite(n) && n >= 0;
+  const count = samples.length;
+  const times = samples.map(s => s.latencyMs).sort((a, b) => a - b);
+  const percentile = (p: number) => times[Math.ceil(count * p) - 1];
+  const errors = samples.filter(s => s.error).length;
+  const peak = (key: 'memory' | 'storage') => samples.reduce((max, s) => Math.max(max, s[key]), 0);
+  const metrics = {
+    p95Ms: percentile(.95), p99Ms: percentile(.99), errorRate: errors / count,
+    memoryGrowth: count ? Math.max(0, samples[count - 1].memory - samples[0].memory) : undefined,
+    recoveryMs, minRps: count * 1000 / durationMs,
+  };
+  const checks = (Object.keys(metrics) as (keyof VolumeBudgets)[]).map(key => {
+    const limit = budgets?.[key];
+    const value = metrics[key];
+    const known = valid(limit) && valid(value) && (key !== 'errorRate' || limit <= 1);
+    return { key, limit, value, verdict: !known ? 'inconclusive'
+      : (key === 'minRps' ? value! >= limit : value! <= limit) ? 'passed' : 'failed' };
+  });
+  const complete = Object.keys(budgets ?? {}).every(key => Object.keys(metrics).includes(key)) &&
+    count > 0 && valid(durationMs) && durationMs > 0 &&
+    samples.every(s => valid(s.latencyMs) && valid(s.memory) && valid(s.storage) &&
+      typeof s.error === 'boolean' && typeof s.correct === 'boolean');
+  const correct = samples.every(s => s.correct === true);
+  const verdict = !complete ? 'inconclusive' : !correct || checks.some(c => c.verdict === 'failed')
+    ? 'failed' : checks.every(c => c.verdict === 'passed') ? 'passed' : 'inconclusive';
+  return { count, durationMs, errors, correct: complete && correct, memoryPeak: peak('memory'),
+    storagePeak: peak('storage'), checks, verdict };
 }

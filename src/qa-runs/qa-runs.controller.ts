@@ -1,3 +1,4 @@
+import { VerificationPolicy, PolicyChange } from './verification-policy';
 import { Schedules } from './schedules';
 import type { Reply } from './exceptions';
 import { Command, View } from './control';
@@ -41,7 +42,27 @@ export class QaRunsController {
     private decisions: Decisions,
     private reporting: Reporting,
     private schedules: Schedules,
+    private verification: VerificationPolicy,
   ) {}
+
+  @Get('verification/:taskId')
+  @Header('Cache-Control', 'private, no-store')
+  capabilities(
+    @Param('projectId', ParseUUIDPipe) project: string,
+    @Param('taskId', ParseUUIDPipe) task: string,
+    @Req() req: User,
+  ) {
+    return this.verification.verificationCapabilities(project, req.user.id, task);
+  }
+
+  @Put('verification')
+  changeVerification(
+    @Param('projectId', ParseUUIDPipe) project: string,
+    @Req() req: User,
+    @Body() input: PolicyChange,
+  ) {
+    return this.verification.change(project, req.user.id, input);
+  }
 
   @Get('schedules')
   @Header('Cache-Control', 'private, no-store')
@@ -379,6 +400,16 @@ export class QaWorkerController {
   claim(@Headers('authorization') header: string, @Body() body: Claim) {
     authenticate(header);
     return this.runner.claim(body.worker, body.capabilities);
+  }
+
+  @Post(':id/verification')
+  verifyLease(
+    @Headers('authorization') header: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: Authorization,
+  ) {
+    authenticate(header);
+    return this.runner.verifyLease(id, body);
   }
 
   @Post(':id/authorize')

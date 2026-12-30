@@ -118,6 +118,37 @@ export class WorkflowsController {
     return this.service.readMap(project, req.user.id, query);
   }
 
+  @Get('tests')
+  @Header('Cache-Control', 'private, no-store')
+  tests(
+    @Param('projectId', ParseUUIDPipe) project: string,
+    @Query('commit') commit: string,
+    @Req() req: AuthRequest,
+  ) {
+    return this.service.discoverTests(project, commit, req.user.id);
+  }
+
+  @Post('tests/import')
+  importTest(
+    @Param('projectId', ParseUUIDPipe) project: string,
+    @Body('commit') commit: string,
+    @Body('journeyId') journeyId: string,
+    @Req() req: AuthRequest,
+  ) {
+    return this.service.importTest(project, commit, journeyId, req.user.id);
+  }
+
+  @Get(':workflowId/revisions/:revision/export-preview')
+  @Header('Cache-Control', 'private, no-store')
+  previewTest(
+    @Param('projectId', ParseUUIDPipe) project: string,
+    @Param('workflowId', ParseUUIDPipe) workflow: string,
+    @Param('revision', ParseIntPipe) revision: number,
+    @Req() req: AuthRequest,
+  ) {
+    return this.service.previewTest(project, workflow, revision, req.user.id);
+  }
+
   @Post('import')
   importRecording(
     @Param('projectId', ParseUUIDPipe) project: string,

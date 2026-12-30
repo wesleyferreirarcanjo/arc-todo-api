@@ -9,6 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { frame, Session, verify } from './browser';
 
 export type Job = {
+  verification?: boolean;
   viewport?: Viewport;
   discover?: boolean;
   runId: string;
@@ -63,6 +64,7 @@ export async function dispatch(
   directory: string,
   save = async (path: string, data: string) => writeFile(path, data, { mode: 0o600 }),
   stream?: (ref: string) => Promise<void>,
+  valid?: () => Promise<boolean>,
 ) {
   const page = session.page;
   const origin = job.environment.origins[0];
@@ -95,7 +97,14 @@ export async function dispatch(
       a.effect?.getTiming().iterations !== Infinity),
   );
   let frameState = state;
+  const checkLease = async () => {
+    if (job.verification && (!await valid?.() || Date.now() >= job.until)) {
+      reason = 'denied';
+      throw Error(reason);
+    }
+  };
   const capture = async () => {
+    await checkLease();
     frames.push(await frame(session));
     frameState = createHash('sha256').update(JSON.stringify([page.url(), frames.at(-1)])).digest('hex');
     // Hash semantic structure separately from the exact frame used to authorize actions.
@@ -140,6 +149,7 @@ export async function dispatch(
       evidence.resultState = hash;
       evidence.after = undefined;
     }
+    await checkLease();
     await save(join(directory, ref), JSON.stringify(frames));
     if (stream) await stream(ref);
   };
@@ -267,6 +277,7 @@ export async function dispatch(
       )
         throw Error('blocked');
       if (session.blocked || Date.now() >= job.until) throw Error('blocked');
+      await checkLease();
       const response = await route.fetch({ maxRedirects: 0, timeout: 5000 });
       if (!response.ok()) throw Error('redirect or HTTP error');
       if (mutation) confirmed = true;
@@ -278,6 +289,7 @@ export async function dispatch(
       const endpoint = url(check.path);
       await permit('navigate', endpoint);
       const started = Date.now();
+      await checkLease();
       const result = await page.request.get(endpoint, { timeout: 5000, maxRedirects: 0 });
       try {
         if (check === action.check && result.status() !== check.status) {
@@ -319,6 +331,7 @@ export async function dispatch(
           }
         }
         await permit('submit', action.target!);
+        await checkLease();
         if (action.action === 'click') await locator.click();
         if (action.action === 'fill') await locator.fill(input!);
         if (action.action === 'select') await locator.selectOption(input!);
@@ -400,7 +413,7 @@ export async function dispatch(
     if ((error as NodeJS.ErrnoException).code === 'ENOSPC') reason = 'storage-full';
     else if (frames.length && !session.blocked)
       await capture().catch(() => console.warn('Cannot capture failure frame'));
-    if (evidence.resultState && !session.blocked)
+    if (evidence.resultState && !session.blocked && !job.verification)
       evidence.after = await screenshot(session, job, action);
     return {
       evidence,
@@ -413,4 +426,52 @@ export async function dispatch(
   } finally {
     session.route = undefined;
   }
+}
+
+export type VolumeScope = {
+  kind: 'test'; isolated: true; synthetic: true; dedicated?: boolean; heavyApproved?: boolean;
+  runId: string; build: string; revision: string; signal: AbortSignal;
+  // Storage is measured in rows, cost in prepaid journey units.
+  limits: { workers: number; durationMs: number; requests: number; storage: number; cost: number; memory: number };
+};
+
+export function volumeDispatch(scope: VolumeScope, revision: string) {
+  const { limits, signal } = scope;
+  const bounded = (n: number, max: number) => Number.isSafeInteger(n) && n > 0 && n <= max;
+  const heavy = scope.dedicated === true && scope.heavyApproved === true;
+  if (scope.kind !== 'test' || scope.isolated !== true || scope.synthetic !== true ||
+      ![scope.build, scope.runId, revision].every(s => typeof s === 'string' && s.trim()) ||
+      revision !== scope.revision || !(signal instanceof AbortSignal) ||
+      !bounded(limits.workers, heavy ? 128 : 8) || !bounded(limits.requests, heavy ? 100000 : 1000) ||
+      !bounded(limits.durationMs, heavy ? 3600000 : 60000) ||
+      !bounded(limits.storage, heavy ? 10000000 : 10000) ||
+      !bounded(limits.memory, Number.MAX_SAFE_INTEGER) || !bounded(limits.cost, Number.MAX_SAFE_INTEGER))
+    throw Error('Volume scope denied');
+
+  const started = performance.now();
+  const controller = new AbortController();
+  const stop = (reason: string) => controller.abort(reason);
+  const cancel = () => stop('cancelled');
+  signal.addEventListener('abort', cancel, { once: true });
+  const timer = setTimeout(() => stop('duration'), limits.durationMs);
+  let requests = 0;
+  return {
+    signal: controller.signal, stop,
+    allowed() {
+      if (signal.aborted) cancel();
+      if (performance.now() - started >= limits.durationMs) stop('duration');
+      return !controller.signal.aborted;
+    },
+    reserve(workers: number, rows: number) {
+      if (workers > limits.workers || rows > limits.storage ||
+          requests + workers > Math.min(limits.requests, limits.cost)) stop('capacity');
+      if (!this.allowed()) return false;
+      requests += workers;
+      return true;
+    },
+    close() {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', cancel);
+    },
+  };
 }

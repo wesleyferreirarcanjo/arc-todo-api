@@ -1,3 +1,4 @@
+import { VerificationPolicy } from './verification-policy';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { DataSource, EntityManager, JsonContains } from 'typeorm';
@@ -90,6 +91,7 @@ export class Exceptions {
     private viewers: Viewers,
     private ready: (b: Branch, state: RunState) => void,
     private persist: (tx: EntityManager, run: QaRun) => Promise<void>,
+    private verification: VerificationPolicy,
   ) {}
   async list(projectId: string, userId: string) {
     await this.access.assertProjectAccess(userId, projectId);
@@ -138,6 +140,8 @@ export class Exceptions {
         },
         lock: { mode: 'pessimistic_write' },
       });
+      if (run?.state.verification !== undefined && !await this.verification.current(tx, run))
+        return { status: 'stale' };
       const b = run?.state.branches.find((branch) =>
         branch.human?.some((item) => item.exceptionId === id),
       );
