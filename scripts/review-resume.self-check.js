@@ -22,6 +22,9 @@ async function check() {
   const session = reviewContinuation(userId, [first], read, setup);
   assert.equal((await session.next(first, 'observe')).taskId, first.taskId);
   await assert.rejects(session.next(other, 'observe'));
+  current = { ...first, decisions: [...first.decisions, { decisionId: 'new', fingerprint: 'extra', exceptionId: randomUUID() }] };
+  assert.deepEqual((await session.next(first, 'observe')).decisions, first.decisions);
+  await assert.rejects(session.next(first, 'new'));
   for (const change of [{ revision: 'old' }, { skipped: true }, { deferred: true },
     { decisions: [{ ...first.decisions[0], fingerprint: 'obsolete' }] }]) {
     current = { ...first, ...change };

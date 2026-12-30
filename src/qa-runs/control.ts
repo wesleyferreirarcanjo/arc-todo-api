@@ -53,13 +53,15 @@ export function reviewContinuation<T extends ReviewCursor & {
   async function next(item: ReviewCursor, id: string) {
     const matches = (row: ReviewCursor) => row.projectId === item.projectId &&
       row.taskId === item.taskId && row.revision === item.revision;
-    const pin = scope.find(matches)?.decisions.find(d => d.decisionId === id);
+    const pins = scope.find(matches)?.decisions;
     const row = (await read(userId)).find(matches);
-    const live = row?.decisions.find(d => d.decisionId === id);
-    if (!row || row.readiness !== 'ready' || row.skipped || row.deferred || !pin || !live ||
-        live.fingerprint !== pin.fingerprint || live.exceptionId !== pin.exceptionId)
+    const allowed = row?.decisions.filter(d => [pins, item.decisions].every(set =>
+      set?.some(pin => pin.decisionId === d.decisionId && pin.fingerprint === d.fingerprint &&
+        pin.exceptionId === d.exceptionId))) ?? [];
+    const live = allowed.find(d => d.decisionId === id);
+    if (!row || row.readiness !== 'ready' || row.skipped || row.deferred || !live)
       throw Error('Refresh review scope');
-    return { ...row, decisions: [live, ...row.decisions.filter(d => d !== live)] };
+    return { ...row, decisions: [live, ...allowed.filter(d => d !== live)] };
   }
   function respond(item: ReviewCursor, handoff: ReviewHandoff, send: ReturnType<typeof createReviewResponder>) {
     const h = structuredClone(handoff);
