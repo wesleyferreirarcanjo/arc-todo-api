@@ -9,7 +9,8 @@ import { QaEnvironments } from './qa-permissions.module';
 import { QaRun } from './qa-run.entity';
 import { FixtureLedger, type CleanupReceipt } from './fixture-ledger.entity';
 import { QaCredentials } from './credentials';
-import { fixtureDataset, type Dataset } from '../qa-worker/recipe';
+import { isDeepStrictEqual } from 'node:util';
+import { fixtureDataset, inboxDataset, inboxDraft, inboxHref, inboxCheckpoint, type Dataset } from '../qa-worker/recipe';
 import { allowsFixtureSetup } from '../workflows/test-environment';
 import type { ReviewBinding } from '../tasks/verification-plan';
 
@@ -18,7 +19,7 @@ export type FixtureProfile = Dataset & {
   // Only the trusted, isolated launcher can pin a reviewed decision on a run.
   review?: { binding: ReviewBinding; expiresAt: number; href?: string };
 };
-type Fixture = ReturnType<typeof fixtureDataset>[number];
+type Fixture = ReturnType<typeof fixtureDataset>[number] | ReturnType<typeof inboxDataset>[number];
 type IsolatedContext = { runId: string; branchId: string; leaseId: string };
 export type ReviewStart = IsolatedContext & {
   intent: 'start' | 'cancel'; userId: string; projectId: string;
@@ -46,6 +47,11 @@ export abstract class FixtureGateway {
     inspect?(): Promise<{
       origin: string; accountId: string; build: string; fixtureRevision: string;
       visible: string[]; expiresAt: number; challenge?: boolean;
+      // Only a private mock with outbound webhooks disabled may attest this grant.
+      inbox?: {
+        channel: string; mock: boolean; disposable: boolean; inboundOnly: boolean;
+        authorizedRevision: string; rows: (ReturnType<typeof inboxDataset>[number] & { id: string })[];
+      };
     }>;
     request(action: 'lookup' | 'prepare' | 'remove', key: string, data: Fixture, handle?: string):
       Promise<(Scope & { key: string; id: string; shared: boolean }) | null>;
@@ -181,6 +187,18 @@ export class QaSetup {
     requireSafe(branch && revision && revision.draft.environmentRef === environmentRef);
     const profile = branch.isolated;
     const review = profile?.review;
+    const inbox = revision.draft.setupRef === inboxCheckpoint.fixtureRevision ||
+      review?.binding.checkpoint.fixtureRevision === inboxCheckpoint.fixtureRevision;
+    if (inbox) {
+      const binding = review?.binding;
+      checkReview((start || !run.active) && binding && profile?.role === 'member' &&
+        profile.profile === 'small' && profile.maxRecords >= 4 && profile.origin === new URL(inboxHref).origin &&
+        review.href === inboxHref && (start?.taskLink === undefined || start.taskLink === inboxHref) &&
+        revision.workflowId !== '16566648-9007-41c5-908f-0708c56bee61' &&
+        isDeepStrictEqual(revision.draft, inboxDraft()) && binding.hints === 'hidden' &&
+        (binding.mode === 'observe' || binding.mode === 'interact') &&
+        Object.entries(inboxCheckpoint).every(([k, v]) => binding.checkpoint[k as keyof typeof inboxCheckpoint] === v), 'invalid-inbox-review');
+    }
     const resolve = () => this.environments.resolve(projectId, userId, environmentRef);
     const env = start ? await readTwice(resolve) : await resolve();
     if (start) {
@@ -195,6 +213,9 @@ export class QaSetup {
       checkReview(env.deployedBuild === pin.build && state.environment.deployedBuild === pin.build, 'wrong-build');
       checkReview(allowsFixtureSetup(env, profile.origin, revision.workflowId, branch.persona) &&
         allowsFixtureSetup(state.environment, profile.origin, revision.workflowId, branch.persona), 'grant-required');
+      if (inbox) checkReview([env, state.environment].every(e => e.grants.some(g =>
+        g.workflowId === pin.workflowId && g.accountId === pin.persona &&
+        g.origin === profile.origin && g.operations.includes('navigate'))), 'grant-required');
       if (start.taskLink !== undefined) {
         const link = URL.canParse(start.taskLink) && new URL(start.taskLink);
         checkReview(link && link.origin === profile.origin && link.protocol === 'https:' &&
@@ -206,7 +227,7 @@ export class QaSetup {
     const recipe: Recipe = profile ? {
       origin: profile.origin,
       account: branch.persona,
-      resources: fixtureDataset(profile, runId).map((fixture, i) => ({
+      resources: (inbox ? inboxDataset(runId) : fixtureDataset(profile, runId)).map((fixture, i) => ({
         fixture, name: 'record-' + i, routine: 'review', method: 'api', count: 1, cleanup: 'remove',
       })),
     } : await this.recipe(projectId, environmentRef, revision.draft.setupRef);
@@ -253,6 +274,16 @@ export class QaSetup {
       checkReview(actual.accountId === accountId, 'wrong-persona');
       checkReview(actual.build === pin.build, 'wrong-build');
       checkReview(actual.fixtureRevision === pin.fixtureRevision, 'stale-dataset');
+      if (inbox) {
+        const channel = actual.inbox;
+        checkReview(channel?.mock === true && channel.disposable === true && channel.inboundOnly === true &&
+          channel.channel === runId && channel.authorizedRevision === revision.id, 'inbox-grant-required');
+        if (handles) {
+          const rows = inboxDataset(runId).map((data, i) => ({ ...data, id: handles[i] }));
+          checkReview(isDeepStrictEqual(channel.rows, rows) && actual.visible.length === rows.length,
+            'invalid-inbox-list');
+        }
+      }
       const expiresAt = Math.min(review.expiresAt, actual.expiresAt, branch.lease!.until);
       checkReview(Number.isSafeInteger(actual.expiresAt) && expiresAt > Date.now(), 'expired-grant');
       if (handles) checkReview(Array.isArray(actual.visible) && handles.length &&

@@ -158,3 +158,42 @@ export async function withResources<T>(
     resources.cleanup();
   }
 }
+
+export const inboxHref = 'https://postinfinito-web-test.201.23.65.113.sslip.io/inbox';
+export const inboxCheckpoint = Object.freeze({
+  environment: '0f011bc6-fd1a-4ecb-8953-e18322e433bb', persona: 'member', branchId: 'main',
+  stepId: 'inbox-list', expectedState: 'inbox-list-mixed', fixtureRevision: 'inbox-mixed-v1',
+});
+
+// A separate, unpublished draft. Both decisions start from fresh copies of this list.
+export function inboxDraft(): import('../workflows/workflow.entity').WorkflowDraft {
+  const step = {
+    screenId: 'inbox', requiresAi: false, preconditions: [], sideEffects: [],
+    outcome: { expected: ['inbox-list', 'mixed-read-states'], forbidden: ['empty', 'thread-open', 'highlight'], deadlineMs: 10000 },
+  };
+  return {
+    module: 'Inbox', journey: 'Inbox review', provenance: 'offline-inbox-review', mode: 'offline',
+    setupRef: inboxCheckpoint.fixtureRevision, environmentRef: inboxCheckpoint.environment,
+    personaRefs: [inboxCheckpoint.persona], entry: 'open', budgets: { maxSteps: 3, timeoutMs: 60000 },
+    screens: [{ id: 'inbox', version: 1, description: 'Inbox list' }],
+    steps: [
+      { ...step, id: 'open', action: 'navigate', target: inboxHref, checkpoint: 'none' },
+      { ...step, id: inboxCheckpoint.stepId, action: 'manual', target: 'Inbox', checkpoint: 'manual' },
+      { ...step, id: 'end', action: 'pass', target: 'Inbox', checkpoint: 'none' },
+    ],
+    edges: [{ from: 'open', to: inboxCheckpoint.stepId, condition: 'next' },
+      { from: inboxCheckpoint.stepId, to: 'end', condition: 'next' }],
+  };
+}
+
+// The mock assigns timestamps on receipt. Space the inbound events on a private clock,
+// then mark the selected conversations read. Never advance a shared clock.
+export function inboxDataset(runId: string) {
+  return [
+    ['Sol', 'Can we meet on Friday?'], ['Lua', 'Thanks for the update.'],
+    ['Mar', 'Is the new collection available?'], ['Flor', 'Do you have another size?'],
+  ].map(([name, text], i) => ({
+    accountId: runId, from: { id: runId + '-' + i, name: 'QA ' + name }, text,
+    minute: [0, 9, 32, 58][i], isRead: i === 0 || i === 2,
+  }));
+}
