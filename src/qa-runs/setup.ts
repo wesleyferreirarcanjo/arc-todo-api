@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DataSource, EntityManager } from 'typeorm';
+import { isUUID } from 'class-validator';
 import { QaPolicy } from './policy';
 import { QaEnvironments } from './qa-permissions.module';
 import { QaRun } from './qa-run.entity';
@@ -10,10 +11,31 @@ import { FixtureLedger, type CleanupReceipt } from './fixture-ledger.entity';
 import { QaCredentials } from './credentials';
 import { fixtureDataset, type Dataset } from '../qa-worker/recipe';
 import { allowsFixtureSetup } from '../workflows/test-environment';
+import type { ReviewBinding } from '../tasks/verification-plan';
 
-export type FixtureProfile = Dataset & { origin: string; role: string; permissions: string[] };
+export type FixtureProfile = Dataset & {
+  origin: string; role: string; permissions: string[];
+  // Only the trusted, isolated launcher can pin a reviewed decision on a run.
+  review?: { binding: ReviewBinding; expiresAt: number };
+};
 type Fixture = ReturnType<typeof fixtureDataset>[number];
 type IsolatedContext = { runId: string; branchId: string; leaseId: string };
+export type ReviewStart = IsolatedContext & {
+  intent: 'start' | 'cancel'; userId: string; projectId: string;
+  decisionId: string; fingerprint: string; taskLink?: string;
+};
+
+class ReviewBlocker extends Error {}
+function checkReview(ok: unknown, reason: string): asserts ok {
+  if (!ok) throw new ReviewBlocker(reason);
+}
+async function readTwice<T>(read: () => Promise<T>) {
+  try {
+    return await read();
+  } catch {
+    return read();
+  }
+}
 
 // No live provider. Implementations must serialize by key, attest the effective
 // account and atomically check the full scope, handle and exclusive ownership on delete.
@@ -21,6 +43,10 @@ export abstract class FixtureGateway {
   abstract open(scope: Scope, secret: string): Promise<{
     role: string;
     permissions: string[];
+    inspect?(): Promise<{
+      origin: string; accountId: string; build: string; fixtureRevision: string;
+      visible: string[]; expiresAt: number; challenge?: boolean;
+    }>;
     request(action: 'lookup' | 'prepare' | 'remove', key: string, data: Fixture, handle?: string):
       Promise<(Scope & { key: string; id: string; shared: boolean }) | null>;
   }>;
@@ -82,6 +108,14 @@ export class QaSetup {
   }
 
   private async recover() {
+    if (this.gateway) {
+      const expired: { id: string }[] = await this.db.query(`SELECT id FROM qa_runs
+        WHERE active AND jsonb_array_length(state->'branches') = 1
+          AND state #> '{branches,0,isolated,review}' IS NOT NULL
+          AND LEAST((state #>> '{branches,0,isolated,review,expiresAt}')::bigint,
+                    (state #>> '{branches,0,lease,until}')::bigint) <= $1 LIMIT 50`, [Date.now()]);
+      for (const { id } of expired) await this.stopReview(id);
+    }
     const runs: { id: string }[] = await this.db.query(`SELECT DISTINCT r.id FROM qa_runs r
      JOIN qa_fixture_ledger l ON r.id=l.run_id
      WHERE NOT r.active AND l.status IN ('reserved','owned')
@@ -139,14 +173,36 @@ export class QaSetup {
     return run;
   }
 
-  private async plan(run: QaRun, branchId: string) {
+  private async plan(run: QaRun, branchId: string, start?: ReviewStart) {
     const { projectId, userId, state, id: runId } = run;
     const branch = state.branches.find((b) => b.id === branchId);
     const revision = state.revision;
     const environmentRef = state.environment.id;
     requireSafe(branch && revision && revision.draft.environmentRef === environmentRef);
-    const env = await this.environments.resolve(projectId, userId, environmentRef);
     const profile = branch.isolated;
+    const review = profile?.review;
+    const resolve = () => this.environments.resolve(projectId, userId, environmentRef);
+    const env = start ? await readTwice(resolve) : await resolve();
+    if (start) {
+      checkReview(review && profile && start.intent === 'start' &&
+        this.matchesReview(run, start), 'stale-decision');
+      const pin = review.binding.checkpoint;
+      checkReview(revision.projectId === projectId && pin.workflowId === revision.workflowId &&
+        pin.revisionId === revision.id && pin.environment === environmentRef && pin.persona === branch.persona &&
+        revision.draft.steps.some(s => s.id === pin.stepId && s.action === 'manual' && s.checkpoint === 'manual'),
+        'stale-workflow');
+      checkReview(Number.isSafeInteger(review.expiresAt) && review.expiresAt > Date.now(), 'expired-grant');
+      checkReview(env.deployedBuild === pin.build && state.environment.deployedBuild === pin.build, 'wrong-build');
+      checkReview(allowsFixtureSetup(env, profile.origin, revision.workflowId, branch.persona) &&
+        allowsFixtureSetup(state.environment, profile.origin, revision.workflowId, branch.persona), 'grant-required');
+      if (start.taskLink !== undefined) {
+        const link = URL.canParse(start.taskLink) && new URL(start.taskLink);
+        checkReview(link && link.origin === profile.origin && link.protocol === 'https:' &&
+          !link.username && !link.password, 'use-test-link');
+      }
+      checkReview(profile.profile !== 'empty', 'empty-dataset');
+      checkReview(this.gateway && env.credentialRefs[branch.persona], 'sign-in-unavailable');
+    }
     const recipe: Recipe = profile ? {
       origin: profile.origin,
       account: branch.persona,
@@ -180,17 +236,37 @@ export class QaSetup {
       const credentials = new QaCredentials();
       const token = credentials.issue(env, scope);
       session = await this.gateway.open({ ...scope }, credentials.resolveCredential(token, scope));
-      requireSafe(session.role === profile.role && Array.isArray(session.permissions) &&
+      const matches = session.role === profile.role && Array.isArray(session.permissions) &&
         session.permissions.length === profile.permissions.length &&
         session.permissions.every(p => name(p) && profile.permissions.includes(p)) &&
-        new Set(session.permissions).size === session.permissions.length);
+        new Set(session.permissions).size === session.permissions.length;
+      if (start) checkReview(matches, 'wrong-persona');
+      requireSafe(matches);
     }
+    const inspect = async (handles?: string[]) => {
+      if (!start || !review) return;
+      checkReview(session?.inspect, 'inspection-required');
+      const actual = await readTwice(() => session!.inspect!());
+      const pin = review.binding.checkpoint;
+      checkReview(!actual.challenge, 'sign-in-required');
+      checkReview(actual.origin === origin, 'wrong-origin');
+      checkReview(actual.accountId === accountId, 'wrong-persona');
+      checkReview(actual.build === pin.build, 'wrong-build');
+      checkReview(actual.fixtureRevision === pin.fixtureRevision, 'stale-dataset');
+      const expiresAt = Math.min(review.expiresAt, actual.expiresAt, branch.lease!.until);
+      checkReview(Number.isSafeInteger(actual.expiresAt) && expiresAt > Date.now(), 'expired-grant');
+      if (handles) checkReview(Array.isArray(actual.visible) && handles.length &&
+        handles.every(id => actual.visible.includes(id)), 'dataset-not-visible');
+      return { origin, build: actual.build, fixtureRevision: actual.fixtureRevision, expiresAt };
+    };
+    const observed = await inspect();
     const request = async (resource: Resource, action: 'validate' | 'lookup' | 'prepare' | 'remove',
       key: string, dependencies: string[] = [], handle?: string) => {
       if (!session) return this.request(scope, resource, action, key, dependencies, handle);
       if (action === 'validate') return null;
       requireSafe(resource.fixture);
-      const record = await session.request(action, key, resource.fixture, handle);
+      const send = () => session!.request(action, key, resource.fixture!, handle);
+      const record = start && action === 'lookup' ? await readTwice(send) : await send();
       requireSafe(record === null || (record?.shared === false &&
         Object.entries(scope).every(([field, value]) => record[field as keyof Scope] === value)));
       return record;
@@ -265,7 +341,7 @@ export class QaSetup {
     const digest = createHash('sha256')
       .update(JSON.stringify(profile ? [scope, resources, profile, revision.id, env.deployedBuild] : [scope, resources]))
       .digest('hex');
-    return { resources, digest, authorize, request, actualRole: session?.role };
+    return { resources, digest, authorize, request, actualRole: session?.role, inspect, observed };
   }
 
   async prepare(runId: string, setupRef: string, environmentRef: string, branchId?: string) {
@@ -279,8 +355,57 @@ export class QaSetup {
     return { ...result, actualRole: result.actualRole, seed: result.seed };
   }
 
+  private matchesReview(run: QaRun, start: ReviewStart) {
+    const [branch] = run.state.branches;
+    const binding = branch?.isolated?.review?.binding;
+    return run.state.branches.length === 1 && run.userId === start.userId && run.projectId === start.projectId &&
+      branch.id === start.branchId && branch.status === 'leased' && branch.lease?.id === start.leaseId &&
+      branch.attempts.at(-1)?.action === 'reset' && binding?.version === 1 &&
+      binding.decisionId === start.decisionId && binding.fingerprint === start.fingerprint;
+  }
+
+  private async stopReview(id: string, start?: ReviewStart) {
+    const stopped = await this.db.transaction(async tx => {
+      const run = await this.lock(tx, id);
+      const [branch] = run.state.branches;
+      const review = branch?.isolated?.review;
+      if (!run.active || run.state.branches.length !== 1 || !review || branch.status !== 'leased' ||
+          !branch.lease || (start ? !this.matchesReview(run, start) :
+            Math.min(review.expiresAt, branch.lease.until) > Date.now())) return false;
+      branch.status = 'stopped';
+      run.active = false;
+      await tx.save(run);
+      return true;
+    });
+    if (stopped) return this.cleanup(id);
+  }
+
+  async prepareReview(input: ReviewStart) {
+    const blocked = (blocker: string) => ({ ready: false as const, blocker });
+    if (!this.gateway || !['start', 'cancel'].includes(input?.intent)) return blocked('start-required');
+    const start = { ...input };
+    const { runId, branchId, leaseId, userId, projectId, decisionId, fingerprint } = start;
+    if (![runId, branchId, userId, projectId].every(id => isUUID(id)) ||
+        ![leaseId, decisionId, fingerprint].every(name))
+      return blocked('invalid-start');
+    const run = await this.db.manager.findOneBy(QaRun, { id: runId, userId, projectId, active: true });
+    if (!run || !this.matchesReview(run, start)) return blocked('stale-decision');
+    try {
+      checkReview(start.intent === 'start', 'cancelled');
+      const { actualRole, owned, cleanup, receipt } = await this.provision(runId, branchId, { leaseId, start });
+      checkReview(receipt && actualRole && receipt.expiresAt > Date.now(), 'expired-grant');
+      return { ready: true as const, runId, branchId, decisionId, fingerprint, actualRole, owned, cleanup, ...receipt };
+    } catch (error) {
+      if (error instanceof ReviewBlocker && error.message === 'preparing') return blocked('preparing');
+      const result = await this.stopReview(runId, start);
+      if (result?.unresolved.length) return blocked('reconcile-ownership');
+      return blocked(error instanceof ReviewBlocker ? error.message : 'verify-setup-access');
+    }
+  }
+
   private async provision(runId: string, branchId: string | undefined,
-    context: { leaseId: string } | { setupRef: string; environmentRef: string }) {
+    context: { leaseId: string; start?: ReviewStart } | { setupRef: string; environmentRef: string }) {
+    const start = 'leaseId' in context ? context.start : undefined;
     // Commit reservations before making any mutating request.
     const reservation = await this.db.transaction(async (tx) => {
       const run = await this.lock(tx, runId);
@@ -297,10 +422,12 @@ export class QaSetup {
             : !branch.isolated && run.state.environment.id === context.environmentRef &&
               run.state.revision?.draft.setupRef === context.setupRef),
       );
-      const plan = await this.plan(run, branch.id);
+      requireSafe(!!branch.isolated?.review === !!start);
+      const plan = await this.plan(run, branch.id, start);
       const where = { runId, branchId: branch.id };
       const rows = await tx.find(FixtureLedger, { where, order: { position: 'ASC' } });
-      if (!rows.length) {
+      const fresh = !rows.length;
+      if (fresh) {
         for (const [position] of plan.resources.entries()) {
           const row = Object.assign(new FixtureLedger(), where, {
             key: randomUUID(),
@@ -319,7 +446,7 @@ export class QaSetup {
             (r) => r.digest === plan.digest && ['reserved', 'owned', 'retained'].includes(r.status),
           ),
       );
-      return { where, lease: branch.lease.id, digest: plan.digest };
+      return { where, lease: branch.lease.id, digest: plan.digest, fresh };
     });
     return this.db.transaction(async (tx) => {
       const run = await this.lock(tx, runId);
@@ -330,7 +457,7 @@ export class QaSetup {
           branch.lease.id === reservation.lease &&
           branch.lease.until > Date.now(),
       );
-      const { resources, digest, request, actualRole } = await this.plan(run, branch.id);
+      const { resources, digest, request, actualRole, inspect, observed } = await this.plan(run, branch.id, start);
       requireSafe(digest === reservation.digest);
       const rows = await tx.find(FixtureLedger, {
         where: reservation.where,
@@ -349,7 +476,17 @@ export class QaSetup {
         let found = await request(resource, 'lookup', row.key);
         if (found === null && !row.handle) {
           requireSafe(branch.lease.until > Date.now());
-          found = await request(resource, 'prepare', row.key, dependencies);
+          if (start) {
+            // Only the invocation that committed the reservation may ever send the write.
+            checkReview(reservation.fresh, 'preparing');
+            checkReview(observed && observed.expiresAt > Date.now(), 'expired-grant');
+            try {
+              found = await request(resource, 'prepare', row.key, dependencies);
+            } catch {
+              found = await request(resource, 'lookup', row.key);
+              checkReview(found, 'reconcile-ownership');
+            }
+          } else found = await request(resource, 'prepare', row.key, dependencies);
         }
         requireSafe(
           found &&
@@ -366,9 +503,11 @@ export class QaSetup {
         await tx.save(row);
       }
       branch.fixtureHandles = rows.filter((r) => r.status === 'owned').map((r) => r.handle!);
+      const receipt = await inspect(branch.fixtureHandles);
+      if (receipt) branch.lease.until = receipt.expiresAt;
       await tx.save(run);
       const cleanup: CleanupReceipt = { runId, keys: rows.map(r => r.key) };
-      return { owned: branch.fixtureHandles, actualRole, seed: branch.isolated?.seed, cleanup };
+      return { owned: branch.fixtureHandles, actualRole, seed: branch.isolated?.seed, cleanup, ...(receipt && { receipt }) };
     });
   }
 
