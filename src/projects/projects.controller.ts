@@ -22,7 +22,8 @@ interface AuthRequest extends Request {
 }
 
 function projectResponse(project: Project) {
-  return { ...project, assistedEnabled: assistedEnabled(project) };
+  return { ...project, assistedEnabled: assistedEnabled(project),
+    ...(project.id === process.env.ARC_REVIEW_PROJECT_ID && { inboxWorkflow: true }) };
 }
 
 @Controller('organizations/:orgId/projects')

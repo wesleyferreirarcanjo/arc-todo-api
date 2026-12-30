@@ -95,18 +95,40 @@ export function assertTaskCategory(category: string): asserts category is TaskCa
   }
 }
 
+export const inboxRevision = 'postinfinito-inbox-v1';
+const fields = ['preparation', 'stoppingPoint', 'humanDecision', 'acceptanceCriteria', 'continuation'] as const;
+export type ReviewStep = { id: string } & Record<(typeof fields)[number], string>;
+export type ReviewWorkflow = { workflowId: 'manual' | 'fictional-inbox'; revision: string; steps: ReviewStep[] };
+
+export function validReviewWorkflow(value: unknown): value is ReviewWorkflow {
+  if (!value || typeof value !== 'object' || Object.keys(value).length !== 3) return false;
+  const { workflowId, revision, steps } = value as ReviewWorkflow;
+  const inbox = workflowId === 'fictional-inbox';
+  if (!Array.isArray(steps) || (inbox ? revision !== inboxRevision || steps.length !== 2 :
+    workflowId !== 'manual' || revision !== 'manual-v1' || !steps.length || steps.length > 10)) return false;
+  // These labels are display text only. The registered runner owns all browser actions.
+  return steps.every((step, index) => step && Object.keys(step).length === fields.length + 1 &&
+    step.id === (inbox ? ['priority', 'discovery'][index] : 'step-' + (index + 1)) &&
+    fields.every(key => typeof step[key] === 'string' && !!step[key].trim() && step[key].length <= 500 &&
+      !/[:][/][/]|www\.|javascript:|data:|[<>\x00-\x1f]/i.test(step[key])));
+}
+
 export function normalizeTaskMetadata(
   category: TaskCategory,
   metadata: unknown,
+  projectId?: string,
+  current?: Record<string, unknown>,
 ): Record<string, unknown> {
-  if (metadata === undefined || metadata === null) {
-    return {};
-  }
+  metadata ??= {};
   if (typeof metadata !== 'object' || Array.isArray(metadata)) {
     throw appError('META_OBJECT');
   }
-  const record = metadata as Record<string, unknown>;
-  const serialized = JSON.stringify(record);
+  const { reviewWorkflow = current?.reviewWorkflow, ...record } = metadata as Record<string, unknown>;
+  if (reviewWorkflow != null && (!validReviewWorkflow(reviewWorkflow) ||
+      (reviewWorkflow.workflowId === 'fictional-inbox' && (!projectId || projectId !== process.env.ARC_REVIEW_PROJECT_ID))))
+    throw appError('META_UNKNOWN_FIELD');
+  const normalized = reviewWorkflow ? { ...record, reviewWorkflow } : record;
+  const serialized = JSON.stringify(normalized);
   if (serialized.length > MAX_METADATA_BYTES) {
     throw appError('META_SIZE');
   }
@@ -117,7 +139,7 @@ export function normalizeTaskMetadata(
     throw appError('META_CODING_ONLY');
   }
 
-  return record;
+  return normalized;
 }
 
 if (require.main === module) {

@@ -24,7 +24,7 @@ async function withManualReview(run, origin = 'https://review.example.org') {
   const actor = randomUUID(), taskId = randomUUID(), projectId = randomUUID();
   const orgId = randomUUID(), objects = new Map();
   const config = { ARC_REVIEW_TASK_ID: taskId, ARC_REVIEW_PROJECT_ID: projectId,
-    ARC_REVIEW_USER_ID: actor, ARC_REVIEW_ORIGIN: origin, ARC_REVIEW_BUILD: 'fictional-inbox-v1' };
+    ARC_REVIEW_USER_ID: actor, ARC_REVIEW_ORIGIN: origin, ARC_REVIEW_BUILD: 'postinfinito-inbox-v1' };
   const previous = { ...process.env };
   const secret = randomUUID(), password = randomUUID();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'arc-manual-review-'));
@@ -50,7 +50,7 @@ async function withManualReview(run, origin = 'https://review.example.org') {
       CREATE TABLE project_members(project_id uuid, user_id uuid);
       CREATE TABLE task_evidence(id uuid PRIMARY KEY, task_id uuid, bucket text, object_key text, original_filename text,
         mime_type text, size_bytes bigint, uploaded_by_id uuid, checklist_item_id text);
-      CREATE TABLE tasks(id uuid PRIMARY KEY, project_id uuid, title text, task_number int, test_description text,
+      CREATE TABLE tasks(id uuid PRIMARY KEY, project_id uuid, title text, task_number int, test_description text, metadata jsonb DEFAULT '{}',
         status text DEFAULT 'qa_test', qa_checklist_state jsonb DEFAULT '{}', updated_at timestamptz DEFAULT now(),
         parent_task_id uuid, archived_in_cycle_id uuid, is_bug boolean DEFAULT false)`);
     await db.query('INSERT INTO users VALUES ($1)', [actor]);
@@ -111,14 +111,17 @@ if (require.main === module) void withManualReview(async ({ apiUrl, token, taskI
   const headers = { authorization: 'Bearer ' + token, 'content-type': 'application/json' };
   const post = (body, suffix = '') => fetch(url + suffix, { headers, method: 'POST', body: JSON.stringify(body) });
   assert.equal((await fetch(url)).status, 401);
-  const { version, revision, ready } = await (await fetch(url, { headers })).json();
+  const { version, revision, ready, appBuild, appUrl, steps } = await (await fetch(url, { headers })).json();
+  assert.equal(appBuild, 'postinfinito-inbox-v1');
+  assert.equal(appUrl, 'https://review.example.org/extension/review-app/index.html');
+  assert.ok(steps.every(step => step.preparation && step.humanDecision && step.acceptanceCriteria));
   assert.equal(ready, true);
   assert.equal((await post({ version, revision: 'stale' })).status, 409);
   const { launchId } = await (await post({ version, revision })).json();
   assert.ok(launchId);
   const body = { version, launchId, result: 'pass', results: { priority: 'pass', discovery: 'pass' } };
   assert.equal((await post(body, '/answer')).status, 400);
-  body.exercise = ['lia', 'Unread signal', 'found', ''];
+  body.exercise = ['priority-visible', 'discovery-visible'];
   const receipt = await (await post(body, '/answer')).json();
   assert.ok(receipt.receiptId);
   assert.equal((await post(body, '/answer')).status, 409);
@@ -174,6 +177,18 @@ if (require.main === module) void withManualReview(async ({ apiUrl, token, taskI
   assert.equal(blocked.ready, false);
   assert.equal(blocked.taskId, taskId);
   assert.equal((await post(body, '/answer')).status, 409);
+  const workflow = { workflowId: 'fictional-inbox', revision,
+    steps: steps.map(({ target, expected, ...fields }) => fields) };
+  const setPlan = plan => db.query('UPDATE tasks SET metadata=$1', [JSON.stringify({ reviewWorkflow: plan })]);
+  await setPlan(workflow);
+  const mapped = await (await fetch(url, { headers })).json();
+  assert.equal(mapped.ready, true);
+  assert.equal(mapped.steps[0].humanDecision, steps[0].humanDecision);
+  workflow.steps[0].humanDecision = 'Has the cue changed?';
+  await setPlan(workflow);
+  assert.equal((await post({ version: mapped.version, revision })).status, 409);
+  await setPlan({ ...workflow, url: 'https://example.org' });
+  assert.equal((await (await fetch(url, { headers })).json()).ready, false);
   await db.query('DELETE FROM project_members');
   assert.equal((await fetch(url, { headers })).status, 403);
   assert.equal((await fetch(download, { headers })).status, 403);

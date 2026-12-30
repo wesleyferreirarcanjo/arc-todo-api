@@ -4,6 +4,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { MinioStorageService } from '../storage/minio-storage.service';
 import { buildTaskEvidenceObjectKey } from '../storage/storage.utils';
 import { parseQaChecklistItems } from '../tasks/task-qa-checklist.util';
+import { inboxRevision as revision, validReviewWorkflow } from '../tasks/task-metadata.util';
 import { isUUID } from 'class-validator';
 import { createHash, randomUUID } from 'node:crypto';
 import { DataSource, EntityManager } from 'typeorm';
@@ -11,11 +12,14 @@ import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { ProjectAccessService } from '../projects/project-access.service';
 
 type User = { user: { id: string } };
-const revision = 'fictional-inbox-v1';
 const steps = [
   { id: 'priority', target: 'Ao abrir a lista, qual conversa você atenderia primeiro?',
+    preparation: 'Abrir a lista com conversas fictícias.', stoppingPoint: 'Lista de conversas visível.',
+    continuation: 'Avançar para a descoberta das respostas automáticas.',
     expected: ['você consegue apontar a conversa e explicar qual sinal visual ajudou na escolha.'] },
   { id: 'discovery', target: 'Tente encontrar as respostas automáticas sem ajuda.',
+    preparation: 'Manter a caixa de entrada aberta.', stoppingPoint: 'Tela de respostas automáticas ou dificuldade para encontrá-la.',
+    continuation: 'Concluir a revisão.',
     expected: ['você chega à tela certa sem precisar adivinhar. Se ficar em dúvida, registre onde se perdeu.'] },
 ];
 export const checklist = `Use somente a demonstração isolada com conversas fictícias. Não envie mensagens nem altere configurações.
@@ -35,15 +39,14 @@ function mediaExtension({ buffer, mimetype }: Express.Multer.File) {
 }
 
 export function validateAnswer(input: Record<string, unknown>, file?: Express.Multer.File) {
-  const { exercise, result, results } = input;
-  if (!Array.isArray(exercise) || exercise.length !== 4 ||
-      !exercise.every(x => typeof x === 'string' && x.length <= 500 && !x.includes('\0')) ||
-      !['lia', 'bruno', 'cora', 'davi'].includes(exercise[0]) || !exercise[1].trim() ||
-      !['found', 'lost'].includes(exercise[2]) || !results || typeof results !== 'object')
+  const { exercise, result, results, explanation } = input;
+  if (!Array.isArray(exercise) || exercise.length !== 2 || exercise[0] !== 'priority-visible' ||
+      !['discovery-visible', 'discovery-unresolved'].includes(exercise[1]) || !results || typeof results !== 'object' ||
+      (explanation !== undefined && (typeof explanation !== 'string' || explanation.length > 500 || explanation.includes('\0'))))
     throw new BadRequestException();
   const { priority, discovery } = results as Record<string, unknown>;
   if (![priority, discovery].every(r => r === 'pass' || r === 'fail') ||
-      (exercise[2] === 'lost' ? !exercise[3].trim() || discovery !== 'fail' : exercise[3] !== '') ||
+      (exercise[1] === 'discovery-unresolved' && discovery !== 'fail') ||
       result !== (priority === 'pass' && discovery === 'pass' ? 'pass' : 'fail'))
     throw new BadRequestException();
   const { errors = [], evidenceStep } = input;
@@ -59,11 +62,11 @@ export function validateAnswer(input: Record<string, unknown>, file?: Express.Mu
         seen.has(item.step + ':' + item.kind)) throw new BadRequestException();
     seen.add(item.step + ':' + item.kind);
   }
-  return { exercise, results: { priority, discovery }, result, ...(errors.length && { errors }),
+  return { exercise, results: { priority, discovery }, result, ...(explanation && { explanation }), ...(errors.length && { errors }),
     ...(file && { evidenceId: randomUUID(), evidenceStep }) };
 }
 
-// This grant authorizes only the embedded fictional workflow. No external navigation or task transitions.
+// The task cannot supply a browser destination or runner actions.
 function grant(userId: string, taskId?: string) {
   const { ARC_REVIEW_TASK_ID: id, ARC_REVIEW_PROJECT_ID: projectId, ARC_REVIEW_ORIGIN: origin,
     ARC_REVIEW_BUILD: build, ARC_REVIEW_USER_ID: actor } = process.env;
@@ -71,7 +74,8 @@ function grant(userId: string, taskId?: string) {
       actor !== userId || taskId !== id || build !== revision || !origin.startsWith('https://') ||
       !URL.canParse(origin) || new URL(origin).origin !== origin) return;
   return { userId, taskId: id, projectId, origin, revision, workflowId: 'fictional-inbox',
-    accountId: 'fictional', url: origin + '/?reviewTask=' + id, steps };
+    accountId: 'fictional', url: origin + '/?reviewTask=' + id, appOrigin: origin,
+    appUrl: origin + '/extension/review-app/index.html', appBuild: revision };
 }
 
 @UseGuards(JwtAuthGuard)
@@ -121,17 +125,21 @@ export class ManualReview {
     const { projectId } = scope;
     const project = await this.access.assertProjectAccess(userId, projectId);
     const receipt = (answer: ReturnType<typeof validateAnswer>) => ({
-      result: answer.result, errorCount: answer.errors?.reduce((n, e) => n + e.count, 0) ?? 0,
+      result: answer.result, errors: answer.errors ?? [], errorCount: answer.errors?.reduce((n, e) => n + e.count, 0) ?? 0,
       ...(answer.evidenceId && { evidenceId: answer.evidenceId, evidenceStep: answer.evidenceStep,
         evidencePath: `/organizations/${project.organizationId}/projects/${projectId}/tasks/${taskId}/evidence/${answer.evidenceId}/download` }),
     });
     let uploaded: { key: string; bucket: string } | undefined;
     const work = async (tx: EntityManager, bucket?: string) => {
-      const [card] = await tx.query(`SELECT title, task_number, test_description, qa_checklist_state, updated_at
+      const [card] = await tx.query(`SELECT title, task_number, test_description, qa_checklist_state, updated_at,
+          metadata->'reviewWorkflow' AS workflow
         FROM tasks WHERE id=$1 AND project_id=$2 AND status='qa_test' AND parent_task_id IS NULL
         AND archived_in_cycle_id IS NULL AND NOT is_bug FOR SHARE`, [taskId, projectId]);
       const state = card?.qa_checklist_state;
-      if (!card || card.test_description?.trim().replace(/\s+/g, ' ') !== checklist.replace(/\s+/g, ' ') ||
+      const workflow: unknown = card?.workflow;
+      const registered = validReviewWorkflow(workflow) && workflow.workflowId === scope.workflowId;
+      const legacy = workflow == null && card?.test_description?.trim().replace(/\s+/g, ' ') === checklist.replace(/\s+/g, ' ');
+      if (!card || (!legacy && !registered) ||
           !state || ![state.checkedItemIds ?? [], state.buggedItemIds ?? []].every(x => Array.isArray(x) && !x.length) ||
           Object.keys(state.buggedItemNotes ?? {}).length) {
         if (action !== 'read') throw new ConflictException();
@@ -140,7 +148,10 @@ export class ManualReview {
           ready: false, reason: 'Check the review task and checklist.' };
       }
       const version = createHash('sha256').update(JSON.stringify([scope, card])).digest('hex');
-      const row = { ...scope, version, ready: true, title: card.title,
+      const prompts = registered ? workflow.steps.map(step => ({ ...step, target: step.humanDecision,
+        expected: [step.acceptanceCriteria] })) : steps.map(step => ({ ...step, humanDecision: step.target,
+        acceptanceCriteria: step.expected[0] }));
+      const row = { ...scope, steps: prompts, version, ready: true, title: card.title,
         displayId: '#' + project.acronym.toLowerCase() + '-' + card.task_number };
       const keys = [taskId, projectId, userId, version];
       if (action === 'read') {
@@ -171,12 +182,12 @@ export class ManualReview {
       if (!saved) throw new ConflictException();
       if (file && answer.evidenceId && bucket) {
         const item = parseQaChecklistItems(card.test_description)[answer.evidenceStep === 'priority' ? 0 : 1];
-        if (!item) throw new ConflictException();
+        if (!item && !registered) throw new ConflictException();
         const name = 'review-' + answer.evidenceStep + '.' + mediaExtension(file);
         const key = buildTaskEvidenceObjectKey(taskId, answer.evidenceId, name);
         await tx.query(`INSERT INTO task_evidence (id,task_id,bucket,object_key,original_filename,mime_type,
           size_bytes,uploaded_by_id,checklist_item_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-        [answer.evidenceId, taskId, bucket, key, name, file.mimetype, file.size, userId, item.id]);
+        [answer.evidenceId, taskId, bucket, key, name, file.mimetype, file.size, userId, registered ? null : item!.id]);
         await this.storage.putObject(key, file.buffer, file.mimetype, bucket);
         uploaded = { key, bucket };
       }

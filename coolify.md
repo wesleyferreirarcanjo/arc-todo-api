@@ -109,7 +109,7 @@ This API runtime grant is off by default. Leave all five keys blank unless the o
 | `ARC_REVIEW_PROJECT_ID` | UUID of the project owning that card |
 | `ARC_REVIEW_USER_ID` | UUID of the signed-in reviewer |
 | `ARC_REVIEW_ORIGIN` | Exact trusted web origin for the card launch |
-| `ARC_REVIEW_BUILD` | Approved build identifier for the isolated review |
+| `ARC_REVIEW_BUILD` | `postinfinito-inbox-v1` only after publishing the isolated app and extension 0.17.15. Earlier builds cannot launch. |
 
 ## Optional Clef checkpoints
 

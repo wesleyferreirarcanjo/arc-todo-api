@@ -355,7 +355,7 @@ export class TasksService {
 
     const category = dto.category ?? DEFAULT_TASK_CATEGORY;
     assertTaskCategory(category);
-    const metadata = normalizeTaskMetadata(category, dto.metadata);
+    const metadata = normalizeTaskMetadata(category, dto.metadata, projectId);
 
     let assigneeId = resolveCreateAssigneeId(
       dto.assigneeId,
@@ -586,6 +586,7 @@ export class TasksService {
       task.metadata = normalizeTaskMetadata(
         nextCategory,
         dto.metadata !== undefined ? dto.metadata : task.metadata,
+        projectId, task.metadata,
       );
     }
     if (dto.category !== undefined) {
@@ -991,6 +992,7 @@ export class TasksService {
       displayId: formatTaskDisplayId(projectAcronym, task.taskNumber),
       category: task.category ?? DEFAULT_TASK_CATEGORY,
       metadata: task.metadata ?? {},
+      ...(task.projectId === process.env.ARC_REVIEW_PROJECT_ID && { inboxWorkflow: true }),
       isBug: task.isBug ?? false,
       bugReason: task.bugReason ?? null,
       buggedAt: task.buggedAt ? task.buggedAt.toISOString() : null,
