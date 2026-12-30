@@ -1,6 +1,6 @@
 import { DesignReview, reviewProjection } from '../generation/design-review.entity';
 import { requireInput } from '../generation/plan';
-import { forwardRef, Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import { ConflictException, forwardRef, Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { verificationEnabled } from '../qa-runs/verification-enabled';
 import { VerificationInventory } from '../qa-runs/verification-policy';
@@ -501,7 +501,9 @@ export class TasksService {
     projectId: string,
     taskId: string,
     dto: UpdateTaskDto,
+    reviewDone?: (tx: EntityManager) => Promise<() => Promise<void>>,
   ): Promise<TaskResponse> {
+    if (reviewDone) requireInput(dto.status === TaskStatus.DONE && Object.keys(dto).length === 1);
     const task = await this.findTaskEntity(userId, orgId, projectId, taskId);
     const withPlan = requestedPlan(dto);
     if (withPlan) requireInput(!task.metadata?.reviewOnly && !task.parentTaskId &&
@@ -517,7 +519,7 @@ export class TasksService {
     const previousStatus = task.status;
     // Reject combined move/bug patches before any family side effects.
     const guardedDone = verificationEnabled && !!this.verificationInventory && dto.status === TaskStatus.DONE;
-    if (guardedDone)
+    if (guardedDone && !reviewDone)
       await this.guardManualDone(this.dataSource.manager, projectId, taskId);
 
     const nextDescriptions = resolveDescriptionFields(dto, {
@@ -699,8 +701,19 @@ export class TasksService {
           const verification = await taskVerification(tx, this.verificationInventory, projectId, userId, taskId, dto);
           return { saved, verification };
         })
-      : guardedDone
+      : guardedDone || reviewDone
         ? await this.dataSource.transaction(async tx => {
+            if (reviewDone) {
+              const [project] = await tx.query('SELECT organization_id FROM projects WHERE id=$1 FOR UPDATE', [projectId]);
+              if (project?.organization_id !== orgId || previousStatus !== TaskStatus.QA_TEST) throw new ConflictException();
+              const recordCompletion = await reviewDone(tx);
+              if (await this.reviewCompletionBlock(tx, projectId, taskId, true)) throw new ConflictException();
+              // The locked receipt permits one status change only. Never cascade or rewrite other task fields.
+              const result = await tx.update(Task, { id: taskId, projectId, status: TaskStatus.QA_TEST }, { status: TaskStatus.DONE });
+              if (result.affected !== 1) throw new ConflictException();
+              await recordCompletion();
+              return { saved: task, verification: {} };
+            }
             await tx.query('SELECT id FROM projects WHERE id=$1 FOR UPDATE', [projectId]);
             await this.guardManualDone(tx, projectId, taskId);
             const saved = await tx.save(task);
@@ -743,12 +756,12 @@ export class TasksService {
       await this.historyRepository.save(entries);
     }
 
-    if (!guardedDone && !task.parentTaskId && dto.status === TaskStatus.DONE) {
+    if (!reviewDone && !guardedDone && !task.parentTaskId && dto.status === TaskStatus.DONE) {
       await this.completeAllSubtasks(taskId);
     }
 
     const [enriched] = await this.enrichTaskResponses([saved], {
-      includeSubtasks: !saved.parentTaskId,
+      includeSubtasks: !reviewDone && !saved.parentTaskId,
     });
 
     if (dto.status !== undefined && dto.status !== previousStatus) {
@@ -942,13 +955,24 @@ export class TasksService {
     await this.tasksRepository.save(subtasks);
   }
 
+  async reviewCompletionBlock(tx: EntityManager, projectId: string, taskId: string, lock: boolean) {
+    const children = await tx.query('SELECT status FROM tasks WHERE parent_task_id=$1' + (lock ? ' FOR UPDATE' : ''), [taskId]);
+    if (children.some((child: { status: string }) => child.status !== TaskStatus.DONE)) return 'open-subtasks';
+    if (verificationEnabled && this.verificationInventory && await this.protectedDone(tx, projectId, taskId))
+      return 'completion-guard';
+  }
+
   private async guardManualDone(tx: EntityManager, projectId: string, taskId: string) {
+    requireInput(!await this.protectedDone(tx, projectId, taskId));
+  }
+
+  private async protectedDone(tx: EntityManager, projectId: string, taskId: string) {
     const [protectedPlan] = await tx.query(`SELECT 1 FROM projects p
       WHERE p.id=$1 AND lower(trim(p.acronym)) <> 'arj'
         AND p.verification_policy @> '{"mode":"automated","stopped":false}'::jsonb
         AND EXISTS (SELECT 1 FROM verification_plans v JOIN tasks t ON t.id=v.task_id
           WHERE v.project_id=p.id AND (t.id=$2 OR t.parent_task_id=$2))`, [projectId, taskId]);
-    requireInput(!protectedPlan);
+    return !!protectedPlan;
   }
 
   private async completeAllSubtasks(parentTaskId: string, repository = this.tasksRepository): Promise<void> {

@@ -101,11 +101,12 @@ To roll back, clear `ASSISTED_PROJECT_IDS`, redeploy all API replicas and repeat
 
 ## Scoped fictional Inbox review
 
-This API runtime grant is off by default. Leave all five keys blank unless the owner approves one isolated review. Keep broad QA verification off. Clear the grant and redeploy to disable it.
+This API runtime grant is off by default. Leave the keys blank unless the owner approves isolated reviews. Keep broad QA verification off. Clear both task settings and redeploy to disable it.
 
 | Key | Scope |
 | --- | --- |
 | `ARC_REVIEW_TASK_ID` | UUID of the single disposable review card |
+| `ARC_REVIEW_TASK_IDS` | Optional replacement for the single ID. Comma-separated list of up to 50 task UUIDs in the same project for the same actor. Invalid lists disable access. |
 | `ARC_REVIEW_PROJECT_ID` | UUID of the project owning that card |
 | `ARC_REVIEW_USER_ID` | UUID of the signed-in reviewer |
 | `ARC_REVIEW_ORIGIN` | Exact trusted web origin for the card launch |

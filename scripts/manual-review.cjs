@@ -11,6 +11,8 @@ const { DataSource } = require('typeorm');
 const { Strategy, ExtractJwt } = require('passport-jwt');
 const passport = require('passport');
 const jwt = require('jsonwebtoken');
+if (require.main === module) process.env.ARC_QA_VERIFICATION = 'on';
+const { getDatabaseConfig } = require('../dist/database/database.config');
 const { ManualReview, checklist } = require('../dist/qa-runs/manual-review');
 const { ProjectAccessService } = require('../dist/projects/project-access.service');
 const { MinioStorageService } = require('../dist/storage/minio-storage.service');
@@ -23,7 +25,7 @@ const { ManualReview1790902143000 } = require('../dist/migrations/1790902143000-
 async function withManualReview(run, origin = 'https://review.example.org') {
   const actor = randomUUID(), taskId = randomUUID(), projectId = randomUUID();
   const orgId = randomUUID(), objects = new Map();
-  const config = { ARC_REVIEW_TASK_ID: taskId, ARC_REVIEW_PROJECT_ID: projectId,
+  const config = { ARC_REVIEW_TASK_IDS: '', ARC_REVIEW_TASK_ID: taskId, ARC_REVIEW_PROJECT_ID: projectId,
     ARC_REVIEW_USER_ID: actor, ARC_REVIEW_ORIGIN: origin, ARC_REVIEW_BUILD: 'postinfinito-inbox-v1' };
   const previous = { ...process.env };
   const secret = randomUUID(), password = randomUUID();
@@ -44,17 +46,20 @@ async function withManualReview(run, origin = 'https://review.example.org') {
     pg('pg_ctl', ['-l', path.join(dir, 'pg.log'), '-o', '-h 127.0.0.1 -p ' + port, '-w', 'start']);
     started = true;
     db = await new DataSource({ type: 'postgres', host: '127.0.0.1', port, username: 'postgres',
-      password, database: 'postgres' }).initialize();
-    await db.query(`CREATE TABLE users(id uuid PRIMARY KEY);
-      CREATE TABLE projects(id uuid PRIMARY KEY);
+      password, database: 'postgres', extra: { options: '-c timezone=America/Sao_Paulo' },
+      entities: getDatabaseConfig(new ConfigService()).entities }).initialize();
+    assert.equal((await db.query('SHOW TIME ZONE'))[0].TimeZone, 'America/Sao_Paulo');
+    await db.query(`CREATE TABLE users(id uuid PRIMARY KEY, is_admin boolean DEFAULT false);
+      CREATE TABLE projects(id uuid PRIMARY KEY, organization_id uuid, acronym text DEFAULT 'lab', verification_policy jsonb);
+      CREATE TABLE verification_plans(task_id uuid, project_id uuid);
       CREATE TABLE project_members(project_id uuid, user_id uuid);
       CREATE TABLE task_evidence(id uuid PRIMARY KEY, task_id uuid, bucket text, object_key text, original_filename text,
         mime_type text, size_bytes bigint, uploaded_by_id uuid, checklist_item_id text);
       CREATE TABLE tasks(id uuid PRIMARY KEY, project_id uuid, title text, task_number int, test_description text, metadata jsonb DEFAULT '{}',
-        status text DEFAULT 'qa_test', qa_checklist_state jsonb DEFAULT '{}', updated_at timestamptz DEFAULT now(),
-        parent_task_id uuid, archived_in_cycle_id uuid, is_bug boolean DEFAULT false)`);
+        status text DEFAULT 'qa_test', qa_checklist_state jsonb DEFAULT '{}', updated_at timestamp NOT NULL DEFAULT now(),
+        parent_task_id uuid REFERENCES tasks(id), archived_in_cycle_id uuid, is_bug boolean DEFAULT false)`);
     await db.query('INSERT INTO users VALUES ($1)', [actor]);
-    await db.query('INSERT INTO projects VALUES ($1)', [projectId]);
+    await db.query('INSERT INTO projects VALUES ($1,$2)', [projectId, orgId]);
     await db.query('INSERT INTO project_members VALUES ($1,$2)', [projectId, actor]);
     await db.query("INSERT INTO tasks(id,project_id,title,task_number,test_description) VALUES ($1,$2,'Fictional inbox',1,$3)",
       [taskId, projectId, checklist]);
@@ -64,7 +69,7 @@ async function withManualReview(run, origin = 'https://review.example.org') {
       (payload, done) => done(null, { id: payload.sub })));
     const access = new ProjectAccessService({ findOne: async () => ({ isAdmin: false }) }, {
       findOne: async ({ where }) => (await db.query('SELECT 1 FROM project_members WHERE project_id=$1 AND user_id=$2',
-        [where.projectId, where.userId])).length ? { project: { acronym: 'lab', organizationId: orgId } } : null,
+        [where.projectId, where.userId])).length ? { project: { name: 'Review lab', acronym: 'lab', organizationId: orgId } } : null,
     });
     const storage = {
       getMaxUploadBytes: () => 20 * 1024 * 1024,
@@ -74,11 +79,18 @@ async function withManualReview(run, origin = 'https://review.example.org') {
       getObjectStream: async key => ({ stream: require('node:stream').Readable.from(objects.get(key)),
         stat: { size: objects.get(key).length } }),
     };
-    const tasks = { findOne: async (user, org, project, task) => {
-      if (org !== orgId || project !== projectId || task !== taskId) throw new (require('@nestjs/common').ForbiddenException)();
-      await access.assertProjectAccess(user, project);
-      return { id: taskId };
-    } };
+    const events = [];
+    const tasks = new TasksService({ findOne: async ({ where }) => (await db.query(
+      'SELECT id,title,status,metadata,project_id AS "projectId",parent_task_id AS "parentTaskId" FROM tasks WHERE id=$1 AND project_id=$2',
+      [where.id, where.projectId]))[0] }, {}, {}, { findOne: async (user, org, project) => {
+      if (org !== orgId || project !== projectId) throw new (require('@nestjs/common').ForbiddenException)();
+      return access.assertProjectAccess(user, project);
+    } }, access, db, storage, { record: () => events.push('activity') }, { notifyUser: () => events.push('notice') },
+    { emitTaskIfQueued: () => events.push('queue-event') }, { removeTaskFromAllQueues: async () => events.push('queue') },
+    {}, {}, {});
+    tasks.findOne = (...args) => tasks.findTaskEntity(...args);
+    tasks.enrichTaskResponses = async rows => rows.map(row => ({ ...row, displayId: '#lab-1' }));
+    tasks.completeAllSubtasks = () => assert.fail('Review completion must never cascade');
     const evidence = new TaskEvidenceService({ findOne: async ({ where }) => (await db.query(
       'SELECT object_key AS "objectKey", bucket, original_filename AS "originalFilename", mime_type AS "mimeType" FROM task_evidence WHERE id=$1 AND task_id=$2',
       [where.id, where.taskId]))[0] }, tasks, storage);
@@ -91,7 +103,7 @@ async function withManualReview(run, origin = 'https://review.example.org') {
     app = await NestFactory.create(Local, { logger: false, abortOnError: false });
     await app.listen(0, '127.0.0.1');
     return await run({ apiUrl: await app.getUrl(), token: jwt.sign({ sub: actor }, secret, { expiresIn: '15m' }),
-      actor, taskId, projectId, origin, db, objects, orgId, storage });
+      actor, taskId, projectId, origin, db, objects, orgId, storage, events });
   } finally {
     for (const key of Object.keys(config)) {
       if (previous[key] === undefined) delete process.env[key];
@@ -106,7 +118,7 @@ async function withManualReview(run, origin = 'https://review.example.org') {
 }
 module.exports = { withManualReview };
 
-if (require.main === module) void withManualReview(async ({ apiUrl, token, taskId, db, objects, storage }) => {
+if (require.main === module) void withManualReview(async ({ apiUrl, token, taskId, projectId, actor, db, objects, storage, events }) => {
   const url = apiUrl + '/qa-runs/manual-review/' + taskId;
   const headers = { authorization: 'Bearer ' + token, 'content-type': 'application/json' };
   const post = (body, suffix = '') => fetch(url + suffix, { headers, method: 'POST', body: JSON.stringify(body) });
@@ -128,8 +140,13 @@ if (require.main === module) void withManualReview(async ({ apiUrl, token, taskI
   const saved = await (await fetch(url, { headers })).json();
   assert.equal(saved.ready, false);
   assert.equal(saved.receiptId, receipt.receiptId);
+  assert.equal(saved.status, 'approved');
+  assert.equal(saved.canComplete, true);
+  const complete = { version, receiptId: receipt.receiptId };
+  assert.equal((await post({ ...complete, receiptId: randomUUID() }, '/complete')).status, 409);
   await db.query("UPDATE tasks SET updated_at=updated_at+interval '1 second'");
   const next = await (await fetch(url, { headers })).json();
+  assert.equal((await post(complete, '/complete')).status, 409);
   const launch = await (await post({ version: next.version, revision })).json();
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
   const attach = (answer, bytes = png) => {
@@ -163,6 +180,8 @@ if (require.main === module) void withManualReview(async ({ apiUrl, token, taskI
   const replay = await (await fetch(url, { headers })).json();
   assert.equal(replay.evidenceId, failed.evidenceId);
   assert.equal(replay.errorCount, 2);
+  assert.equal(replay.status, 'needs-attention');
+  assert.equal((await post({ version: next.version, receiptId: failed.receiptId }, '/complete')).status, 409);
   await db.query("UPDATE tasks SET updated_at=updated_at+interval '1 second'");
   const latest = await (await fetch(url, { headers })).json();
   const current = await (await post({ version: latest.version, revision })).json();
@@ -189,6 +208,43 @@ if (require.main === module) void withManualReview(async ({ apiUrl, token, taskI
   assert.equal((await post({ version: mapped.version, revision })).status, 409);
   await setPlan({ ...workflow, url: 'https://example.org' });
   assert.equal((await (await fetch(url, { headers })).json()).ready, false);
+  const second = randomUUID(), child = randomUUID();
+  const list = async () => (await (await fetch(apiUrl + '/qa-runs/manual-review', { headers })).json()).items;
+  await db.query('INSERT INTO tasks(id,project_id,title,task_number,test_description) VALUES ($1,$2,$3,2,$4)',
+    [second, projectId, 'Review two', checklist]);
+  assert.equal((await list()).length, 1);
+  process.env.ARC_REVIEW_TASK_IDS = taskId + ',invalid';
+  assert.equal((await list()).length, 0);
+  process.env.ARC_REVIEW_TASK_IDS = [taskId, second, second].join(',');
+  const rows = await list();
+  assert.deepEqual(rows.map(item => item.status), ['needs-attention', 'ready']);
+  const send = (payload, suffix = '') => fetch(apiUrl + '/qa-runs/manual-review/' + second + suffix,
+    { headers, method: 'POST', body: JSON.stringify(payload) });
+  const start = await (await send({ version: rows[1].version, revision })).json();
+  const approval = await (await send({ ...body, version: start.version, launchId: start.launchId,
+    errors: [{ step: 'priority', kind: 'runtime', count: 1 }] }, '/answer')).json();
+  const finish = () => send({ version: start.version, receiptId: approval.receiptId }, '/complete');
+  await db.query('INSERT INTO tasks(id,project_id,parent_task_id) VALUES($1,$2,$3)', [child, projectId, second]);
+  assert.equal((await list())[1].reasonCode, 'open-subtasks');
+  assert.equal((await finish()).status, 409);
+  assert.equal((await db.query('SELECT status FROM tasks WHERE id=$1', [child]))[0].status, 'qa_test');
+  await db.query("UPDATE tasks SET status='done' WHERE id=$1", [child]);
+  await db.query("UPDATE projects SET verification_policy=$1", [{ mode: 'automated', stopped: false }]);
+  await db.query('INSERT INTO verification_plans VALUES ($1,$2)', [second, projectId]);
+  assert.equal((await list())[1].reasonCode, 'completion-guard');
+  assert.equal((await finish()).status, 409);
+  await db.query('UPDATE projects SET verification_policy=NULL');
+  await db.query('DELETE FROM project_members');
+  assert.equal((await finish()).status, 403);
+  await db.query('INSERT INTO project_members VALUES ($1,$2)', [projectId, actor]);
+  const results = await Promise.all([finish(), finish()]);
+  assert.deepEqual(results.map(response => response.status).sort(), [201, 409]);
+  const done = (await list())[1];
+  assert.equal(done.completed, true);
+  assert.equal(done.canComplete, false);
+  assert.equal(done.receiptId, approval.receiptId);
+  assert.equal(done.errorCount, 1);
+  assert.deepEqual(events, ['queue', 'activity', 'notice', 'queue-event']);
   await db.query('DELETE FROM project_members');
   assert.equal((await fetch(url, { headers })).status, 403);
   assert.equal((await fetch(download, { headers })).status, 403);

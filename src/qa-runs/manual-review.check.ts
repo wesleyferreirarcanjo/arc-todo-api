@@ -39,7 +39,7 @@ assert.throws(() => validateAnswer({ ...lost, evidenceId: randomUUID() }));
 async function check() {
   const user = { user: { id: randomUUID() } };
   const task = randomUUID();
-  const api = new ManualReview({} as never, {} as never, {} as never);
+  const api = new ManualReview({} as never, {} as never, {} as never, {} as never);
   Object.assign(process.env, { ARC_REVIEW_TASK_ID: task, ARC_REVIEW_PROJECT_ID: randomUUID(),
     ARC_REVIEW_USER_ID: user.user.id, ARC_REVIEW_ORIGIN: 'https://example.org',
     ARC_REVIEW_BUILD: 'postinfinito-inbox-v1' });

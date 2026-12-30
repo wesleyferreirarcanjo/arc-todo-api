@@ -4,6 +4,8 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { MinioStorageService } from '../storage/minio-storage.service';
 import { buildTaskEvidenceObjectKey } from '../storage/storage.utils';
 import { parseQaChecklistItems } from '../tasks/task-qa-checklist.util';
+import { TasksService } from '../tasks/tasks.service';
+import { TaskStatus } from '../tasks/task.enums';
 import { inboxRevision as revision, validReviewWorkflow } from '../tasks/task-metadata.util';
 import { isUUID } from 'class-validator';
 import { createHash, randomUUID } from 'node:crypto';
@@ -70,12 +72,18 @@ export function validateAnswer(input: Record<string, unknown>, file?: Express.Mu
     ...(file && { evidenceId: randomUUID(), evidenceStep }) };
 }
 
-// The task cannot supply a browser destination or runner actions.
-function grant(userId: string, taskId?: string) {
-  const { ARC_REVIEW_TASK_ID: id, ARC_REVIEW_PROJECT_ID: projectId, ARC_REVIEW_ORIGIN: origin,
+function allowedTasks() {
+  const ids = (process.env.ARC_REVIEW_TASK_IDS?.trim() || process.env.ARC_REVIEW_TASK_ID || '')
+    .split(',').map(id => id.trim());
+  return ids.length <= 50 && ids.every(id => isUUID(id)) ? [...new Set(ids)] : [];
+}
+
+// Keep the scope field order stable for existing receipt hashes.
+function grant(userId: string, id: string) {
+  const { ARC_REVIEW_PROJECT_ID: projectId, ARC_REVIEW_ORIGIN: origin,
     ARC_REVIEW_BUILD: build, ARC_REVIEW_USER_ID: actor } = process.env;
-  if (!id || !projectId || !origin || !isUUID(id) || !isUUID(projectId) || !isUUID(userId) ||
-      actor !== userId || taskId !== id || build !== revision || !origin.startsWith('https://') ||
+  if (!allowedTasks().includes(id) || !projectId || !origin || !isUUID(projectId) || !isUUID(userId) ||
+      actor !== userId || build !== revision || !origin.startsWith('https://') ||
       !URL.canParse(origin) || new URL(origin).origin !== origin) return;
   return { userId, taskId: id, projectId, origin, revision, workflowId: 'fictional-inbox',
     accountId: 'fictional', url: origin + '/?reviewTask=' + id, appOrigin: origin,
@@ -85,14 +93,17 @@ function grant(userId: string, taskId?: string) {
 @UseGuards(JwtAuthGuard)
 @Controller('qa-runs/manual-review')
 export class ManualReview {
-  constructor(private db: DataSource, private access: ProjectAccessService, private storage: MinioStorageService) {}
+  constructor(private db: DataSource, private access: ProjectAccessService, private storage: MinioStorageService,
+    private tasks: TasksService) {}
 
   @Get()
   @Header('Cache-Control', 'private, no-store')
   async inbox(@Req() req: User) {
-    const scope = grant(req.user.id, process.env.ARC_REVIEW_TASK_ID);
-    if (!scope) return { items: [] };
-    return { items: [await this.read(req, scope.taskId)] };
+    const items = [];
+    for (const id of allowedTasks()) {
+      if (grant(req.user.id, id)) items.push(await this.read(req, id));
+    }
+    return { items };
   }
 
   @Get(':taskId')
@@ -122,7 +133,15 @@ export class ManualReview {
     return this.perform(req.user.id, taskId, 'answer', body, file);
   }
 
-  private async perform(userId: string, taskId: string, action: 'read' | 'launch' | 'answer',
+  @Post(':taskId/complete')
+  @Header('Cache-Control', 'private, no-store')
+  complete(@Req() req: User, @Param('taskId', ParseUUIDPipe) taskId: string, @Body() body: Record<string, unknown>) {
+    if (!body || !isUUID(body.receiptId) || typeof body.version !== 'string' || Object.keys(body).length !== 2)
+      throw new BadRequestException();
+    return this.perform(req.user.id, taskId, 'complete', body);
+  }
+
+  private async perform(userId: string, taskId: string, action: 'read' | 'launch' | 'answer' | 'complete',
     body?: Record<string, unknown>, file?: Express.Multer.File) {
     const scope = grant(userId, taskId);
     if (!scope) throw new ForbiddenException();
@@ -135,35 +154,67 @@ export class ManualReview {
     });
     let uploaded: { key: string; bucket: string } | undefined;
     const work = async (tx: EntityManager, bucket?: string) => {
-      const [card] = await tx.query(`SELECT title, task_number, test_description, qa_checklist_state, updated_at,
+      const completing = action === 'complete';
+      const [snapshot] = await tx.query(`SELECT title, task_number, test_description, qa_checklist_state, updated_at,
+          status, extract(epoch FROM updated_at) AS stamp,
           metadata->'reviewWorkflow' AS workflow
-        FROM tasks WHERE id=$1 AND project_id=$2 AND status='qa_test' AND parent_task_id IS NULL
-        AND archived_in_cycle_id IS NULL AND NOT is_bug FOR SHARE`, [taskId, projectId]);
+        FROM tasks WHERE id=$1 AND project_id=$2 AND status IN ('qa_test','done') AND parent_task_id IS NULL
+        AND archived_in_cycle_id IS NULL AND NOT is_bug AND NOT metadata @> '{"reviewOnly":true}'
+        FOR ${completing ? 'UPDATE' : 'SHARE'}`, [taskId, projectId]);
+      const { status, stamp, ...card } = snapshot ?? {};
+      const base = { userId, projectId, taskId, projectName: project.name, completed: false, canComplete: false,
+        displayId: snapshot ? '#' + project.acronym.toLowerCase() + '-' + card.task_number : '',
+        title: card.title ?? 'Review unavailable' };
       const state = card?.qa_checklist_state;
       const workflow: unknown = card?.workflow;
       const registered = validReviewWorkflow(workflow) && workflow.workflowId === scope.workflowId;
       const legacy = workflow == null && card?.test_description?.trim().replace(/\s+/g, ' ') === checklist.replace(/\s+/g, ' ');
-      if (!card || (!legacy && !registered) ||
+      if (!snapshot || (!legacy && !registered) ||
           !state || ![state.checkedItemIds ?? [], state.buggedItemIds ?? []].every(x => Array.isArray(x) && !x.length) ||
           Object.keys(state.buggedItemNotes ?? {}).length) {
         if (action !== 'read') throw new ConflictException();
-        return { userId, projectId, taskId, title: card?.title ?? 'Review unavailable',
-          displayId: card ? '#' + project.acronym.toLowerCase() + '-' + card.task_number : '',
+        return { ...base, status: 'needs-attention', reasonCode: 'not-eligible',
           ready: false, reason: 'Check the review task and checklist.' };
       }
       const version = createHash('sha256').update(JSON.stringify([scope, card])).digest('hex');
       const prompts = (registered ? workflow.steps : steps).map(step => ({
         ...step, target: step.humanDecision, expected: [step.acceptanceCriteria],
       }));
-      const row = { ...scope, steps: prompts, version, ready: true, title: card.title,
-        displayId: '#' + project.acronym.toLowerCase() + '-' + card.task_number };
+      const row = { ...scope, ...base, steps: prompts, version, ready: true, status: 'ready' };
       const keys = [taskId, projectId, userId, version];
-      if (action === 'read') {
-        const [saved] = await tx.query(`SELECT receipt_id AS "receiptId", answer
-          FROM manual_review_launches WHERE task_id=$1 AND project_id=$2 AND user_id=$3 AND version=$4
-          AND receipt_id IS NOT NULL`, keys);
-        return saved ? { ...row, ready: false, reason: 'Review saved.', receiptId: saved.receiptId,
-          ...receipt(saved.answer) } : row;
+      if (status === 'done' && action !== 'read') throw new ConflictException();
+      if (action === 'read' || completing) {
+        const done = status === 'done';
+        const [saved] = await tx.query(`SELECT receipt_id AS "receiptId", answer, version
+          FROM manual_review_launches WHERE task_id=$1 AND project_id=$2 AND user_id=$3
+          AND ${done ? "answer->>'completedAt'=$4" : 'version=$4'} AND revision=$5
+          AND receipt_id IS NOT NULL ${completing ? 'FOR UPDATE' : ''}`,
+        [taskId, projectId, userId, done ? stamp : version, revision]);
+        if (!saved) {
+          if (completing) throw new ConflictException();
+          return done ? { ...base, ready: false, status: 'needs-attention', reasonCode: 'not-eligible',
+            reason: 'Review unavailable.' } : row;
+        }
+        const { answer } = saved;
+        const approved = answer.result === 'pass' && answer.results?.priority === 'pass' &&
+          answer.results?.discovery === 'pass' && answer.exercise?.[0] === 'priority-visible' &&
+          answer.exercise?.[1] === 'discovery-visible';
+        if (completing) {
+          if (body?.version !== version || body.receiptId !== saved.receiptId || !approved ||
+              answer.completedAt || JSON.stringify(grant(userId, taskId)) !== JSON.stringify(scope)) throw new ConflictException();
+          const [actor] = await tx.query('SELECT is_admin FROM users WHERE id=$1 FOR SHARE', [userId]);
+          if (!actor || (!actor.is_admin && !(await tx.query(
+            'SELECT 1 FROM project_members WHERE project_id=$1 AND user_id=$2 FOR SHARE', [projectId, userId])).length))
+            throw new ForbiddenException();
+          return;
+        }
+        const reasonCode = done ? undefined : !approved ? 'rejected' :
+          await this.tasks.reviewCompletionBlock(tx, projectId, taskId, false);
+        return { ...row, version: saved.version, ready: false, completed: done, canComplete: !done && !reasonCode,
+          status: done ? 'completed' : reasonCode ? 'needs-attention' : 'approved', reasonCode,
+          reason: done ? 'Completed.' : reasonCode === 'open-subtasks' ? 'Finish open subtasks first.' :
+            reasonCode === 'completion-guard' ? 'Verification required.' : 'Review saved.',
+          receiptId: saved.receiptId, ...receipt(answer) };
       }
       if (!body || body.version !== version) throw new ConflictException();
       if (action === 'launch') {
@@ -197,6 +248,20 @@ export class ManualReview {
       }
       return { ...saved, ...receipt(answer) };
     };
+    if (action === 'complete') {
+      await this.tasks.update(userId, project.organizationId, projectId, taskId, { status: TaskStatus.DONE },
+        async tx => {
+          await work(tx);
+          return async () => {
+            // Use the persisted timestamp, including the database column's timezone semantics and precision.
+            const [, count] = await tx.query(`UPDATE manual_review_launches r SET answer=r.answer ||
+              jsonb_build_object('completedAt',extract(epoch FROM t.updated_at)::text)
+              FROM tasks t WHERE r.receipt_id=$1 AND t.id=r.task_id AND t.status='done'`, [body!.receiptId]);
+            if (count !== 1) throw new ConflictException();
+          };
+        });
+      return { taskId, receiptId: body!.receiptId, completed: true };
+    }
     if (!file) return this.db.transaction(work);
     try {
       return await this.storage.withR2Space(file.size, (bucket, tx) => work(tx, bucket));
