@@ -1,3 +1,6 @@
+import { validCheckpoint, ReviewCheckpoint, ReviewedCheckpoint } from '../workflows/revisions';
+import { parseQaChecklistItems } from './task-qa-checklist.util';
+import type { Reply } from '../qa-runs/exceptions';
 import { verificationEnabled } from '../qa-runs/verification-enabled';
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { isUUID } from 'class-validator';
@@ -14,13 +17,13 @@ type Target = {
 };
 type Check = {
   kind: 'journey' | 'external' | 'volume' | 'audit' | 'design' | 'ux' | 'business';
-  required: boolean; rationale: string;
+  required: boolean; rationale: string; decisionKey?: string;
 } & Partial<Target> & { evidence?: ('before' | 'after')[] };
 type Mapped = AcceptanceOutcome & {
   features: string[]; rules: string[]; contributors: string[]; requirementRevision: string; checks: Check[];
 };
 type Contribution = { id: string; implementation: string | null };
-type PlanTask = { id: string; projectId: string; contributions: Contribution[] };
+type PlanTask = { id: string; projectId: string; testDescription?: string | null; contributions: Contribution[] };
 export type VerificationVisit = Visit & {
   taskId: string; fingerprint: string; scenario?: string; profile?: string;
 };
@@ -32,6 +35,19 @@ export type PlanImpact = {
   outcomes: Mapped[];
   candidates: (Target & { available: boolean; affected: boolean })[];
   visits?: VerificationVisit[];
+  review?: { bindings: ReviewDefinition[]; checkpoints: ReviewedCheckpoint[] };
+};
+
+export type ReviewDefinition = {
+  outcomeId: string; key: string; itemId: string; label: string; prompt: string;
+  mode: 'observe' | 'interact' | 'explore'; maxSteps?: number; hints: 'hidden' | 'allowed';
+  answers: Reply['result'][]; evidence: ('before' | 'after')[]; checkpoint: ReviewCheckpoint;
+};
+export type ReviewBinding = ReviewDefinition & {
+  version: 1; decisionId: string; fingerprint: string;
+};
+type ReviewPlan = {
+  status: 'none' | 'missing' | 'blocked' | 'ready'; decisions: ReviewBinding[];
 };
 
 function acceptance(input: AcceptanceOutcome[]) {
@@ -52,10 +68,47 @@ function identity(taskId: string, value: unknown) {
       ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v), 1);
 }
 
+function reviewBindings(task: PlanTask, commit: string, review: NonNullable<PlanImpact['review']>,
+  required: { outcomeId: string; key: string; fingerprint: string }[]): ReviewPlan {
+  const blocked: ReviewPlan = { status: 'blocked', decisions: [] };
+  const { bindings, checkpoints } = review;
+  if (!Array.isArray(bindings) || !Array.isArray(checkpoints)) return blocked;
+  const source = task.testDescription?.replace(/\r\n/g, '\n');
+  if (source?.trim() === '[arc:human-review=none:v1]')
+    return bindings.length || required.length ? blocked : { status: 'none', decisions: [] };
+  const items = parseQaChecklistItems(source);
+  if (!items.length) return { status: 'missing', decisions: [] };
+  if (!required.length || required.length !== bindings.length ||
+      new Set(bindings.map(b => b?.itemId)).size !== bindings.length) return blocked;
+  const decisions: ReviewBinding[] = [];
+  for (const { outcomeId, key, fingerprint } of required) {
+    const matches = bindings.filter(b => b?.outcomeId === outcomeId && b.key === key);
+    if (matches.length !== 1 || !/^[\w.-]{1,80}$/.test(key)) return blocked;
+    const binding = matches[0];
+    const { itemId, prompt, mode, hints, answers, evidence, checkpoint, maxSteps } = binding;
+    if (!items.some(i => i.id === itemId && i.label === binding.label) ||
+        typeof prompt !== 'string' || !prompt.trim() || prompt.length > 500 || /[\r\n\0]/.test(prompt) ||
+        !['observe', 'interact', 'explore'].includes(mode) || !['allowed', 'hidden'].includes(hints) ||
+        (mode === 'interact' && hints !== 'hidden') ||
+        (mode === 'explore' ? !maxSteps : maxSteps !== undefined) ||
+        !Array.isArray(answers) || !answers.length || new Set(answers).size !== answers.length ||
+        !answers.every(a => ['confirmed', 'change', 'issue'].includes(a)) ||
+        !Array.isArray(evidence) || !evidence.length || new Set(evidence).size !== evidence.length ||
+        !evidence.every(e => ['before', 'after'].includes(e)) ||
+        checkpoint?.build !== commit || !validCheckpoint(task.projectId, checkpoint, checkpoints, maxSteps)) return blocked;
+    const decisionId = identity(task.id, ['decision', outcomeId, key]);
+    if (decisions.some(d => d.decisionId === decisionId)) return blocked;
+    // Positional links may move without invalidating the original judgment.
+    const { itemId: position, ...definition } = binding;
+    decisions.push({ ...definition, itemId: position, version: 1, decisionId,
+      fingerprint: identity(task.id, [1, fingerprint, definition]) });
+  }
+  return { status: 'ready', decisions };
+}
+
 export function buildVerificationPlan(task: PlanTask, impact: PlanImpact, authored: AcceptanceOutcome[] = []) {
   const { id: taskId, projectId, contributions } = task;
   const { commit, candidates } = impact;
-  const humanPrompts: { outcomeId: string; kind: string; prompt: string }[] = [];
   const mapped = new Map(impact.outcomes.map(o => [o.key, o]));
   if (mapped.size !== impact.outcomes.length) throw new BadRequestException('Duplicate outcome');
   for (const item of acceptance(authored)) {
@@ -85,14 +138,25 @@ export function buildVerificationPlan(task: PlanTask, impact: PlanImpact, author
       const state = !valid ? 'invalid' : !required ? 'inapplicable' : human ? 'human' :
         !target || !pinned || !['journey', 'external', 'volume', 'audit'].includes(kind) ? 'draft' :
         target.available === true ? 'reuse' : 'unavailable';
-      if (state === 'human') humanPrompts.push({ outcomeId: id, kind, prompt: rationale });
       return { ...check, state, affected: target?.affected === true,
         fingerprint: identity(taskId, [scope, check]) };
     });
     return { id, key, expected, forbidden, manual, features, rules, contributors, requirementRevision, checks,
       draft: !checks.some(c => c.required) || checks.some(c => c.state === 'draft') ? { expected, forbidden } : null };
   });
-  const snapshot = { version: 1 as const, taskId, projectId, commit, contributions, outcomes, humanPrompts };
+  const human = outcomes.flatMap(o => o.checks.filter(c => c.state === 'human').map(check => ({
+    outcomeId: o.id, key: check.decisionKey ?? check.kind, fingerprint: check.fingerprint, check,
+  })));
+  const review = impact.review && reviewBindings(task, commit, impact.review, human);
+  const humanPrompts = human.flatMap(({ outcomeId, check }, i) => {
+    // Bindings follow required check order. Failed validation emits no partial prompts.
+    const binding = review?.decisions[i];
+    if (review && !binding) return [];
+    if (binding) check.fingerprint = binding.fingerprint;
+    return [{ outcomeId, kind: check.kind, prompt: binding?.prompt ?? check.rationale }];
+  });
+  const snapshot = { version: 1 as const, taskId, projectId, commit, contributions, outcomes, humanPrompts,
+    ...(review && { review }) };
   return { ...snapshot, revision: identity(taskId, snapshot) };
 }
 
@@ -111,6 +175,8 @@ export function verificationCoverage(plan: VerificationPlan, visits: Verificatio
   if (plan.version !== 1 || identity(plan.taskId, snapshot) !== revision)
     throw new BadRequestException('Verification plan snapshot changed');
   const gaps: { outcomeId: string | null; fingerprint?: string; reason: string }[] = [];
+  if (plan.review?.status === 'missing' || plan.review?.status === 'blocked')
+    gaps.push({ outcomeId: null, reason: 'review-' + plan.review.status });
   if (!plan.outcomes.length) gaps.push({ outcomeId: null, reason: 'missing-outcomes' });
   for (const { id: outcomeId, checks } of plan.outcomes) {
     if (!checks.some(c => c.required)) gaps.push({ outcomeId, reason: 'missing-check' });
@@ -162,9 +228,11 @@ export async function taskVerification(tx: EntityManager, inventory: Verificatio
       !evaluateEligibility(facts.snapshot).eligibleIds.includes(taskId))
     throw new ForbiddenException('Task is not eligible');
   const family: (Contribution & {
+    testDescription: string | null;
     parent: string | null; status: string; is_bug: boolean; archived_in_cycle_id: string | null; review: string | null;
   })[] = await tx.query(`SELECT id, parent_task_id AS parent, plan_code_description AS implementation,
-      status, is_bug, archived_in_cycle_id, metadata->>'reviewOnly' AS review
+      status, is_bug, archived_in_cycle_id, metadata->>'reviewOnly' AS review,
+      test_description AS "testDescription"
     FROM tasks WHERE project_id=$1 AND (id=$2 OR parent_task_id=$2) ORDER BY id FOR SHARE`, [projectId, taskId]);
   const members = facts.snapshot.tasks.filter(t => t.id === taskId || t.parentTaskId === taskId);
   if (family.length !== members.length || members.some(m => !family.some(row =>
@@ -176,7 +244,8 @@ export async function taskVerification(tx: EntityManager, inventory: Verificatio
     WHERE task_id=$1 AND project_id=$2 ORDER BY seq DESC LIMIT 1`, [taskId, projectId]);
   const authored = write?.verificationOutcomes ?? prior?.authored ?? [];
   const impact = facts.planning ?? { commit: '', outcomes: [], candidates: [] };
-  const verificationPlan = buildVerificationPlan({ id: taskId, projectId, contributions }, impact, authored);
+  const testDescription = family.find(m => m.id === taskId)?.testDescription;
+  const verificationPlan = buildVerificationPlan({ id: taskId, projectId, contributions, testDescription }, impact, authored);
   const { revision } = verificationPlan;
   if (write && (prior?.revision !== revision || identity(taskId, prior.authored) !== identity(taskId, authored)))
     await tx.query(`INSERT INTO verification_plans(project_id,task_id,revision,actor_id,authored,snapshot)

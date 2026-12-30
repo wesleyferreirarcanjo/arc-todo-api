@@ -1,5 +1,7 @@
+import { isUUID } from 'class-validator';
+import type { ReviewBinding } from '../tasks/verification-plan';
 import { VerificationPolicy } from './verification-policy';
-import { requestHuman } from './exceptions';
+import { matchesReview, requestHuman, ReviewReply } from './exceptions';
 import { classifications } from './diagnosis';
 import { QaSetup } from './setup';
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
@@ -9,6 +11,29 @@ import { ProjectAccessService } from '../projects/project-access.service';
 import { PushService } from '../push/push.service';
 import { Events } from './events';
 import { QaRun } from './qa-run.entity';
+
+export type ReviewObservation = Omit<ReviewBinding['checkpoint'], 'expectedState'> & {
+  stateRef: string; runId: string; seq: number;
+};
+
+// Bind only a current observation. This never prepares a page or requests a decision.
+export function reviewAttempt(binding: ReviewBinding, observed: ReviewObservation) {
+  const pin = binding.checkpoint;
+  if (binding.version !== 1 || !isUUID(observed?.runId) || !Number.isSafeInteger(observed.seq) || observed.seq < 0 ||
+      observed.workflowId !== pin.workflowId || observed.revisionId !== pin.revisionId ||
+      observed.branchId !== pin.branchId || observed.stepId !== pin.stepId ||
+      observed.persona !== pin.persona || observed.environment !== pin.environment ||
+      observed.build !== pin.build || observed.fixtureRevision !== pin.fixtureRevision ||
+      observed.stateRef !== pin.expectedState) return null;
+  return { decisionId: binding.decisionId, fingerprint: binding.fingerprint, runId: observed.runId,
+    seq: observed.seq, stateRef: observed.stateRef, build: observed.build, fixtureRevision: observed.fixtureRevision };
+}
+
+export function reviewStatus(binding: ReviewBinding, observed: ReviewObservation, reply?: ReviewReply) {
+  const attempt = reviewAttempt(binding, observed);
+  if (!attempt) return 'blocked';
+  return reply && matchesReview(binding, attempt, reply) ? 'resolved' : 'pending';
+}
 
 const roles = new Set([
   'button',

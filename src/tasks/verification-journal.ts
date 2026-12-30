@@ -153,7 +153,7 @@ export class VerificationJournal {
 
     const family = await this.tx.find(Task, {
       where: [{ projectId: this.projectId, id: taskId }, { projectId: this.projectId, parentTaskId: taskId }],
-      select: ['id', 'parentTaskId', 'isBug', 'bugReason', 'metadata', 'status', 'planCodeDescription'],
+      select: ['id', 'parentTaskId', 'isBug', 'bugReason', 'metadata', 'status', 'planCodeDescription', 'testDescription'],
       order: { id: 'ASC' },
     });
     const hold = (reason: string) => ({ action: 'hold' as const, reason });
@@ -164,8 +164,8 @@ export class VerificationJournal {
     if (!facts.planning || saved?.revision !== planRevision) return hold('plan');
     const contributions = family.filter(t => t.id !== taskId)
       .map(t => ({ id: t.id, implementation: t.planCodeDescription }));
-    const plan = buildVerificationPlan({ projectId: this.projectId, id: taskId, contributions },
-      facts.planning, saved.authored);
+    const plan = buildVerificationPlan({ projectId: this.projectId, id: taskId, contributions,
+      testDescription: family.find(t => t.id === taskId)?.testDescription }, facts.planning, saved.authored);
     const result = await decideTransition(this.tx, plan, facts.planning.visits ?? [], facts.transition,
       proof, epoch, version);
     if (result.action === 'hold') return result;

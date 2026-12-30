@@ -1,3 +1,6 @@
+import { isDeepStrictEqual } from 'node:util';
+import type { ReviewBinding } from '../tasks/verification-plan';
+import type { reviewAttempt } from './decisions';
 import { VerificationPolicy } from './verification-policy';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
@@ -20,6 +23,18 @@ export type Reply = Context & {
   result: 'confirmed' | 'issue' | 'change';
   evidenceRefs?: string[];
 };
+export type ReviewReply = {
+  attempt: NonNullable<ReturnType<typeof reviewAttempt>>;
+  result: Reply['result'];
+  evidence: Partial<Record<'before' | 'after', string>>;
+};
+
+export function matchesReview(binding: ReviewBinding, attempt: ReviewReply['attempt'], reply: ReviewReply) {
+  return isDeepStrictEqual(reply.attempt, attempt) && binding.answers.includes(reply.result) &&
+    binding.evidence.every(key => typeof reply.evidence?.[key] === 'string' &&
+      /^[\w.:-]{1,200}$/.test(reply.evidence[key]!));
+}
+
 export type Human = {
   exceptionId: string;
   seq: number;

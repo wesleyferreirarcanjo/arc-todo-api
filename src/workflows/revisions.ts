@@ -216,6 +216,42 @@ export function validateDraft(d: WorkflowDraft) {
   requireValid(ready.length === nodes.size);
 }
 
+export type ReviewCheckpoint = {
+  workflowId: string; revisionId: string; branchId: string; stepId: string; persona: string;
+  environment: string; build: string; fixtureRevision: string; expectedState: string;
+};
+
+// Current branch grants and reviewed revisions come from the scoped server inventory.
+export type ReviewedCheckpoint = ReviewCheckpoint & {
+  reviewed: boolean; authorized: boolean;
+  revision: Pick<WorkflowRevision, 'id' | 'projectId' | 'workflowId' | 'revision' | 'draft'>;
+};
+
+export function validCheckpoint(projectId: string, pin: ReviewCheckpoint, current: ReviewedCheckpoint[], maxSteps = 1) {
+  if (!pin || !isUUID(pin.workflowId) || !isUUID(pin.revisionId) ||
+      ![pin.branchId, pin.stepId, pin.persona, pin.environment, pin.build, pin.fixtureRevision, pin.expectedState]
+        .every(text)) return false;
+  const matches = current.filter(row => row.workflowId === pin.workflowId && row.revisionId === pin.revisionId &&
+    row.stepId === pin.stepId && row.branchId === pin.branchId && row.persona === pin.persona &&
+    row.environment === pin.environment);
+  if (matches.length !== 1) return false;
+  const { reviewed, authorized, revision, ...target } = matches[0];
+  if (reviewed !== true || authorized !== true || !isDeepStrictEqual(pin, target) ||
+      revision?.projectId !== projectId || revision.id !== pin.revisionId ||
+      revision.workflowId !== pin.workflowId || !bounded(revision.revision)) return false;
+  const { draft } = revision;
+  try {
+    validateDraft(draft); // Includes unique IDs and reachability from the entry.
+  } catch (error) {
+    if (error instanceof BadRequestException) return false;
+    throw error;
+  }
+  const step = draft.steps.find(s => s.id === pin.stepId);
+  return !draft.provenance.startsWith('extension-review:') && draft.personaRefs.includes(pin.persona) &&
+    draft.environmentRef === pin.environment && bounded(maxSteps) && maxSteps <= draft.budgets.maxSteps &&
+    step?.checkpoint === 'manual' && step.action === 'manual';
+}
+
 // BR-ACL-26: only this verified Google SSO account, while admin, owns standalone workflows and links.
 export const LIBRARY_OWNER_SSO = 'wesleyferreirarcanjo@gmail.com';
 
