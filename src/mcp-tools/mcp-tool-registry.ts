@@ -156,7 +156,7 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     group: 'tasks',
     displayName: 'Create task',
     description:
-      'Create a task in a project. Optional parent_task_id creates a direct subtask.',
+      'Create a task in a project. Optional parent_task_id creates a direct subtask. For goals use save_goals.',
     defaultEnabled: true,
     sortOrder: 23,
   },
@@ -165,7 +165,7 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     group: 'tasks',
     displayName: 'Move task',
     description:
-      "Change only a task's board status. Prefer this over update_task for column moves.",
+      "Change only a task's board status. Prefer this over update_task for column moves. For goals use save_goals.",
     defaultEnabled: true,
     sortOrder: 24,
   },
@@ -1701,6 +1701,38 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     defaultEnabled: true,
     sortOrder: 371,
   },
+  {
+    key: 'list_goals',
+    group: 'goals',
+    displayName: 'List goals',
+    description: 'List goals of one project or all, as short rows. Read one with get_goal.',
+    defaultEnabled: true,
+    sortOrder: 35,
+  },
+  {
+    key: 'get_goal',
+    group: 'goals',
+    displayName: 'Get goal',
+    description: 'Read one full goal: done-when lines, limits, jobs, needs and notes.',
+    defaultEnabled: true,
+    sortOrder: 36,
+  },
+  {
+    key: 'save_goals',
+    group: 'goals',
+    displayName: 'Save goals',
+    description: 'Create goals, or change those sent with an id: fields replace, but lines and jobs only add, never remove or reset.',
+    defaultEnabled: true,
+    sortOrder: 37,
+  },
+  {
+    key: 'save_systems',
+    group: 'goals',
+    displayName: 'Save systems',
+    description: "Create or change a project's systems and features. An existing id or name is changed.",
+    defaultEnabled: true,
+    sortOrder: 38,
+  },
 ];
 
 export const MCP_TOOL_GROUPS = [
@@ -1708,6 +1740,7 @@ export const MCP_TOOL_GROUPS = [
   'context',
   'activity',
   'tasks',
+  'goals',
   'diagrams',
   'wireframes',
   'names',
