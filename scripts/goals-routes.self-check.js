@@ -150,13 +150,13 @@ withCluster(async (options) => {
     // A person outside the project gets the same answer as for tasks.
     const same = await tasks.findAll(stranger.id, org.id, project.id).then(() => null, (e) => e.getResponse().code);
     for (const call of [
-      goals.findOne(stranger.id, org.id, project.id, a.id),
-      goals.save(stranger.id, org.id, project.id, [{ title: 'x' }]),
-      goals.list(stranger.id, { projectId: project.id }),
-      goals.listSystems(stranger.id, org.id, project.id),
-      goals.removeLine(stranger.id, org.id, project.id, a.id, uuid()),
-      goals.carryOn(stranger.id, org.id, project.id, a.id),
-    ]) await assert.rejects(call, (e) => e.getResponse().code === same);
+      () => goals.findOne(stranger.id, org.id, project.id, a.id),
+      () => goals.save(stranger.id, org.id, project.id, [{ title: 'x' }]),
+      () => goals.list(stranger.id, { projectId: project.id }),
+      () => goals.listSystems(stranger.id, org.id, project.id),
+      () => goals.removeLine(stranger.id, org.id, project.id, a.id, uuid()),
+      () => goals.carryOn(stranger.id, org.id, project.id, a.id),
+    ]) await assert.rejects(call(), (e) => e.getResponse().code === same);
     assert.deepEqual(await goals.list(stranger.id, {}), { items: [], next: null });
     console.log('goals routes: ok');
   } finally {
