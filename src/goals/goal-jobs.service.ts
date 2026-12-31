@@ -14,7 +14,7 @@ import { heartbeatSseMessage, SSE_HEARTBEAT_MS } from '../qa-queue/qa-queue-sse.
 import { Task } from '../tasks/task.entity';
 import { TaskStatus } from '../tasks/task.enums';
 import type { ReportJobDto, TakeJobDto } from './dto/goal-job.dto';
-import { applyStop, heldGoal, releaseHolds } from './goal-hold';
+import { applyStop, releaseHolds } from './goal-hold';
 import { HOLD_MS, isHeld, meets, nextJob, STOPPED_REASON } from './goal-jobs.util';
 import { GoalLine } from './goal-line.entity';
 import { GoalNeed } from './goal-need.entity';
@@ -125,14 +125,10 @@ export class GoalJobsService {
         const job = jobs.find((row) => row.id === dto.job_id);
         if (!job) throw appError('GOAL_NOT_FOUND');
         if (job.goalStage === 'done') return none('done');
-        const mine = job.heldByRunId === run.id;
-        found = nextJob(
-          { stopped: false, waitsFor },
-          [mine ? Object.assign(Object.create(job), { heldByRunId: null }) : job],
-          heldTouches,
-          now,
-        );
-        if (typeof found !== 'string') found = job;
+        // Asking again for the job this run already holds is fine.
+        const row = job.heldByRunId === run.id ? ({ ...job, heldByRunId: null } as Task) : job;
+        const free = nextJob({ stopped: false, waitsFor }, [row], heldTouches, now);
+        found = typeof free === 'string' ? free : job;
       } else {
         // A job this run just gave up as stuck is not picked again for it.
         const left = holding ? jobs.filter((job) => job.id !== holding.id) : jobs;
@@ -180,7 +176,7 @@ export class GoalJobsService {
       const check = dto.job_id === goal.id;
       const job = check ? goal : await manager.findOneBy(Task, { id: dto.job_id, parentTaskId: goal.id });
       if (!job) throw appError('GOAL_NOT_FOUND');
-      await this.assertHolds(manager, run, goal, job);
+      const farewell = await this.assertHolds(manager, run, goal, job);
 
       const changed: Changed = { run, goal, moved: [] };
       const agent = agentOf(run);
@@ -200,7 +196,8 @@ export class GoalJobsService {
       }
 
       run.state = dto.state;
-      run.reason = dto.reason ?? null;
+      // A stopped run keeps its mark, so a second last note is taken too.
+      run.reason = farewell && !finished ? STOPPED_REASON : (dto.reason ?? null);
       run.step = dto.step ?? (dto.step_at !== undefined ? (dto.steps ?? job.jobSteps)[dto.step_at] : undefined) ?? run.step;
       run.lastSeenAt = new Date();
       run.endedAt = null;
@@ -368,18 +365,19 @@ export class GoalJobsService {
     return runs.map(agentOf).join(', ') || undefined;
   }
 
-  private async assertHolds(manager: EntityManager, run: AgentRun, goal: Task, job: Task) {
+  private async assertHolds(manager: EntityManager, run: AgentRun, goal: Task, job: Task): Promise<boolean> {
     // After a delivered Stop the agent still writes its note, while nobody else can take the job.
     const farewell = !job.heldByRunId && run.jobId === job.id && run.reason === STOPPED_REASON && goal.stopped;
-    if (farewell) return;
+    if (farewell) return true;
     if (job.heldByRunId !== run.id) throw appError('JOB_NOT_HELD');
-    if (isHeld(job, new Date()) || job.id === goal.id) return;
+    if (isHeld(job, new Date()) || job.id === goal.id) return false;
     // The hold ran out and nobody took the job: still fine unless its files went to someone else.
     const siblings = await manager.findBy(Task, { parentTaskId: goal.id });
     const taken = siblings.some(
       (other) => other.id !== job.id && other.goalStage !== 'done' && isHeld(other, new Date()) && meets(other.touches, job.touches),
     );
     if (taken) throw appError('JOB_NOT_HELD');
+    return false;
   }
 
   /** The check found a false line: it opens again and the last job waits with that note. */
