@@ -1,4 +1,4 @@
-import { IsArray, IsOptional, IsString } from 'class-validator';
+import { IsArray, IsBoolean, IsOptional, IsString } from 'class-validator';
 
 export class UpdateProjectQaInfoDto {
   @IsOptional()
@@ -16,4 +16,8 @@ export class UpdateProjectQaInfoDto {
   @IsOptional()
   @IsString()
   notes?: string | null;
+
+  @IsOptional()
+  @IsBoolean()
+  liveErrors?: boolean;
 }

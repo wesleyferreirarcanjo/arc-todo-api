@@ -4,6 +4,8 @@ export type QaEnvironment = {
   notes?: string;
   /** Only `test` addresses may keep a password. Stored items without it read as `live`. */
   kind: 'test' | 'live';
+  /** The app's name in the Observer, for reading its errors. */
+  observerApp?: string;
 };
 
 export type QaFake = {
@@ -34,6 +36,7 @@ export type EmptyQaProfile = {
   users: [];
   fakes: [];
   notes: null;
+  liveErrors: false;
   updatedById: null;
   createdAt: null;
   updatedAt: null;
@@ -49,6 +52,7 @@ export function emptyQaProfile(projectId: string): EmptyQaProfile {
     users: [],
     fakes: [],
     notes: null,
+    liveErrors: false,
     updatedById: null,
     createdAt: null,
     updatedAt: null,
@@ -109,10 +113,10 @@ function normalizeEnvironments(
     if (rec.kind != null && rec.kind !== 'test' && rec.kind !== 'live') {
       return { ok: false, error: 'QA_INVALID_PROFILE' };
     }
-    // A writer that omits `kind` keeps it only while name and address are unchanged.
-    const kind =
-      rec.kind ??
-      previous.find((old) => old.name === name && old.url === url)?.kind;
+    // A writer that omits `kind` or `observerApp` keeps it only while name and address are unchanged.
+    const same = previous.find((old) => old.name === name && old.url === url);
+    const kind = rec.kind ?? same?.kind;
+    const observerApp = rec.observerApp === undefined ? same?.observerApp : optionalText(rec.observerApp);
     const environment: QaEnvironment = {
       name,
       url,
@@ -120,6 +124,9 @@ function normalizeEnvironments(
     };
     if (notes) {
       environment.notes = notes;
+    }
+    if (observerApp) {
+      environment.observerApp = observerApp;
     }
     environments.push(environment);
   }
@@ -282,6 +289,7 @@ if (require.main === module) {
       fakes: [{ service: 'mail', url: 'http://localhost:1', covers: 'send' }],
     },
     ['A', 'B', 'C'].map((name) => ({
+      observerApp: 'shop-api',
       name,
       url: `https://${name.toLowerCase()}.test`,
       kind: 'test' as const,
@@ -298,6 +306,10 @@ if (require.main === module) {
       kept.ok &&
         kept.value.environments.map((e) => e.kind).join() ===
           'test,live,live,live',
+    ],
+    [
+      'observer app kept while the address is unchanged',
+      kept.ok && kept.value.environments.map((e) => e.observerApp ?? '-').join() === 'shop-api,-,shop-api,-',
     ],
     ['fake kept', kept.ok && kept.value.fakes[0].covers === 'send'],
     ['https ok', isHttpUrl('https://example.com')],

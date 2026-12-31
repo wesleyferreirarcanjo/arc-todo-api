@@ -33,6 +33,14 @@ export class ProjectQaProfile {
   @Column({ type: 'text', nullable: true })
   notes: string | null;
 
+  /** Turns the site's server errors into bug goals. */
+  @Column({ name: 'live_errors', default: false })
+  liveErrors: boolean;
+
+  /** Where the live errors reading stopped. */
+  @Column({ name: 'live_errors_read_to', type: 'timestamptz', nullable: true, select: false })
+  liveErrorsReadTo?: Date | null;
+
   @Column({ name: 'updated_by_id', type: 'uuid', nullable: true })
   updatedById: string | null;
 
