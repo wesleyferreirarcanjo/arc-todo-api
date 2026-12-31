@@ -10361,5 +10361,31 @@
     ],
     "type": "object",
     "additionalProperties": false
+  },
+  "ask_person": {
+    "properties": {
+      "goal_id": {
+        "description": "Goal number like #arc-12, or UUID.",
+        "type": "string"
+      },
+      "kind": {
+        "enum": [
+          "decide",
+          "approve"
+        ],
+        "type": "string"
+      },
+      "body": {
+        "additionalProperties": true,
+        "description": "decide: question, why, options[{id,label,good,bad}] (2-4), recommended (id), rule (has {answer}). approve: ask, url (test site), checked[], build, loginLabel?, steps?.",
+        "type": "object"
+      }
+    },
+    "required": [
+      "goal_id",
+      "kind",
+      "body"
+    ],
+    "type": "object"
   }
 }

@@ -9,7 +9,7 @@ import { UpdatePushPreferencesDto } from './dto/update-push-preferences.dto';
 import { PushPreference } from './push-preference.entity';
 import { PushSubscription } from './push-subscription.entity';
 
-export type PushEventKind = 'comment' | 'status_gate' | 'due_today';
+export type PushEventKind = 'comment' | 'status_gate' | 'due_today' | 'needs_you';
 
 export interface PushPayload {
   title: string;
@@ -24,6 +24,7 @@ export interface PushPreferencesResponse {
   notifyComment: boolean;
   notifyStatusGate: boolean;
   notifyDueToday: boolean;
+  notifyNeedsYou: boolean;
   optedIn: boolean;
   optedInAt: string | null;
 }
@@ -110,6 +111,7 @@ export class PushService {
         notifyComment: true,
         notifyStatusGate: true,
         notifyDueToday: true,
+        notifyNeedsYou: true,
         optedInAt: null,
       });
     }
@@ -119,6 +121,7 @@ export class PushService {
       prefs.notifyStatusGate = dto.notifyStatusGate;
     }
     if (dto.notifyDueToday !== undefined) prefs.notifyDueToday = dto.notifyDueToday;
+    if (dto.notifyNeedsYou !== undefined) prefs.notifyNeedsYou = dto.notifyNeedsYou;
 
     if (dto.optedIn === true) {
       prefs.optedInAt = prefs.optedInAt ?? new Date();
@@ -149,6 +152,7 @@ export class PushService {
       if (kind === 'comment' && !prefs.notifyComment) return;
       if (kind === 'status_gate' && !prefs.notifyStatusGate) return;
       if (kind === 'due_today' && !prefs.notifyDueToday) return;
+      if (kind === 'needs_you' && !prefs.notifyNeedsYou) return;
 
       const subscriptions = await this.subscriptionsRepository.find({
         where: { userId },
@@ -236,6 +240,7 @@ export class PushService {
         notifyComment: true,
         notifyStatusGate: true,
         notifyDueToday: true,
+        notifyNeedsYou: true,
         optedInAt: new Date(),
       });
     } else if (!prefs.optedInAt) {
@@ -258,6 +263,7 @@ export class PushService {
       notifyComment: prefs?.notifyComment ?? true,
       notifyStatusGate: prefs?.notifyStatusGate ?? true,
       notifyDueToday: prefs?.notifyDueToday ?? true,
+      notifyNeedsYou: prefs?.notifyNeedsYou ?? true,
       optedIn: Boolean(prefs?.optedInAt),
       optedInAt: prefs?.optedInAt ? prefs.optedInAt.toISOString() : null,
     };

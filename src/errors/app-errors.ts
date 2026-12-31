@@ -306,6 +306,32 @@ export const APP_ERRORS = {
     message: 'That was not found in this project, so it cannot be linked to the goal.',
   },
 
+  NEED_INVALID: {
+    code: 'ERR-ARC-GOAL-10',
+    status: HttpStatus.BAD_REQUEST,
+    message: 'That question or answer is not complete.',
+  },
+  NEED_NEW_BUILD: {
+    code: 'ERR-ARC-GOAL-11',
+    status: HttpStatus.CONFLICT,
+    message: 'The screen changed. Look again.',
+  },
+  NEED_CLOSED: {
+    code: 'ERR-ARC-GOAL-12',
+    status: HttpStatus.CONFLICT,
+    message: 'Someone already answered this question.',
+  },
+  NEED_READ: {
+    code: 'ERR-ARC-GOAL-13',
+    status: HttpStatus.CONFLICT,
+    message: 'An agent already works with this answer. Change the rule instead.',
+  },
+  NEED_PERSON_ONLY: {
+    code: 'ERR-ARC-GOAL-14',
+    status: HttpStatus.FORBIDDEN,
+    message: 'Only a person can do this, in Arc Todo.',
+  },
+
   META_FIELD_TYPE: {
     code: 'ERR-ARC-META-01',
     status: HttpStatus.BAD_REQUEST,
