@@ -26,6 +26,9 @@ export type AgentRunState = {
   startedAt: Date;
   lastSeenAt: Date;
   endedAt: Date | null;
+  jobId?: string | null;
+  state?: string | null;
+  step?: string | null;
 };
 
 export type AgentRunOut = {
@@ -39,6 +42,9 @@ export type AgentRunOut = {
   last_seen_at: string;
   pending: number;
   last_delivered_at: string | null;
+  job_id: string | null;
+  state: string | null;
+  step: string | null;
 };
 
 export type HeartbeatRefs = {
@@ -132,6 +138,9 @@ export function toRunOut(
     last_seen_at: run.lastSeenAt.toISOString(),
     pending: run.messages.filter((m) => m.delivered_at === null).length,
     last_delivered_at: delivered[delivered.length - 1] ?? null,
+    job_id: run.jobId ?? null,
+    state: run.state ?? null,
+    step: run.step ?? null,
   };
 }
 
