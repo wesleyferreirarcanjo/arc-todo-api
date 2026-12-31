@@ -190,7 +190,10 @@ withCluster(async (options) => {
     await assert.rejects(report(proved, builder, { state: 'done', reason: 'x' }), code('ERR-ARC-JOB-03'));
     await assert.rejects(report(proved, builder, { proof: { line_id: uuid(), text: 'x' } }), code('ERR-ARC-JOB-04'));
     await report(proved, builder, { proof: { line_id: l1.id, text: 'Ran it' } });
+    await db.query("UPDATE tasks SET updated_at='2020-01-01' WHERE id=$1", [builder.job.id]);
     await report(proved, builder, { state: 'done', commit: 'abc123', proof: { line_id: l2.id, text: 'Saw it' } });
+    // The charts read this as when the job was finished.
+    assert.ok((await row(builder.job.id)).updatedAt.getFullYear() > 2020);
     let goal = await get(proved.id);
     assert.deepEqual([goal.stage, goal.reason, goal.lines.map((l) => l.proof.by), goal.jobs[0].state],
       ['running', 'Waiting for a second check', ['Claude Code (builder)', 'Claude Code (builder)'], 'done']);

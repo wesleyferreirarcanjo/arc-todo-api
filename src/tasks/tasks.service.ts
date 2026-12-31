@@ -18,6 +18,7 @@ import { assistedEnabled } from '../projects/assisted-project';
 import { Project } from '../projects/project.entity';
 import { ProjectsService } from '../projects/projects.service';
 import { MinioStorageService } from '../storage/minio-storage.service';
+import { notifyFinished } from '../push/goal-finished';
 import { PushService } from '../push/push.service';
 import { QaQueueEventsService } from '../qa-queue/qa-queue-events.service';
 import { QaQueueService } from '../qa-queue/qa-queue.service';
@@ -790,10 +791,16 @@ export class TasksService {
         },
       });
 
-      if (
-        dto.status === TaskStatus.QA_TEST ||
-        dto.status === TaskStatus.DONE
-      ) {
+      const notable = dto.status === TaskStatus.QA_TEST || dto.status === TaskStatus.DONE;
+      const project = notable
+        ? await this.projectsService.findOne(userId, orgId, saved.projectId)
+        : null;
+      if (project?.goalsSince) {
+        // On goals only a finished goal is news; "needs you" has its own notification.
+        if (dto.status === TaskStatus.DONE && !saved.parentTaskId) {
+          void notifyFinished(this.dataSource.manager, this.pushService, saved, project.name, enriched.displayId, userId);
+        }
+      } else if (notable) {
         void cardUrl(this.dataSource.manager, saved.id).then((url) =>
           this.pushService.notifyUser(
             saved.createdById,

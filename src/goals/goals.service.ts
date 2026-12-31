@@ -6,6 +6,8 @@ import { appError } from '../errors/app-errors';
 import { Project } from '../projects/project.entity';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { ProjectsService } from '../projects/projects.service';
+import { notifyFinished } from '../push/goal-finished';
+import { PushService } from '../push/push.service';
 import { QaQueueService } from '../qa-queue/qa-queue.service';
 import { statusLeftQaTest } from '../qa-queue/qa-queue.util';
 import { TaskComment } from '../tasks/task-comment.entity';
@@ -63,6 +65,7 @@ export class GoalsService {
     private readonly qaQueue: QaQueueService,
     private readonly activity: UserActivityService,
     private readonly events?: GoalsEventsService,
+    private readonly push?: PushService,
   ) {}
 
   async list(userId: string, query: ListGoalsQueryDto): Promise<{ items: GoalCard[]; next: string | null }> {
@@ -270,8 +273,11 @@ export class GoalsService {
     return this.cards(saved, [project]);
   }
 
-  /** The effects of an old status that changed with the goal stage. Call after the commit. */
-  async announce(userId: string, orgId: string, project: Project, moved: Moved[]) {
+  /**
+   * The effects of an old status that changed with the goal stage. Call after the commit.
+   * `finishedBy` is who is not told that a goal is finished; null when an agent finished it.
+   */
+  async announce(userId: string, orgId: string, project: Project, moved: Moved[], finishedBy: string | null = userId) {
     for (const { task, previous } of moved) {
       if (statusLeftQaTest(previous, task.status)) await this.qaQueue.removeTaskFromAllQueues(task.id);
       const displayId = formatTaskDisplayId(project.acronym, task.taskNumber);
@@ -284,6 +290,9 @@ export class GoalsService {
         summary: `Moved task "${task.title}" (${displayId}) from ${previous} to ${task.status}`,
         metadata: { displayId, previousStatus: previous, status: task.status, projectId: project.id },
       });
+      if (this.push && project.goalsSince && !task.parentTaskId && task.status === TaskStatus.DONE && previous !== TaskStatus.DONE) {
+        void notifyFinished(this.dataSource.manager, this.push, task, project.name, displayId, finishedBy);
+      }
     }
   }
 

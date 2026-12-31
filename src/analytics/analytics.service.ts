@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, ObjectLiteral, Repository, SelectQueryBuilder } from 'typeorm';
+import { GoalNeed } from '../goals/goal-need.entity';
+import type { GoalStage } from '../goals/goal-stage.util';
 import { BoardCycleHistoryEntry } from '../board-cycles/board-cycle-history-entry.entity';
 import { appError } from '../errors/app-errors';
 import { Organization } from '../organizations/organization.entity';
@@ -29,6 +31,7 @@ import {
   ANALYTICS_TEST_DURATION_SOURCE,
   analyticsTrendGranularity,
   appendArchiveClosures,
+  closedStageDwells,
   closedBugSolves,
   closedTestDwells,
   countEventsIntoTrend,
@@ -49,6 +52,7 @@ import type {
   AnalyticsBugFlagDossier,
   AnalyticsByStatus,
   AnalyticsDwellByStatus,
+  AnalyticsGoals,
   AnalyticsLastInteractionRow,
   AnalyticsLongestStay,
   AnalyticsPersonRow,
@@ -57,6 +61,19 @@ import type {
 } from './analytics.types';
 
 const UNASSIGNED_USERNAME = 'Unassigned';
+
+/** On the wall of the old board: not archived, in a project that is not on goals. */
+const OLD_BOARD = 'task.archived_in_cycle_id IS NULL AND project.goals_since IS NULL';
+
+const DWELL_STAGE_LABEL = { notStarted: 'Backlog, Discuss, Ready', running: 'Running', done: 'Done' } as const;
+
+interface GoalsScope {
+  oldBoard: boolean;
+  byStage: Record<GoalStage, number>;
+  needsYou: number;
+  /** Every card of the projects on goals, to split the status events. */
+  taskIds: Set<string>;
+}
 
 const STATUS_LABEL: Record<TaskStatus, string> = {
   [TaskStatus.TODO]: 'To Do',
@@ -161,6 +178,7 @@ export class AnalyticsService {
       personOpenBugs,
       createdSeries,
       lastInteractions,
+      goalsScope,
     ] = await Promise.all([
       this.loadSnapshot(query),
       this.loadCreatedCount(query, period.current, 'createdCurrent'),
@@ -175,6 +193,7 @@ export class AnalyticsService {
       this.loadPersonOpenBugs(query),
       this.loadCreatedSeries(query, period.current, granularity, 'createdSeries'),
       this.loadLastInteractions(query),
+      this.loadGoalsScope(query),
     ]);
 
     const mappedEvents = statusEvents.map((row) => ({
@@ -239,10 +258,26 @@ export class AnalyticsService {
     const bugMean = meanMs(bugSolveMs);
 
     const dwells = closedTestDwells(dwellEvents, (dwell) => inRange(dwell.endMs, period.current));
-    const dwellByStatus = this.toDwellByStatus(dwells.byStatus);
+    // Time by status belongs to the old board; a project on goals is read by stage.
+    const oldDwells = goalsScope
+      ? closedTestDwells(
+          dwellEvents.filter((event) => !goalsScope.taskIds.has(event.taskId)),
+          (dwell) => inRange(dwell.endMs, period.current),
+        )
+      : dwells;
+    const dwellByStatus = this.toDwellByStatus(oldDwells.byStatus);
     const longestStay = this.toLongestStay(dwellByStatus);
-    const devMean = meanMs(dwells.devTest);
-    const qaMean = meanMs(dwells.qaTest);
+    const devMean = meanMs(oldDwells.devTest);
+    const qaMean = meanMs(oldDwells.qaTest);
+    const goals = goalsScope
+      ? this.toGoals(
+          goalsScope,
+          closedStageDwells(
+            dwellEvents.filter((event) => goalsScope.taskIds.has(event.taskId)),
+            (endMs) => inRange(endMs, period.current),
+          ),
+        )
+      : undefined;
 
     const byPerson = await this.buildByPerson({
       personCreated,
@@ -315,6 +350,7 @@ export class AnalyticsService {
       testDurationSource: ANALYTICS_TEST_DURATION_SOURCE,
       dwellByStatus,
       longestStay,
+      ...(goals && { goals }),
       ...checklist,
       byPerson,
       lastInteractions,
@@ -323,6 +359,63 @@ export class AnalyticsService {
         buckets,
       },
     };
+  }
+
+  /** Null when no project in scope is on goals, so the answer stays the old one. */
+  private async loadGoalsScope(query: AnalyticsSummaryQueryDto): Promise<GoalsScope | null> {
+    const projects = this.projectsRepository.createQueryBuilder('project');
+    this.applyTaskScope(projects, query);
+    const scoped = await projects.getMany();
+    if (!scoped.some((project) => project.goalsSince)) return null;
+
+    const cards = () => {
+      const qb = this.tasksRepository
+        .createQueryBuilder('task')
+        .innerJoin('task.project', 'project')
+        .where('project.goals_since IS NOT NULL');
+      this.applyTaskScope(qb, query);
+      return qb;
+    };
+    const goals = () => cards().andWhere('task.parent_task_id IS NULL AND task.archived_in_cycle_id IS NULL');
+    const [ids, stages, needs] = await Promise.all([
+      cards().select('task.id', 'id').getRawMany<{ id: string }>(),
+      goals()
+        .select('task.goal_stage', 'stage')
+        .addSelect('COUNT(*)', 'count')
+        .groupBy('task.goal_stage')
+        .getRawMany<{ stage: GoalStage; count: string }>(),
+      goals()
+        .innerJoin(GoalNeed, 'need', "need.task_id = task.id AND need.state = 'open'")
+        .select('COUNT(DISTINCT task.id)', 'count')
+        .getRawOne<{ count: string }>(),
+    ]);
+    const byStage: Record<GoalStage, number> = { backlog: 0, discuss: 0, ready: 0, running: 0, done: 0 };
+    for (const row of stages) byStage[row.stage] = Number(row.count);
+    return {
+      oldBoard: scoped.some((project) => !project.goalsSince),
+      byStage,
+      needsYou: Number(needs?.count ?? 0),
+      taskIds: new Set(ids.map((row) => row.id)),
+    };
+  }
+
+  private toGoals(
+    { taskIds, ...scope }: GoalsScope,
+    stays: ReturnType<typeof closedStageDwells>,
+  ): AnalyticsGoals {
+    const dwell = {
+      notStarted: meanMs(stays.notStarted),
+      running: meanMs(stays.running),
+      done: meanMs(stays.done),
+    };
+    let longestStay: AnalyticsGoals['longestStay'] = null;
+    for (const stage of ['notStarted', 'running', 'done'] as const) {
+      const { averageMs, sampleSize } = dwell[stage];
+      if (averageMs !== null && (!longestStay || averageMs > longestStay.averageMs)) {
+        longestStay = { label: DWELL_STAGE_LABEL[stage], averageMs, sampleSize };
+      }
+    }
+    return { ...scope, dwell, longestStay };
   }
 
   private toDwellByStatus(byStatus: Record<TaskStatus, number[]>): AnalyticsDwellByStatus {
@@ -448,23 +541,23 @@ export class AnalyticsService {
         'archivedCount',
       )
       .addSelect(
-        `COUNT(*) FILTER (WHERE task.archived_in_cycle_id IS NULL AND task.status = '${TaskStatus.TODO}')`,
+        `COUNT(*) FILTER (WHERE ${OLD_BOARD} AND task.status = '${TaskStatus.TODO}')`,
         'todo',
       )
       .addSelect(
-        `COUNT(*) FILTER (WHERE task.archived_in_cycle_id IS NULL AND task.status = '${TaskStatus.IN_PROGRESS}')`,
+        `COUNT(*) FILTER (WHERE ${OLD_BOARD} AND task.status = '${TaskStatus.IN_PROGRESS}')`,
         'in_progress',
       )
       .addSelect(
-        `COUNT(*) FILTER (WHERE task.archived_in_cycle_id IS NULL AND task.status = '${TaskStatus.DEV_TEST}')`,
+        `COUNT(*) FILTER (WHERE ${OLD_BOARD} AND task.status = '${TaskStatus.DEV_TEST}')`,
         'dev_test',
       )
       .addSelect(
-        `COUNT(*) FILTER (WHERE task.archived_in_cycle_id IS NULL AND task.status = '${TaskStatus.QA_TEST}')`,
+        `COUNT(*) FILTER (WHERE ${OLD_BOARD} AND task.status = '${TaskStatus.QA_TEST}')`,
         'qa_test',
       )
       .addSelect(
-        `COUNT(*) FILTER (WHERE task.archived_in_cycle_id IS NULL AND task.status = '${TaskStatus.DONE}')`,
+        `COUNT(*) FILTER (WHERE ${OLD_BOARD} AND task.status = '${TaskStatus.DONE}')`,
         'done',
       )
       .addSelect(
