@@ -4,7 +4,7 @@ import { map } from 'rxjs/operators';
 import { SSE_HEARTBEAT_MS, heartbeatSseMessage } from '../qa-queue/qa-queue-sse.util';
 import { toRunOut, type AgentRunState } from './agent-runs.util';
 
-type RunEvent = { run: AgentRunState; ownerName: string };
+export type RunEvent = { run: AgentRunState; ownerName: string };
 
 /**
  * In-process per-project SSE bus for agent runs.
@@ -14,6 +14,8 @@ type RunEvent = { run: AgentRunState; ownerName: string };
 @Injectable()
 export class AgentRunsEventsService {
   private readonly subjects = new Map<string, Subject<RunEvent>>();
+  /** Every project's runs, for the stream one person opens (GET /goals/stream). */
+  readonly all$ = new Subject<RunEvent>();
 
   stream(projectId: string, viewerId: string): Observable<MessageEvent> {
     const subject = this.subjectFor(projectId);
@@ -43,6 +45,7 @@ export class AgentRunsEventsService {
 
   emit(run: AgentRunState, ownerName: string): void {
     this.subjects.get(run.projectId)?.next({ run, ownerName });
+    this.all$.next({ run, ownerName });
   }
 
   private subjectFor(projectId: string): Subject<RunEvent> {
