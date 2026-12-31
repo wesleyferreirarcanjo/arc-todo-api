@@ -151,7 +151,23 @@ export class UpdateLineDto {
   proof?: ProofDto | null;
 }
 
+export class SwitchGoalsDto {
+  @IsBoolean()
+  on: boolean;
+}
+
+export class AddressQueryDto {
+  /** A card's id or number. */
+  @IsString()
+  card: string;
+}
+
 export class ListGoalsQueryDto {
+  /** Only the goals the weekly cycle took off the wall. */
+  @Given()
+  @IsIn(['true'])
+  archived?: 'true';
+
   @Given()
   @IsUUID()
   projectId?: string;

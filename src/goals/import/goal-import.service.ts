@@ -8,6 +8,7 @@ import { formatTaskDisplayId } from '../../common/utils/acronym.util';
 import { appError } from '../../errors/app-errors';
 import { ProjectAccessService } from '../../projects/project-access.service';
 import { TaskStatus } from '../../tasks/task.enums';
+import { stageAfterStatus } from '../goal-stage.util';
 import { GoalFill, goalFromTask, GoalSourceTask } from './goal-from-task.util';
 
 export interface ImportReport {
@@ -25,6 +26,18 @@ export interface ImportReport {
   changed: number;
   /** Systems and features that run would create, or has created, from the product map. */
   systems: number;
+}
+
+export interface SwitchState {
+  goalsSince: Date | null;
+  /** Open cards of the old board, and how many of them are the same open work in Goals. */
+  cardsBefore: number;
+  goalsAfter: number;
+  missing: { taskId: string; displayId: string; title: string; why: string }[];
+  /** Cards a run of the import would still fill. */
+  toBring: number;
+  /** The newest import that can still be undone. */
+  importId: string | null;
 }
 
 const PAGE = 500;
@@ -178,6 +191,95 @@ export class GoalImportService {
       await manager.query('UPDATE goal_imports SET undone_at = now() WHERE id = $1', [importId]);
       return { restored, kept };
     });
+  }
+
+  async switchState(userId: string, orgId: string, projectId: string): Promise<SwitchState> {
+    const acronym = await this.project(userId, orgId, projectId);
+    return this.db.transaction('REPEATABLE READ', async (manager) => {
+      await manager.query('SET TRANSACTION READ ONLY');
+      return this.readiness(manager, projectId, acronym);
+    });
+  }
+
+  /** Refused while any open card would be lost from sight or shown differently, or an agent holds one. */
+  async switchOn(userId: string, orgId: string, projectId: string) {
+    const acronym = await this.project(userId, orgId, projectId);
+    return this.db.transaction(async (manager) => {
+      await this.lock(manager, projectId);
+      const { cardsBefore, goalsAfter, missing } = await this.readiness(manager, projectId, acronym);
+      if (missing.length) throw appError('GOAL_SWITCH_BLOCKED');
+      // Plain SQL: switching changes nothing else of the project.
+      await manager.query('UPDATE projects SET goals_since = COALESCE(goals_since, now()) WHERE id = $1', [projectId]);
+      return { cardsBefore, goalsAfter };
+    });
+  }
+
+  /** Back to the old board. Both boards read the same rows, so nothing has to be moved. */
+  async switchOff(userId: string, orgId: string, projectId: string) {
+    const acronym = await this.project(userId, orgId, projectId);
+    return this.db.transaction(async (manager) => {
+      await this.lock(manager, projectId);
+      await manager.query('UPDATE projects SET goals_since = NULL WHERE id = $1', [projectId]);
+      const { cardsBefore, goalsAfter } = await this.readiness(manager, projectId, acronym);
+      return { cardsBefore, goalsAfter };
+    });
+  }
+
+  private async readiness(manager: EntityManager, projectId: string, acronym: string): Promise<SwitchState> {
+    const pending = new Set<string>();
+    await this.plan(manager, projectId, acronym, async (changes) => {
+      for (const change of changes) pending.add(change.card.id);
+    });
+    // Open on either board, or held by an agent.
+    const rows = await manager.query(
+      `SELECT t.id, t.task_number AS "taskNumber", t.title, t.status, t.goal_stage AS stage,
+         COALESCE(t.held_until > now(), false) AS held,
+         t.parent_task_id IS NOT NULL AND (p.id IS NULL OR p.parent_task_id IS NOT NULL
+           OR p.archived_in_cycle_id IS NOT NULL OR p.status = 'done') AS hidden
+       FROM tasks t LEFT JOIN tasks p ON p.id = t.parent_task_id AND p.project_id = t.project_id
+       WHERE t.project_id = $1 AND (COALESCE(t.held_until > now(), false)
+         OR (t.archived_in_cycle_id IS NULL AND (t.status <> 'done' OR t.goal_stage <> 'done')))
+       ORDER BY t.task_number, t.id`,
+      [projectId],
+    );
+    let cardsBefore = 0;
+    let goalsAfter = 0;
+    const missing: SwitchState['missing'] = [];
+    for (const row of rows) {
+      const open = row.status !== TaskStatus.DONE;
+      const why = row.held
+        ? 'An agent is working on it'
+        : stageAfterStatus(row.stage, row.status) !== row.stage
+          ? 'The old board and Goals show a different state'
+          : open && row.hidden
+            ? 'Would not be seen in Goals: its main card is finished, elsewhere or itself a job'
+            : open && pending.has(row.id)
+              ? 'Not brought over yet'
+              : null;
+      if (open) cardsBefore += 1;
+      if (open && !why) goalsAfter += 1;
+      if (why) {
+        missing.push({
+          taskId: row.id,
+          displayId: formatTaskDisplayId(acronym, row.taskNumber),
+          title: row.title,
+          why,
+        });
+      }
+    }
+    const [project] = await manager.query('SELECT goals_since AS since FROM projects WHERE id = $1', [projectId]);
+    const [last] = await manager.query(
+      'SELECT id FROM goal_imports WHERE project_id = $1 AND undone_at IS NULL ORDER BY created_at DESC, id LIMIT 1',
+      [projectId],
+    );
+    return {
+      goalsSince: project.since,
+      cardsBefore,
+      goalsAfter,
+      missing,
+      toBring: pending.size,
+      importId: last?.id ?? null,
+    };
   }
 
   private async project(userId: string, orgId: string, projectId: string): Promise<string> {
