@@ -9,6 +9,7 @@ import { getDatabaseConfig } from './database/database.config';
 import { AppExceptionFilter } from './errors/app-exception.filter';
 import { BoardCyclesModule } from './board-cycles/board-cycles.module';
 import { DiagramsModule } from './diagrams/diagrams.module';
+import { DiscussionsModule } from './discussions/discussions.module';
 import { QaInfoModule } from './qa-info/qa-info.module';
 import { QaQueueModule } from './qa-queue/qa-queue.module';
 import { VideosModule } from './videos/videos.module';
@@ -17,6 +18,7 @@ import { WireframesModule } from './wireframes/wireframes.module';
 import { NameSessionsModule } from './name-sessions/name-sessions.module';
 import { ProductModule } from './product/product.module';
 import { GenerationModule } from './generation/generation.module';
+import { GoalsModule } from './goals/goals.module';
 import { HealthModule } from './health/health.module';
 import { ConversationsModule } from './conversations/conversations.module';
 import { ChatbotSettingsModule } from './chatbot-settings/chatbot-settings.module';
@@ -58,10 +60,12 @@ import { UsersModule } from './users/users.module';
     ProjectsModule,
     ScopeResolverModule,
     TasksModule,
+    GoalsModule,
     BoardCyclesModule,
     StorageModule,
     SkillLibraryModule,
     DiagramsModule,
+    DiscussionsModule,
     QaInfoModule,
     QaQueueModule,
     WireframesModule,

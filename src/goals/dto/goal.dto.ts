@@ -1,0 +1,233 @@
+import { Type } from 'class-transformer';
+import {
+  ArrayMinSize,
+  Equals,
+  IsArray,
+  IsBoolean,
+  IsIn,
+  IsInt,
+  IsNotEmpty,
+  IsObject,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Max,
+  Min,
+  ValidateIf,
+  ValidateNested,
+} from 'class-validator';
+import type { GoalStage, Place, Size } from '../goal-stage.util';
+
+export const STAGES: GoalStage[] = ['backlog', 'discuss', 'ready', 'running', 'done'];
+export const PLACES: Place[] = ['new', 'next', 'later', 'dropped'];
+export const SIZES: Size[] = ['small', 'medium', 'large'];
+export const KINDS = ['goal', 'bug'] as const;
+
+/** May be left out, but never null. */
+const Given = () => ValidateIf((_, value) => value !== undefined);
+
+export class GoalJobDto {
+  @IsString()
+  @IsNotEmpty()
+  title: string;
+
+  @Given()
+  @IsArray()
+  @IsString({ each: true })
+  steps?: string[];
+}
+
+export class SaveGoalDto {
+  @Given()
+  @IsUUID()
+  id?: string;
+
+  @Given()
+  @IsString()
+  @IsNotEmpty()
+  title?: string;
+
+  @Given()
+  @IsString()
+  objective?: string;
+
+  @Given()
+  @IsIn(KINDS)
+  kind?: 'goal' | 'bug';
+
+  @IsOptional()
+  @IsUUID()
+  systemId?: string | null;
+
+  @IsOptional()
+  @IsUUID()
+  featureId?: string | null;
+
+  @IsOptional()
+  @IsIn(PLACES)
+  place?: Place | null;
+
+  @IsOptional()
+  @IsIn(SIZES)
+  size?: Size | null;
+
+  @Given()
+  @IsIn(STAGES)
+  stage?: GoalStage;
+
+  @Given()
+  @IsArray()
+  @IsString({ each: true })
+  @IsNotEmpty({ each: true })
+  lines?: string[];
+
+  @Given()
+  @IsArray()
+  @IsString({ each: true })
+  limits?: string[];
+
+  @Given()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => GoalJobDto)
+  jobs?: GoalJobDto[];
+
+  @Given()
+  @IsArray()
+  @IsUUID(undefined, { each: true })
+  after?: string[];
+
+  @Given()
+  @IsArray()
+  @IsString({ each: true })
+  touches?: string[];
+}
+
+export class UpdateGoalDto extends SaveGoalDto {
+  /** Only "carry on": stopping goes through the agent's run. */
+  @Given()
+  @Equals(false)
+  stopped?: false;
+}
+
+export class SaveGoalsDto {
+  // The upper limit is checked in the service, which answers with its own code.
+  @IsArray()
+  @ArrayMinSize(1)
+  @ValidateNested({ each: true })
+  @Type(() => SaveGoalDto)
+  items: SaveGoalDto[];
+}
+
+export class ProofDto {
+  @IsString()
+  @IsNotEmpty()
+  text: string;
+
+  @Given()
+  @IsString()
+  url?: string;
+
+  @Given()
+  @IsUUID()
+  evidenceId?: string;
+}
+
+export class UpdateLineDto {
+  @Given()
+  @IsString()
+  @IsNotEmpty()
+  text?: string;
+
+  @Given()
+  @IsBoolean()
+  done?: boolean;
+
+  /** `by` is set by the API, never by the caller. */
+  @IsOptional()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => ProofDto)
+  proof?: ProofDto | null;
+}
+
+export class ListGoalsQueryDto {
+  @Given()
+  @IsUUID()
+  projectId?: string;
+
+  @Given()
+  @IsUUID()
+  systemId?: string;
+
+  @Given()
+  @IsIn(STAGES)
+  stage?: GoalStage;
+
+  @Given()
+  @IsIn(PLACES)
+  place?: Place;
+
+  @Given()
+  @IsIn(KINDS)
+  kind?: 'goal' | 'bug';
+
+  @Given()
+  @IsString()
+  q?: string;
+
+  @Given()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  cursor?: number;
+
+  @Given()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(200)
+  limit?: number;
+}
+
+export class CreateSystemDto {
+  @IsString()
+  @IsNotEmpty()
+  name: string;
+
+  /** Makes the row a feature of this system. */
+  @IsOptional()
+  @IsUUID()
+  parentId?: string | null;
+
+  @IsOptional()
+  @IsString()
+  about?: string | null;
+
+  @Given()
+  @IsBoolean()
+  shared?: boolean;
+
+  @Given()
+  @IsInt()
+  sortOrder?: number;
+}
+
+export class UpdateSystemDto {
+  @Given()
+  @IsString()
+  @IsNotEmpty()
+  name?: string;
+
+  @IsOptional()
+  @IsString()
+  about?: string | null;
+
+  @Given()
+  @IsBoolean()
+  shared?: boolean;
+
+  @Given()
+  @IsInt()
+  sortOrder?: number;
+}

@@ -1766,6 +1766,24 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     defaultEnabled: true,
     sortOrder: 41,
   },
+  {
+    key: 'save_discussion',
+    group: 'tasks',
+    displayName: 'Save discussion page',
+    description:
+      'Show a plan as a page a person answers. Returns {id, url, revision}; url is a path on the Arc Todo web app. Each block has a stable id, kind, title?: text{text}; steps{steps:[{id,title,what?,gets?,built?}]}; choice{question,why?,options:[{id,label,what?,recommended?}]}; compare{question?,options:[...+good[],bad[]]}; flow{nodes:[{id,label,when?}],edges:[{from,to,label?,when?}]}; lanes{lanes:[{id,label,when?,items:[{id,label,state?,when?}]}],summary?:[{text,when?}]} (state: working|waits|needs_you|done); table{columns[],rows[][]}; picture{evidence_id | design_page_id}; sketch{html}; note{}. when = {choiceBlockId:[optionId]}. At most one recommended option per block. No other fields. Answers survive new revisions; a changed question is marked stale. On a 409 read again, then redo.',
+    defaultEnabled: true,
+    sortOrder: 390,
+  },
+  {
+    key: 'get_discussion',
+    group: 'tasks',
+    displayName: 'Get discussion answers',
+    description:
+      'Read a discussion page: the person\'s answers in words, the questions still open and the answers gone stale. Pass include="blocks" to also read the page before changing it.',
+    defaultEnabled: true,
+    sortOrder: 391,
+  },
 ];
 
 export const MCP_TOOL_GROUPS = [
