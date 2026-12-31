@@ -2,6 +2,7 @@
 import type { Task } from '../tasks/task.entity';
 import { formatTaskDisplayId } from '../common/utils/acronym.util';
 import type { GoalLine, LineProof } from './goal-line.entity';
+import type { GoalLink } from './goal-links.service';
 import type { GoalNeed } from './goal-need.entity';
 import type { GoalNote } from './goal-note.entity';
 import type { GoalStage, Place, Size } from './goal-stage.util';
@@ -91,6 +92,7 @@ export type Goal = Omit<GoalCard, 'jobs' | 'lines'> & {
   needs: Need[];
   notes: Note[];
   rules: Rule[];
+  links: GoalLink[];
   old: {
     overview: string | null;
     plan: string | null;
@@ -158,6 +160,7 @@ export function toGoal(
     lines: GoalLine[];
     notes: GoalNote[];
     rules: SystemRule[];
+    links: GoalLink[];
     hasComments: boolean;
     hasEvidence: boolean;
   },
@@ -196,6 +199,7 @@ export function toGoal(
       active: rule.active,
       createdAt: rule.createdAt.toISOString(),
     })),
+    links: context.links,
     old: {
       overview,
       plan: task.planCodeDescription,

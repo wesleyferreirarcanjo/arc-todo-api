@@ -381,13 +381,16 @@ export class QaRunsController {
   async start(
     @Param('projectId', ParseUUIDPipe) projectId: string,
     @Req() req: User,
-    @Body() body: Start & { requestId: string },
+    @Body() body: Start & { requestId: string; goalId?: string; lineId?: string },
   ) {
+    const { goalId, lineId, ...start } = body;
     const runIds = await this.runner.start(
-      { ...body, projectId, userId: req.user.id },
+      { ...start, projectId, userId: req.user.id },
       body?.requestId,
     );
-    return { runIds };
+    if (goalId === undefined) return { runIds };
+    const linkError = await this.runner.attachGoal(projectId, runIds, goalId, lineId);
+    return { runIds, ...(linkError && { linkError }) };
   }
 
   @Get(':id')
