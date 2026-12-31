@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { RefreshService } from './refresh.service';
 import { SkillLibraryService } from './skill-library.service';
 
 type AuthRequest = { user: { id: string } };
@@ -7,7 +8,25 @@ type AuthRequest = { user: { id: string } };
 @Controller('skill-library')
 @UseGuards(JwtAuthGuard)
 export class SkillLibraryController {
-  constructor(private readonly library: SkillLibraryService) {}
+  constructor(
+    private readonly library: SkillLibraryService,
+    private readonly refresh: RefreshService,
+  ) {}
+
+  @Get('refresh/devices')
+  devices(@Req() req: AuthRequest) {
+    return this.refresh.devices(req.user.id);
+  }
+
+  @Post('refresh')
+  startRefresh(@Req() req: AuthRequest, @Body() body: unknown) {
+    return this.refresh.start(req.user.id, body);
+  }
+
+  @Get('refresh/:jobId')
+  refreshStatus(@Req() req: AuthRequest, @Param('jobId') jobId: string) {
+    return this.refresh.status(req.user.id, jobId);
+  }
 
   @Post('snapshots')
   snapshot(@Req() req: AuthRequest, @Body() body: unknown) {

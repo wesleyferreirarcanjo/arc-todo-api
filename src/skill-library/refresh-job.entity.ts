@@ -9,7 +9,7 @@ export class RefreshJob {
   @Column('uuid', { name: 'device_id' }) deviceId: string;
   @Column('text', { name: 'source_id' }) sourceId: string;
   @Column('uuid', { name: 'request_id' }) requestId: string;
-  @Column('uuid', { unique: true }) ticket: string;
+  @Column('text', { name: 'ticket_hash', unique: true, select: false }) ticketHash: string;
   @Column('text', { name: 'command_id', nullable: true }) commandId: string | null;
   @Column('text') status: 'queued' | 'running' | 'succeeded' | 'partial' | 'failed';
   @Column('timestamptz', { name: 'expires_at' }) expiresAt: Date;

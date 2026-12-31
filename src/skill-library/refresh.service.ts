@@ -2,9 +2,12 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { isUUID } from 'class-validator';
 import { randomUUID } from 'node:crypto';
 import { DataSource, EntityManager, In } from 'typeorm';
+import { sha256Hex } from '../auth/desktop-auth.util';
 import { Machine } from '../control/machine.entity';
 import { machineStatus } from '../control/machine-token.util';
 import { DeviceControlService } from '../device-control/device-control.service';
+import { fields, requireValid, uuid } from './snapshot.dto';
+import { SkillSnapshotState } from './skill-entry.entity';
 import { RefreshJob } from './refresh-job.entity';
 
 const pending = () => In<RefreshJob['status']>(['queued', 'running']);
@@ -36,10 +39,12 @@ export class RefreshService {
     return rows.map(({ id, name }) => ({ id, name }));
   }
 
-  async start(ownerId: string, body: Record<string, unknown>) {
-    if (!body || Object.keys(body).length !== 2 || !isUUID(body.deviceId as string)
-      || !isUUID(body.requestId as string, '4')) throw new BadRequestException();
-    const { deviceId, requestId } = body as { deviceId: string; requestId: string };
+  async start(ownerId: string, body: unknown) {
+    fields(body, ['deviceId', 'requestId']);
+    const deviceId = uuid(body.deviceId);
+    const requestId = uuid(body.requestId);
+    requireValid(isUUID(requestId, '4'));
+    const ticket = randomUUID();
     const { job, fresh } = await this.db.transaction(async manager => {
       await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['skill-refresh:' + ownerId]);
       const [device] = await this.eligible(manager, ownerId, deviceId);
@@ -48,14 +53,20 @@ export class RefreshService {
       const existing = await jobs.findOneBy({ ownerId, requestId });
       if (existing) {
         if (existing.deviceId !== deviceId) throw new BadRequestException();
+        if ((existing.status === 'queued' || existing.status === 'running') && existing.expiresAt.getTime() <= Date.now()) {
+          await jobs.update({ id: existing.id, status: pending() }, { status: 'failed', errorCode: 'timeout' });
+          return { job: await jobs.findOneByOrFail({ id: existing.id }), fresh: false };
+        }
         return { job: existing, fresh: false };
       }
       const active = await jobs.findOne({ where: { ownerId, deviceId, status: pending() }, lock: { mode: 'pessimistic_write' } });
       if (active && active.expiresAt.getTime() > Date.now()) return { job: active, fresh: false };
       if (active) await jobs.update(active.id, { status: 'failed', errorCode: 'timeout' });
       // The browser's idempotency key cannot stand in for a signed host delivery.
+      const previous = await manager.findOneBy(SkillSnapshotState, { ownerId, sourceId: device.sourceId! });
       const job = await jobs.save(jobs.create({
-        ownerId, requestId, deviceId, sourceId: device.sourceId!, ticket: randomUUID(),
+        ownerId, requestId, deviceId, sourceId: device.sourceId!, ticketHash: sha256Hex(ticket),
+        lastSuccessfulAt: previous?.lastSuccessfulAt ?? null, unavailableSources: previous?.unavailableSources ?? [],
         status: 'queued', expiresAt: new Date(Date.now() + 120000),
       }));
       return { job, fresh: true };
@@ -63,8 +74,8 @@ export class RefreshService {
     if (fresh) {
       const jobs = this.db.getRepository(RefreshJob);
       try {
-        const command = await this.hub.refreshInventory(job.sourceId, job.ticket, ownerId) as { id: string };
-        if (!command?.id) throw new Error('Missing command receipt');
+        const command = await this.hub.refreshInventory(job.sourceId, ticket, ownerId) as { id: string };
+        if (typeof command?.id !== 'string' || !command.id) throw new Error('Missing command receipt');
         await jobs.update({ id: job.id, status: pending() }, { commandId: command.id });
       } catch {
         await jobs.update({ id: job.id, status: pending() }, { status: 'failed', errorCode: 'unavailable' });
@@ -85,7 +96,7 @@ export class RefreshService {
       : device?.sourceId !== job.sourceId ? 'offline' : null;
     if (!errorCode && job.commandId) {
       try {
-        const audit = await this.hub.audit(job.sourceId) as { commandId: string; event: string }[];
+        const audit = await this.hub.audit(job.sourceId, AbortSignal.timeout(8000)) as { commandId: string; event: string }[];
         const events = audit.filter(row => row.commandId === job.commandId);
         if (events.some(row => row.event === 'rejected')) errorCode = 'publisher';
         else if (events.some(row => row.event === 'delivered')) {
@@ -106,7 +117,7 @@ export class RefreshService {
     if (!snapshot.requestId) throw new NotFoundException();
     const jobs = manager.getRepository(RefreshJob);
     const job = await jobs.findOne({
-      where: { ownerId, ticket: snapshot.requestId, sourceId: snapshot.sourceId, status: pending() },
+      where: { ownerId, ticketHash: sha256Hex(snapshot.requestId), sourceId: snapshot.sourceId, status: pending() },
       lock: { mode: 'pessimistic_write' },
     });
     if (!job) throw new NotFoundException();

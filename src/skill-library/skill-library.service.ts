@@ -2,6 +2,7 @@ import {
   BadRequestException, HttpException, Inject, Injectable, NotFoundException, Optional,
 } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
+import { User } from '../users/user.entity';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { SkillComment } from './skill-comment.entity';
 import { SkillEntry, SkillSnapshotState } from './skill-entry.entity';
@@ -56,7 +57,7 @@ export class SkillLibraryService {
       const state = await manager.findOneBy(SkillSnapshotState, { ownerId, sourceId });
       const capturedAt = new Date(input.capturedAt);
       const changed = state?.revision !== revision;
-      if (changed && state && capturedAt <= state.capturedAt) throw new BadRequestException();
+      if (state && (changed ? capturedAt <= state.capturedAt : requestId && capturedAt < state.capturedAt)) throw new BadRequestException();
       const unavailable = new Set(state?.unavailableSources);
       let lastSuccessfulAt = state?.lastSuccessfulAt ?? null;
       if (changed) {
@@ -79,6 +80,9 @@ export class SkillLibraryService {
             })), ['ownerId', 'sourceId', 'partitionKey', 'kind', 'sourceKey']);
           }
         }
+      }
+      // A paired scan can confirm fresh data without changing its content revision.
+      if (changed || requestId) {
         if (!unavailable.size) lastSuccessfulAt = new Date();
         await manager.upsert(SkillSnapshotState, {
           ownerId, sourceId, revision, capturedAt, lastSuccessfulAt, unavailableSources: [...unavailable],
@@ -219,10 +223,14 @@ export class SkillLibraryService {
       });
       if (!original) throw new NotFoundException();
       const { name, provider, repository, summary, tags, usage, instructions, excerpt, revision } = original.metadata;
+      const sharedProvider = provider === 'Mine'
+        ? (await manager.findOneOrFail(User, { where: { id: userId }, select: ['username'] })).username
+        : provider;
+      const publicTags = tags.filter(tag => !/^(codex|claude(?: code)?|antigravity)$/i.test(tag));
       const links = await this.links(original, manager, projectId);
       const result = await manager.upsert(SkillEntry, {
         projectId, originalId: original.id, publisherId: userId, kind: original.kind,
-        metadata: { name, provider, repository, summary, tags, usage, instructions, excerpt, revision },
+        metadata: { name, provider: sharedProvider, repository, summary, tags: publicTags, usage, instructions, excerpt, revision },
         links: links.map(({ id }) => ({ id })),
       }, ['projectId', 'originalId']);
       return result.identifiers[0].id;

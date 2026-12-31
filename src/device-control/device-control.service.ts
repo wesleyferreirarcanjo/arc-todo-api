@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { sha256Hex } from '../auth/desktop-auth.util';
 import { DevicesService } from '../devices/devices.service';
 import { appError } from '../errors/app-errors';
 import {
@@ -24,8 +25,8 @@ export class DeviceControlService {
     return this.hub('GET', '/v1/devices/presence');
   }
 
-  audit(deviceId: string) {
-    return this.hub('GET', `/v1/devices/${encodeURIComponent(deviceId)}/audit`);
+  audit(deviceId: string, signal?: AbortSignal) {
+    return this.hub('GET', `/v1/devices/${encodeURIComponent(deviceId)}/audit`, undefined, signal);
   }
 
   enqueue(
@@ -56,9 +57,9 @@ export class DeviceControlService {
       action: 'refresh_skill_inventory',
       payload: { requestId },
       requestedBy: ownerId,
-      idempotencyKey: `inventory:${requestId}`,
+      idempotencyKey: `inventory:${sha256Hex(requestId)}`,
       ttlSeconds: 120,
-    });
+    }, AbortSignal.timeout(8000));
   }
 
   async revoke(deviceId: string) {
@@ -82,14 +83,14 @@ export class DeviceControlService {
     }
   }
 
-  private async hub(method: string, path: string, body?: unknown): Promise<unknown> {
+  private async hub(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<unknown> {
     const base = this.config.get<string>('ARC_HUB_URL')?.replace(/\/$/, '');
     const token = this.config.get<string>('ARC_HUB_TOKEN');
     if (!base || !token) {
       throw appError('DEVICE_HUB_NOT_CONFIGURED');
     }
     const response = await fetch(`${base}${path}`, {
-      signal: AbortSignal.timeout(8000),
+      signal,
       method,
       headers: {
         Authorization: `Bearer ${token}`,
