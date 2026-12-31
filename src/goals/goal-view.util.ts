@@ -31,6 +31,8 @@ export type GoalCard = {
   /** Display ids not done yet. */
   waitsFor: string[];
   canStart: boolean;
+  /** Why a running goal is not done, when the agents cannot show it. */
+  reason?: string;
 };
 
 export type Job = {
@@ -136,6 +138,8 @@ export function toGoalCard(task: Task, context: CardContext): GoalCard {
     jobs: { done: context.jobs.filter((job) => job.goalStage === 'done').length, total: context.jobs.length },
     lines: { done: context.lines.filter((line) => line.done).length, total: context.lines.length },
     waitsFor: context.waitsFor,
+    ...(task.goalStage === 'running' && !open && context.jobs.length > 0 &&
+      context.jobs.every((job) => job.goalStage === 'done') && { reason: 'Waiting for a second check' }),
     canStart: task.goalStage === 'ready' && !open && context.waitsFor.length === 0,
   };
 }

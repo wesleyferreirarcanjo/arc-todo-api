@@ -19,6 +19,7 @@ import { GoalLine } from './goal-line.entity';
 import { GoalNeed } from './goal-need.entity';
 import { GoalNote } from './goal-note.entity';
 import { GoalStage, statusOfStage } from './goal-stage.util';
+import { GoalsEventsService } from './goals-events.service';
 import { Goal, GoalCard, NeedKind, toGoal, toGoalCard } from './goal-view.util';
 import { ProjectSystem } from './project-system.entity';
 import { SystemRule } from './system-rule.entity';
@@ -37,7 +38,7 @@ export type GoalProjectSummary = {
 };
 
 /** A saved goal whose old status changed, for the side effects after the commit. */
-type Moved = { task: Task; previous: TaskStatus };
+export type Moved = { task: Task; previous: TaskStatus };
 
 function groupBy<T>(rows: T[], key: (row: T) => string): Map<string, T[]> {
   const groups = new Map<string, T[]>();
@@ -58,6 +59,7 @@ export class GoalsService {
     private readonly tasks: TasksService,
     private readonly qaQueue: QaQueueService,
     private readonly activity: UserActivityService,
+    private readonly events?: GoalsEventsService,
   ) {}
 
   async list(userId: string, query: ListGoalsQueryDto): Promise<{ items: GoalCard[]; next: string | null }> {
@@ -210,6 +212,13 @@ export class GoalsService {
         metadata: { displayId: formatTaskDisplayId(project.acronym, task.taskNumber), projectId },
       });
     }
+    await this.announce(userId, orgId, project, moved);
+    for (const task of saved) this.events?.goal(projectId, task.id);
+    return this.cards(saved, [project]);
+  }
+
+  /** The effects of an old status that changed with the goal stage. Call after the commit. */
+  async announce(userId: string, orgId: string, project: Project, moved: Moved[]) {
     for (const { task, previous } of moved) {
       if (statusLeftQaTest(previous, task.status)) await this.qaQueue.removeTaskFromAllQueues(task.id);
       const displayId = formatTaskDisplayId(project.acronym, task.taskNumber);
@@ -220,10 +229,9 @@ export class GoalsService {
         entityType: 'task',
         entityId: task.id,
         summary: `Moved task "${task.title}" (${displayId}) from ${previous} to ${task.status}`,
-        metadata: { displayId, previousStatus: previous, status: task.status, projectId },
+        metadata: { displayId, previousStatus: previous, status: task.status, projectId: project.id },
       });
     }
-    return this.cards(saved, [project]);
   }
 
   async updateLine(
@@ -250,6 +258,7 @@ export class GoalsService {
       };
     }
     await manager.save(line);
+    this.events?.goal(projectId, goalId);
     return this.findOne(user.id, orgId, projectId, goalId);
   }
 
@@ -259,6 +268,7 @@ export class GoalsService {
     await this.goalRow(manager, projectId, goalId);
     const { affected } = await manager.delete(GoalLine, { id: lineId, taskId: goalId });
     if (!affected) throw appError('GOAL_NOT_FOUND');
+    this.events?.goal(projectId, goalId);
   }
 
   /** Lets a stopped goal and its jobs carry on. Changes nothing else. */
@@ -266,6 +276,7 @@ export class GoalsService {
     await this.projects.findOne(userId, orgId, projectId);
     await this.goalRow(this.dataSource.manager, projectId, goalId);
     await this.dataSource.query('UPDATE tasks SET stopped=false WHERE stopped AND (id=$1 OR parent_task_id=$1)', [goalId]);
+    this.events?.goal(projectId, goalId);
   }
 
   async listSystems(userId: string, orgId: string, projectId: string): Promise<ProjectSystem[]> {
@@ -313,7 +324,7 @@ export class GoalsService {
   }
 
   /** A goal is a card without a parent. */
-  private async goalRow(manager: EntityManager, projectId: string, goalId: string): Promise<Task> {
+  async goalRow(manager: EntityManager, projectId: string, goalId: string): Promise<Task> {
     const task = await manager.findOneBy(Task, { id: goalId, projectId, parentTaskId: IsNull() });
     if (!task) throw appError('GOAL_NOT_FOUND');
     return task;
@@ -376,7 +387,7 @@ export class GoalsService {
     }
   }
 
-  private async addJobs(
+  async addJobs(
     manager: EntityManager,
     userId: string,
     orgId: string,
@@ -438,7 +449,7 @@ export class GoalsService {
     return new Map(goals.map((goal) => [goal.id, (goal.afterIds ?? []).flatMap((id) => open.get(id) ?? [])]));
   }
 
-  private async cards(goals: Task[], projects: Project[]): Promise<GoalCard[]> {
+  async cards(goals: Task[], projects: Project[]): Promise<GoalCard[]> {
     if (goals.length === 0) return [];
     const ids = goals.map((goal) => goal.id);
     const manager = this.dataSource.manager;

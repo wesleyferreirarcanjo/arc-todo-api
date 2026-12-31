@@ -6,6 +6,8 @@ import { parseTaskDisplayId } from '../common/utils/acronym.util';
 import { ProjectDesign } from '../design/project-design.entity';
 import { ProjectDesignPage } from '../design/project-design-page.entity';
 import { appError } from '../errors/app-errors';
+import { applyStop, heldGoal, renewHolds } from '../goals/goal-hold';
+import { GoalsEventsService } from '../goals/goals-events.service';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { Project } from '../projects/project.entity';
 import { ProjectsService } from '../projects/projects.service';
@@ -64,6 +66,7 @@ export class AgentRunsService {
     private readonly projectsService: ProjectsService,
     private readonly dataSource: DataSource,
     private readonly events: AgentRunsEventsService,
+    private readonly goalEvents?: GoalsEventsService,
   ) {}
 
   /** Records an MCP call and hands back undelivered Stop/Redirect (BR-AGENT-01, BR-AGENT-03). */
@@ -72,9 +75,9 @@ export class AgentRunsService {
     if (!refs) return { run_id: null, messages: [] };
 
     const now = new Date();
-    const { run, delivered } = await this.dataSource.transaction(async (manager) => {
+    const { run, delivered, stoppedGoal } = await this.dataSource.transaction(async (manager) => {
       const repo = manager.getRepository(AgentRun);
-      const existing = await repo.findOne({
+      const rows = await repo.find({
         where: {
           userId,
           mcpSessionId: input.mcp_session_id,
@@ -82,26 +85,43 @@ export class AgentRunsService {
         },
         lock: { mode: 'pessimistic_write' },
       });
+      // Helpers report with their run_id. A call without one is the session itself, or the
+      // only live helper; it never adds an unlabelled run beside live labelled ones.
+      const own = rows.find((row) => !row.label && row.agentName === input.agent_name);
+      const helpers = rows.filter((row) => row.label && isActiveRun(row, now));
+      const target = !helpers.length || own?.jobId ? (own ?? null) : helpers.length === 1 ? helpers[0] : null;
+      if (refs.taskId) await renewHolds(manager, rows.map((row) => row.id), refs.taskId);
+      if (!target && helpers.length) return { run: null, delivered: [], stoppedGoal: null };
+
       const next = applyHeartbeat(
-        existing,
-        { id: existing?.id ?? randomUUID(), userId, projectId: refs.projectId },
+        target,
+        { id: target?.id ?? randomUUID(), userId, projectId: refs.projectId },
         {
           mcpSessionId: input.mcp_session_id,
           agentName: input.agent_name,
           tool: input.tool,
-          taskId: refs.taskId,
+          // A run that holds a job stays on its goal, whatever else the agent reads.
+          taskId: target?.jobId ? null : refs.taskId,
           designPageId: refs.designPageId,
         },
         now,
       );
-      const taken = takeUndelivered(next.messages, now);
+      const alone = rows.every((row) => row.id === target?.id || !isActiveRun(row, now));
+      const taken = alone ? takeUndelivered(next.messages, now) : { messages: next.messages, delivered: [] };
       // ponytail: two first-ever heartbeats of one session racing can hit the
       // unique key; the loser's call fails and the next heartbeat upserts.
-      const saved = await repo.save(repo.create({ ...next, messages: taken.messages }));
-      return { run: saved, delivered: taken.delivered };
+      const draft = repo.create({ ...(next as AgentRun), messages: taken.messages });
+      let stoppedGoal: string | null = null;
+      if (taken.delivered.some((m) => m.kind === 'stop') && target) {
+        stoppedGoal = await heldGoal(manager, draft.id);
+        if (stoppedGoal) await applyStop(manager, draft, stoppedGoal, draft.label ? `${draft.agentName} (${draft.label})` : draft.agentName, false);
+      }
+      return { run: await repo.save(draft), delivered: taken.delivered, stoppedGoal };
     });
 
+    if (!run) return { run_id: null, messages: [] };
     await this.publish(run);
+    if (stoppedGoal) this.goalEvents?.goal(refs.projectId, stoppedGoal);
     return {
       run_id: run.id,
       messages: delivered.map((m) => ({ kind: m.kind, text: messageText(m) })),

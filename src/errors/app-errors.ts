@@ -254,6 +254,26 @@ export const APP_ERRORS = {
     status: HttpStatus.BAD_REQUEST,
     message: 'A goal cannot wait for itself, directly or through other goals.',
   },
+  JOB_ALREADY_HOLDING: {
+    code: 'ERR-ARC-JOB-01',
+    status: HttpStatus.CONFLICT,
+    message: 'You already hold a job. Report it before you take another, or give each helper its own agent_label.',
+  },
+  JOB_NOT_HELD: {
+    code: 'ERR-ARC-JOB-02',
+    status: HttpStatus.CONFLICT,
+    message: 'You no longer hold this job, so nothing was changed. Call take_job again before you report.',
+  },
+  JOB_COMMIT_REQUIRED: {
+    code: 'ERR-ARC-JOB-03',
+    status: HttpStatus.BAD_REQUEST,
+    message: 'Send the commit of your work to finish a coding job.',
+  },
+  JOB_LINE_UNKNOWN: {
+    code: 'ERR-ARC-JOB-04',
+    status: HttpStatus.BAD_REQUEST,
+    message: 'That finish line is not part of this goal.',
+  },
   GOAL_TOO_MANY: {
     code: 'ERR-ARC-GOAL-04',
     status: HttpStatus.BAD_REQUEST,
