@@ -9664,5 +9664,260 @@
     ],
     "title": "TestSite",
     "type": "object"
+  },
+  "list_goals": {
+    "properties": {
+      "project": {
+        "type": "string",
+        "description": "Project acronym, slug, or name. Omit for all."
+      },
+      "stage": {
+        "enum": [
+          "backlog",
+          "discuss",
+          "ready",
+          "running",
+          "done"
+        ],
+        "type": "string"
+      },
+      "place": {
+        "enum": [
+          "new",
+          "next",
+          "later",
+          "dropped"
+        ],
+        "type": "string"
+      },
+      "system": {
+        "type": "string",
+        "description": "System name or id; a name needs project."
+      },
+      "kind": {
+        "enum": [
+          "goal",
+          "bug"
+        ],
+        "type": "string"
+      },
+      "q": {
+        "type": "string",
+        "description": "Search text or full goal number."
+      },
+      "limit": {
+        "default": 50,
+        "maximum": 200,
+        "minimum": 1,
+        "type": "integer"
+      }
+    },
+    "type": "object",
+    "additionalProperties": false
+  },
+  "get_goal": {
+    "properties": {
+      "goal_id": {
+        "description": "Goal number like #arc-12, or UUID.",
+        "type": "string"
+      }
+    },
+    "required": [
+      "goal_id"
+    ],
+    "type": "object",
+    "additionalProperties": false
+  },
+  "save_goals": {
+    "$defs": {
+      "GoalItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Number or UUID of the goal to change."
+          },
+          "title": {
+            "type": "string",
+            "description": "Required for a new goal."
+          },
+          "objective": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "goal",
+              "bug"
+            ],
+            "type": "string"
+          },
+          "system": {
+            "type": "string",
+            "description": "System name or id."
+          },
+          "feature": {
+            "type": "string",
+            "description": "Feature name or id."
+          },
+          "place": {
+            "enum": [
+              "new",
+              "next",
+              "later",
+              "dropped"
+            ],
+            "type": "string"
+          },
+          "size": {
+            "enum": [
+              "small",
+              "medium",
+              "large"
+            ],
+            "type": "string"
+          },
+          "stage": {
+            "enum": [
+              "backlog",
+              "discuss",
+              "ready",
+              "running",
+              "done"
+            ],
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "description": "\"Done when\" lines."
+          },
+          "limits": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "jobs": {
+            "items": {
+              "$ref": "#/$defs/GoalJobItem"
+            },
+            "type": "array"
+          },
+          "after": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "description": "Numbers of goals it waits for."
+          },
+          "touches": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "GoalJobItem": {
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "steps": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "type": "object"
+      }
+    },
+    "properties": {
+      "project": {
+        "description": "Project acronym, slug, or name (e.g. arc).",
+        "type": "string"
+      },
+      "items": {
+        "items": {
+          "$ref": "#/$defs/GoalItem"
+        },
+        "maxItems": 50,
+        "type": "array"
+      }
+    },
+    "required": [
+      "project",
+      "items"
+    ],
+    "type": "object",
+    "additionalProperties": false
+  },
+  "save_systems": {
+    "$defs": {
+      "GoalFeatureItem": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "shared": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "GoalSystemItem": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "about": {
+            "type": "string"
+          },
+          "features": {
+            "items": {
+              "$ref": "#/$defs/GoalFeatureItem"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      }
+    },
+    "properties": {
+      "project": {
+        "description": "Project acronym, slug, or name (e.g. arc).",
+        "type": "string"
+      },
+      "systems": {
+        "items": {
+          "$ref": "#/$defs/GoalSystemItem"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "project",
+      "systems"
+    ],
+    "type": "object",
+    "additionalProperties": false
   }
 }
