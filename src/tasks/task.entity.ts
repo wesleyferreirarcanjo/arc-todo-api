@@ -121,7 +121,7 @@ export class Task {
   touches: string[];
 
   @Column({ name: 'goal_suggestion', type: 'jsonb', nullable: true })
-  goalSuggestion: { place: Place; size: Size; systemId?: string; why: string } | null;
+  goalSuggestion: { place: Place; size: Size; systemId?: string; featureId?: string; why: string } | null;
 
   @Column({ name: 'added_by', type: 'text', default: 'person' })
   addedBy: 'person' | 'ai';

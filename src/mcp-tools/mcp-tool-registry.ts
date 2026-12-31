@@ -1759,12 +1759,20 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     sortOrder: 40,
   },
   {
+    key: 'sort_backlog',
+    group: 'goals',
+    displayName: 'Sort backlog',
+    description: 'Suggest size, place and system for backlog goals, and tips. Moves nothing.',
+    defaultEnabled: true,
+    sortOrder: 41,
+  },
+  {
     key: 'import_goals',
     group: 'goals',
     displayName: 'Import goals',
     description: "Turn a project's old cards into goals. preview only reads. run and undo change the board: call them only after the person saw the preview and agreed.",
     defaultEnabled: true,
-    sortOrder: 41,
+    sortOrder: 49,
   },
   {
     key: 'start_goals',

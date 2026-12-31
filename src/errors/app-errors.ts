@@ -294,6 +294,11 @@ export const APP_ERRORS = {
     status: HttpStatus.BAD_REQUEST,
     message: 'Save at most 50 goals at once.',
   },
+  GOAL_CHANGED_SINCE: {
+    code: 'ERR-ARC-GOAL-05',
+    status: HttpStatus.CONFLICT,
+    message: 'This changed in the meantime, so nothing was done. Look at it again.',
+  },
 
   META_FIELD_TYPE: {
     code: 'ERR-ARC-META-01',

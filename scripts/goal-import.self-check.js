@@ -112,6 +112,10 @@ withCluster(async (options) => {
     const kept = await card({ goal_stage: 'ready', goal_objective: 'Written by a person' });
     await card({ project_id: quiet.id, status: 'in_progress', business_description: body('quiet') });
 
+    const half = await card({ business_description: body('import') });
+    await card({ status: 'done', parent_task_id: half });
+    await card({ parent_task_id: half });
+
     // a goal made in the new system, between two agents: it is not an old card
     const native = await card({ status: 'in_progress', goal_objective: 'New goal' });
     await insert('goal_lines', { task_id: native, position: 0, text: 'It works', source: 'goal', done: false });
@@ -158,10 +162,10 @@ withCluster(async (options) => {
     const start = await snapshot();
     const preview = await service.preview(boss.id, org.id, project.id);
     assert.deepEqual(await snapshot(), start, 'preview wrote something');
-    assert.equal(preview.cards, 15);
+    assert.equal(preview.cards, 18);
     assert.equal(preview.cards, preview.goals + preview.jobs);
-    assert.deepEqual([preview.goals, preview.jobs, preview.archived], [11, 4, 2]);
-    assert.equal(Object.values(preview.byStage).reduce((a, b) => a + b, 0), 15);
+    assert.deepEqual([preview.goals, preview.jobs, preview.archived], [12, 6, 2]);
+    assert.equal(Object.values(preview.byStage).reduce((a, b) => a + b, 0), 18);
     assert.equal(preview.waitingForCheck, 2);
     assert.equal(preview.deletedPictures, 1);
     assert.equal(preview.systems, 2);
@@ -201,6 +205,10 @@ withCluster(async (options) => {
       (await Promise.all([jobDone, jobOpen, jobDoing].map(of))).map((job) => job.goal_stage),
       ['done', 'backlog', 'running'],
     );
+    assert.match(whyOf(preview, half), /Work already started in a To Do card/);
+    const ready = await of(half);
+    assert.deepEqual([ready.goal_stage, ready.status, ready.goal_place, ready.stopped], ['ready', 'todo', null, false]);
+    assert.equal(ready.notes.length, 1);
     assert.deepEqual([(await of(native)).stopped, (await of(native)).notes], [false, []]);
     assert.equal((await of(later)).goal_stage, 'running', 'the change made after the preview was lost');
     assert.equal((await of(later)).notes.length, 1);
@@ -265,7 +273,7 @@ withCluster(async (options) => {
       [project.id],
     );
     const big = await service.run(boss.id, org.id, project.id);
-    assert.equal(big.cards, 1515);
+    assert.equal(big.cards, 1518);
     assert.equal(big.changed, 1500);
     assert.equal(big.unclear.length, UNCLEAR_MAX);
     assert.ok(big.unclearTotal > 1500);

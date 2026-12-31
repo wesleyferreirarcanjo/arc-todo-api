@@ -149,6 +149,7 @@ withCluster(async (options) => {
     await report(halt, s, { state: 'waiting', note: { done: 'Half', next: 'Rest' } });
     assert.equal((await get(halt.id)).notes.at(-1).body.done, 'Half');
     assert.equal((await row(s.job.id)).heldByRunId, null);
+    await report(halt, s, { state: 'waiting', note: { done: 'Half', next: 'Rest' } });
     await goals.carryOn(user.id, ...scope, halt.id);
     const again = await take(halt, 'x');
     assert.equal(again.job.id, s.job.id);
