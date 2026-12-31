@@ -279,6 +279,11 @@ export const APP_ERRORS = {
     status: HttpStatus.BAD_REQUEST,
     message: 'Save at most 50 goals at once.',
   },
+  GOAL_CHANGED_SINCE: {
+    code: 'ERR-ARC-GOAL-05',
+    status: HttpStatus.CONFLICT,
+    message: 'This changed in the meantime, so nothing was done. Look at it again.',
+  },
 
   NEED_INVALID: {
     code: 'ERR-ARC-GOAL-10',
@@ -1048,6 +1053,16 @@ export const APP_ERRORS = {
     code: 'ERR-ARC-AGENT-03',
     status: HttpStatus.BAD_REQUEST,
     message: 'Write what the agent should do instead.',
+  },
+  GOAL_IMPORT_NOT_FOUND: {
+    code: 'ERR-ARC-IMPORT-01',
+    status: HttpStatus.NOT_FOUND,
+    message: 'That import is not in this project.',
+  },
+  GOAL_IMPORT_UNDONE: {
+    code: 'ERR-ARC-IMPORT-02',
+    status: HttpStatus.CONFLICT,
+    message: 'That import was already undone.',
   },
 } as const satisfies Record<string, AppErrorDef>;
 

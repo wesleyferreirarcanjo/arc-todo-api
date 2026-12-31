@@ -25,6 +25,8 @@ export interface GoalFill {
   limits: string[];
   lines: { text: string; done: boolean; proof: LineProof | null }[];
   note: string | null;
+  /** The same note in the shape agents pass work on with. */
+  handoff: { done: string; next: string } | null;
   unclear: string[];
 }
 
@@ -33,6 +35,17 @@ const BEFORE_GOALS: LineProof = { text: 'Finished before goals', by: 'person' };
 const BY_PERSON: LineProof = { text: 'Tested by a person', by: 'person' };
 const PICK_UP = 'Read the old plan and comments, and look for a branch, before going on.';
 const OBJECTIVE_MAX = 400;
+const NOTE_MAX = 1000;
+// Headings old cards use, lower case and without accents. The first name found wins.
+const OVERVIEW = ['overview', 'visao geral', 'objective', 'objetivo', 'goal', 'summary', 'resumo'];
+const ACCEPTANCE = [
+  'acceptance criteria', 'acceptance', 'criterios de aceitacao', 'criterios de aceite',
+  'criterio de aceitacao', 'criterio de aceite', 'done when', 'pronto quando', 'feito quando',
+];
+const SCOPE = ['scope', 'escopo'];
+const EXCLUDED_HEADINGS = ['out of scope', 'fora do escopo', 'fora de escopo', 'nao inclui', 'excluded', 'excluido'];
+const EXCLUDED_ITEM =
+  /^(excluded|not included|out of scope|exclu[íi](d[oa]s?)?|n[ãa]o inclui|fora d[eo] escopo)(?!\p{L})/iu;
 
 function stageOf(task: GoalSourceTask): GoalStage {
   if (task.archivedInCycleId || task.status === TaskStatus.DONE) return 'done';
@@ -53,17 +66,31 @@ function plain(text: string): string {
     .trim();
 }
 
-/** Lines under `## <title>`, up to the next heading of level one or two. */
-function section(body: string, title: string): string[] {
+function headingOf(line: string): { level: number; title: string } | null {
+  const found = line.match(/^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$/);
+  if (!found) return null;
+  const title = found[2]
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .replace(/\*\*|__/g, '')
+    .replace(/\s*\([^)]*\)\s*$/, '')
+    .replace(/\s*:\s*$/, '')
+    .toLowerCase();
+  return { level: found[1].length, title };
+}
+
+/** Lines under the first known heading, up to the next one of the same or a higher level. */
+function section(body: string, titles: string[]): string[] {
   const lines = body.split('\n');
-  const start = lines.findIndex((line) => {
-    const heading = line.match(/^##\s+(.+?)\s*#*\s*$/);
-    return heading?.[1].toLowerCase() === title.toLowerCase();
-  });
-  if (start < 0) return [];
-  const rest = lines.slice(start + 1);
-  const end = rest.findIndex((line) => /^#{1,2}\s/.test(line));
-  return end < 0 ? rest : rest.slice(0, end);
+  const headings = lines.map(headingOf);
+  for (const title of titles) {
+    const start = headings.findIndex((heading) => heading && heading.level <= 3 && heading.title === title);
+    if (start < 0) continue;
+    const level = Math.max(headings[start]!.level, 2);
+    const end = headings.findIndex((heading, i) => i > start && heading !== null && heading.level <= level);
+    return lines.slice(start + 1, end < 0 ? undefined : end);
+  }
+  return [];
 }
 
 /** Top-level list items, with their wrapped text. Nested items are left out. */
@@ -84,9 +111,25 @@ function bullets(lines: string[]): string[] {
   return items.map(plain).filter(Boolean);
 }
 
+/** The first paragraph of prose before any heading: lists, tables, quotes and code are passed over. */
+function firstPlainParagraph(body: string): string[] {
+  const blocks = body.replace(/^ {0,3}(```|~~~)[\s\S]*?(^ {0,3}\1|(?![\s\S]))/gm, '\n').split(/\n[ \t]*\n/);
+  for (const block of blocks) {
+    const lines = block.split('\n').filter((line) => line.trim());
+    if (!lines.length) continue;
+    const heading = lines.findIndex((line) => headingOf(line));
+    const before = heading < 0 ? lines : lines.slice(0, heading);
+    const plainBlock = before.length && !/^(\s*([-*+]\s|\d+[.)]\s|[|>]|<)| {4}|\t)/.test(before[0]);
+    if (plainBlock && plain(before.join(' '))) return before;
+    if (heading >= 0) break;
+  }
+  return [];
+}
+
 function objectiveOf(body: string): string | null {
+  const overview = section(body, OVERVIEW);
   const paragraph: string[] = [];
-  for (const line of section(body, 'Overview')) {
+  for (const line of overview.length ? overview : firstPlainParagraph(body)) {
     if (/^#/.test(line) || !line.trim()) {
       if (paragraph.length || /^#/.test(line)) break;
       continue;
@@ -100,31 +143,42 @@ function objectiveOf(body: string): string | null {
   return sentence ?? head.slice(0, head.lastIndexOf(' ') > 0 ? head.lastIndexOf(' ') : OBJECTIVE_MAX - 1);
 }
 
+const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 3)}...` : text);
+
+/** Job lines under a title that fit in `max` characters; the rest is counted, never silently lost. */
+function jobList(title: string, jobs: GoalSourceTask[], max: number): string {
+  if (!jobs.length) return '';
+  let text = title;
+  for (const [i, job] of jobs.entries()) {
+    const running = stageOf(job) === 'running' ? ' (in progress)' : '';
+    const line = `\n- #${job.taskNumber} ${job.title}${running}`;
+    if (text.length + line.length > max - 30) return `${text}\n- and ${jobs.length - i} more jobs`;
+    text += line;
+  }
+  return text;
+}
+
 /** What the next agent needs for a card left in the middle of work. Only what the card says. */
-function handoff(children: GoalSourceTask[], bugReason: string | null): string {
-  const list = (title: string, jobs: GoalSourceTask[]) =>
-    jobs.length
-      ? [
-          title,
-          ...jobs.map(
-            (job) => `- #${job.taskNumber} ${job.title}${stageOf(job) === 'running' ? ' (in progress)' : ''}`,
-          ),
-        ]
-      : [];
-  return [
-    ...list('Jobs done:', children.filter((job) => stageOf(job) === 'done')),
-    ...list('Jobs still open:', children.filter((job) => stageOf(job) !== 'done')),
-    ...(bugReason ? [`Bug: ${bugReason}`] : []),
-    PICK_UP,
-  ].join('\n');
+function handoffOf(children: GoalSourceTask[], bugReason: string | null): { done: string; next: string } {
+  const done = jobList('Jobs done:', children.filter((job) => stageOf(job) === 'done'), NOTE_MAX);
+  const bug = bugReason ? cut(`Bug: ${bugReason}`, 400) : '';
+  const open = jobList(
+    'Jobs still open:',
+    children.filter((job) => stageOf(job) !== 'done'),
+    NOTE_MAX - bug.length - PICK_UP.length - 2,
+  );
+  return { done, next: [open, bug, PICK_UP].filter(Boolean).join('\n') };
 }
 
 export function goalFromTask(task: GoalSourceTask, children: GoalSourceTask[] = []): GoalFill {
-  const stage = stageOf(task);
+  const own = stageOf(task);
+  // A card still in To Do with a job started or done is work to continue, not backlog.
+  const jobStarted = children.some((job) => ['running', 'done'].includes(stageOf(job)));
+  const stage = own === 'backlog' && jobStarted ? 'ready' : own;
   const unix = (text: string | null) => (text ?? '').replace(/\r\n?/g, '\n');
   const body = unix(task.businessDescription?.trim() ? task.businessDescription : task.description);
   const objective = objectiveOf(body);
-  const criteria = bullets(section(body, 'Acceptance Criteria'));
+  const criteria = bullets(section(body, ACCEPTANCE));
   const finished = stage === 'done' ? BEFORE_GOALS : null;
 
   let lines: GoalFill['lines'] = criteria.map((text) => ({ text, done: !!finished, proof: finished }));
@@ -162,6 +216,13 @@ export function goalFromTask(task: GoalSourceTask, children: GoalSourceTask[] = 
     unclear.push('Open job in a finished goal');
   }
 
+  const started = stage === 'running' || (stage !== 'done' && jobStarted);
+  const handoff = started
+    ? handoffOf(children, bugReason)
+    : bugReason
+      ? { done: '', next: cut(`Bug: ${bugReason}`, NOTE_MAX) }
+      : null;
+
   return {
     stage,
     stopped: stage === 'running',
@@ -169,11 +230,15 @@ export function goalFromTask(task: GoalSourceTask, children: GoalSourceTask[] = 
     size,
     suggestion,
     objective,
-    limits: bullets(section(body, 'Scope')).filter((item) =>
-      /^(excluded|not included|out of scope)\b/i.test(item),
-    ),
+    limits: [
+      ...bullets(section(body, SCOPE)).filter((item) => EXCLUDED_ITEM.test(item)),
+      ...bullets(section(body, EXCLUDED_HEADINGS)),
+    ],
     lines,
-    note: stage === 'running' ? handoff(children, bugReason) : bugReason,
+    note: started
+      ? [handoff!.done, handoff!.next].filter(Boolean).join('\n')
+      : bugReason,
+    handoff,
     unclear,
   };
 }
@@ -288,8 +353,34 @@ Second paragraph.
   const words = goalFromTask(card({ description: `## Overview\n${'word '.repeat(200)}` })).objective!;
   assert.ok(words.length < 400 && words.endsWith('word'));
 
+  // old and Portuguese headings
+  const old = goalFromTask(card({
+    businessDescription: [
+      '## Visão geral', 'Guardar o recibo.', '## Escopo', '- Inclui: baixar.', '- Exclui: imprimir.',
+      '- Excluído: enviar.', '- Não inclui: assinar.', '- Excluindo o resto.',
+      '### Fora do escopo', '- Fax.', '## Critérios de aceitação:', '- O recibo abre.',
+    ].join('\n'),
+  }));
+  assert.equal(old.objective, 'Guardar o recibo.');
+  assert.deepEqual(old.lines.map((l) => l.text), ['O recibo abre.']);
+  assert.deepEqual(old.limits, ['Exclui: imprimir.', 'Excluído: enviar.', 'Não inclui: assinar.', 'Fax.']);
+  const headed = (text: string) => goalFromTask(card({ businessDescription: text }));
+  assert.equal(headed('## Objetivo\nVender mais.').objective, 'Vender mais.');
+  assert.equal(headed('# Overview\nTop.').objective, 'Top.');
+  assert.equal(headed('## Done When\n- It opens.').lines[0].text, 'It opens.');
+  assert.equal(headed('## Critérios de Aceite (v2)\n- Abre.').lines[0].text, 'Abre.');
+  // checks and verification steps are never taken as the finish line
+  assert.deepEqual(headed('## Checks\n- npm test\n## Verification\n- look').lines, []);
+
+  // without headings, or before them, the first paragraph of prose is the objective
+  assert.equal(headed('The list is slow.\nMake it fast.\n\nMore.').objective, 'The list is slow. Make it fast.');
+  assert.equal(headed('- a list\n\n```\ncode\n\nmore\n```\n\nThe prose.').objective, 'The prose.');
+  assert.equal(headed('Intro line.\n## Execution Plan\n- step').objective, 'Intro line.');
+  assert.equal(headed('## Execution Plan\n\nNot an objective.').objective, null);
+  assert.deepEqual(headed('Just a line\n- a bullet').unclear, ['No finish line']);
+
   // no headings, no text
-  for (const text of ['Just a line\n- a bullet', '', null]) {
+  for (const text of ['- a bullet', '', null]) {
     const fill = goalFromTask(card({ businessDescription: text }));
     assert.equal(fill.objective, null);
     assert.deepEqual([fill.lines, fill.limits], [[], []]);
@@ -339,6 +430,29 @@ Second paragraph.
     `Bug: It crashes\n${read}`,
   );
   assert.equal(goalFromTask(card({ status: QA_TEST })).note, read);
+  assert.deepEqual(goalFromTask(card({ status: IN_PROGRESS }), jobs).handoff, {
+    done: 'Jobs done:\n- #11 Tables',
+    next: `Jobs still open:\n- #12 Rules (in progress)\n- #13 Page\n${read}`,
+  });
+  // a To Do card with a job started or done is ready to be continued
+  for (const status of [IN_PROGRESS, DONE]) {
+    const half = goalFromTask(card(), [card({ status, title: 'Rules', taskNumber: 12 }), card()]);
+    assert.deepEqual([half.stage, half.place, half.stopped, half.suggestion], ['ready', null, false, null]);
+    assert.match(`${half.handoff!.done}\n${half.handoff!.next}`, /#12 Rules/);
+    assert.ok(half.unclear.includes('No finish line'));
+  }
+  assert.equal(goalFromTask(card({ title: 'Discuss x' }), jobs).stage, 'discuss');
+  assert.equal(goalFromTask(card(), [card()]).stage, 'backlog');
+  assert.deepEqual(goalFromTask(card({ isBug: true, bugReason: 'It crashes' })).handoff, {
+    done: '',
+    next: 'Bug: It crashes',
+  });
+  const many = goalFromTask(
+    card({ status: IN_PROGRESS, isBug: true, bugReason: 'b'.repeat(3000) }),
+    Array.from({ length: 200 }, (_, i) => card({ title: 'x'.repeat(50), taskNumber: i, status: i % 2 ? DONE : TODO })),
+  ).handoff!;
+  assert.ok(many.done.length <= 1000 && many.next.length <= 1000 && many.next.endsWith(read));
+  assert.match(many.done, /more jobs$/);
 
   // no side effect
   const frozen = card({ status: DONE, testDescription: steps, qaChecklistState: Object.freeze({ ...ticks }) });

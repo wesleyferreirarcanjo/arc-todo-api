@@ -184,6 +184,8 @@ export class GoalsService {
             status: statusOfStage(item.stage ?? 'backlog', false),
           }));
           task.goalStage = item.stage ?? 'backlog';
+          // Set on create only: who added an item never changes.
+          task.addedBy = item.addedBy ?? 'person';
           created.push(task);
         }
         const previous = task.status;

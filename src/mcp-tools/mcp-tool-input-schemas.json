@@ -10305,5 +10305,57 @@
     "title": "GetDiscussionInput",
     "type": "object",
     "additionalProperties": false
+  },
+  "import_goals": {
+    "properties": {
+      "project": {
+        "description": "Project acronym, slug or name.",
+        "type": "string"
+      },
+      "action": {
+        "enum": [
+          "preview",
+          "run",
+          "undo"
+        ],
+        "type": "string"
+      },
+      "import_id": {
+        "type": "string",
+        "description": "From run; needed by undo."
+      }
+    },
+    "required": [
+      "project",
+      "action"
+    ],
+    "type": "object",
+    "additionalProperties": false
+  },
+  "ask_person": {
+    "properties": {
+      "goal_id": {
+        "description": "Goal number like #arc-12, or UUID.",
+        "type": "string"
+      },
+      "kind": {
+        "enum": [
+          "decide",
+          "approve"
+        ],
+        "type": "string"
+      },
+      "body": {
+        "additionalProperties": true,
+        "description": "decide: question, why, options[{id,label,good,bad}] (2-4), recommended (id), rule (has {answer}). approve: ask, url (test site), checked[], build, loginLabel?, steps?.",
+        "type": "object"
+      }
+    },
+    "required": [
+      "goal_id",
+      "kind",
+      "body"
+    ],
+    "type": "object"
   }
 }
