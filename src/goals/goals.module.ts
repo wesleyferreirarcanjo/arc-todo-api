@@ -6,6 +6,8 @@ import { TasksModule } from '../tasks/tasks.module';
 import { UserActivityModule } from '../user-activity/user-activity.module';
 import { BacklogService } from './backlog.service';
 import { GoalBacklogController } from './goal-backlog.controller';
+import { GoalBatchesController } from './goal-batches.controller';
+import { GoalBatchesService } from './goal-batches.service';
 import { GoalJobsController } from './goal-jobs.controller';
 import { GoalJobsService } from './goal-jobs.service';
 import { GoalLinksController } from './goal-links.controller';
@@ -20,13 +22,14 @@ import { GoalImportService } from './import/goal-import.service';
   imports: [TasksModule, ProjectsModule, QaQueueModule, UserActivityModule, AgentRunsModule],
   controllers: [
     GoalBacklogController,
+    GoalBatchesController,
     GoalImportController,
     GoalJobsController,
     GoalLinksController,
     GoalsController,
     GoalsGlobalController,
   ],
-  providers: [GoalsService, BacklogService, GoalImportService, GoalJobsService, GoalLinksService],
+  providers: [GoalsService, BacklogService, GoalImportService, GoalJobsService, GoalLinksService, GoalBatchesService],
   exports: [GoalsService, BacklogService, GoalJobsService],
 })
 export class GoalsModule {}
