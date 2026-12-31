@@ -13,7 +13,7 @@ import type { AgentRunMessage } from './agent-runs.util';
 
 /** One MCP agent session working in one project (BR-AGENT-01). */
 @Entity('agent_runs')
-@Unique('UQ_agent_runs_user_session_project', ['userId', 'mcpSessionId', 'projectId'])
+@Unique('UQ_agent_runs_user_session_project', ['userId', 'mcpSessionId', 'projectId', 'agentName', 'label'])
 @Index('IDX_agent_runs_project_seen', ['projectId', 'lastSeenAt'])
 export class AgentRun {
   @PrimaryGeneratedColumn('uuid')
@@ -51,6 +51,27 @@ export class AgentRun {
 
   @Column({ name: 'ended_at', type: 'timestamptz', nullable: true })
   endedAt: Date | null;
+
+  /** Tells apart the helpers of one session; '' for the session itself. */
+  @Column({ type: 'text', default: '' })
+  label: string;
+
+  /** The goal job this run holds; the goal itself during a second check. */
+  @Column({ name: 'job_id', type: 'uuid', nullable: true })
+  jobId: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  state: 'working' | 'waiting' | 'needs_you' | 'stuck' | 'done' | null;
+
+  @Column({ type: 'text', nullable: true })
+  step: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  reason: string | null;
+
+  /** Goals where this run finished a job: it cannot be their second check. */
+  @Column({ name: 'built_goal_ids', type: 'uuid', array: true, default: '{}' })
+  builtGoalIds: string[];
 
   @ManyToOne(() => User, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'user_id' })

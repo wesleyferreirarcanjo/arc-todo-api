@@ -254,39 +254,54 @@ export const APP_ERRORS = {
     status: HttpStatus.BAD_REQUEST,
     message: 'A goal cannot wait for itself, directly or through other goals.',
   },
+  JOB_ALREADY_HOLDING: {
+    code: 'ERR-ARC-JOB-01',
+    status: HttpStatus.CONFLICT,
+    message: 'You already hold a job. Report it before you take another, or give each helper its own agent_label.',
+  },
+  JOB_NOT_HELD: {
+    code: 'ERR-ARC-JOB-02',
+    status: HttpStatus.CONFLICT,
+    message: 'You no longer hold this job, so nothing was changed. Call take_job again before you report.',
+  },
+  JOB_COMMIT_REQUIRED: {
+    code: 'ERR-ARC-JOB-03',
+    status: HttpStatus.BAD_REQUEST,
+    message: 'Send the commit of your work to finish a coding job.',
+  },
+  JOB_LINE_UNKNOWN: {
+    code: 'ERR-ARC-JOB-04',
+    status: HttpStatus.BAD_REQUEST,
+    message: 'That finish line is not part of this goal.',
+  },
   GOAL_TOO_MANY: {
     code: 'ERR-ARC-GOAL-04',
     status: HttpStatus.BAD_REQUEST,
     message: 'Save at most 50 goals at once.',
   },
 
-  NEED_NOT_FOUND: {
-    code: 'ERR-ARC-NEED-01',
-    status: HttpStatus.NOT_FOUND,
-    message: 'We couldn’t find that question.',
-  },
   NEED_INVALID: {
-    code: 'ERR-ARC-NEED-02',
+    code: 'ERR-ARC-GOAL-10',
     status: HttpStatus.BAD_REQUEST,
     message: 'That question or answer is not complete.',
   },
   NEED_NEW_BUILD: {
-    code: 'ERR-ARC-NEED-03',
+    code: 'ERR-ARC-GOAL-11',
     status: HttpStatus.CONFLICT,
     message: 'The screen changed. Look again.',
   },
   NEED_CLOSED: {
-    code: 'ERR-ARC-NEED-04',
+    code: 'ERR-ARC-GOAL-12',
     status: HttpStatus.CONFLICT,
     message: 'Someone already answered this question.',
   },
   NEED_READ: {
-    code: 'ERR-ARC-NEED-05',
+    code: 'ERR-ARC-GOAL-13',
     status: HttpStatus.CONFLICT,
     message: 'An agent already works with this answer. Change the rule instead.',
   },
   NEED_PERSON_ONLY: {
-    code: 'ERR-ARC-NEED-06',
+    code: 'ERR-ARC-GOAL-14',
     status: HttpStatus.FORBIDDEN,
     message: 'Only a person can do this, in Arc Todo.',
   },

@@ -8,26 +8,27 @@ import { ProjectAccessService } from '../projects/project-access.service';
 import { PushService } from '../push/push.service';
 import { ProjectQaProfile } from '../qa-info/project-qa-profile.entity';
 import { withEnvironmentKind } from '../qa-info/qa-info.util';
-import { QaQueueService } from '../qa-queue/qa-queue.service';
-import { statusLeftQaTest } from '../qa-queue/qa-queue.util';
 import { TaskEvidence } from '../tasks/task-evidence.entity';
 import { Task } from '../tasks/task.entity';
 import { TaskStatus } from '../tasks/task.enums';
 import { TasksService } from '../tasks/tasks.service';
-import { UserActivityAction } from '../user-activity/user-activity-action.enum';
-import { UserActivityService } from '../user-activity/user-activity.service';
 import { GoalLine } from './goal-line.entity';
 import { GoalNeed } from './goal-need.entity';
 import { GoalNote } from './goal-note.entity';
 import { GoalStage, statusOfStage } from './goal-stage.util';
 import type { Goal, NeedKind } from './goal-view.util';
+import { GoalsEventsService } from './goals-events.service';
+import { GoalsService } from './goals.service';
 import { ApproveBody, DecideBody, isTestUrl, parseAnswer, parseNeedBody } from './need.util';
 import { SystemRule } from './system-rule.entity';
 
-type Answer = { optionId?: string; ok?: boolean; note?: string; evidenceId?: string };
+type Answer = { optionId?: string; ok?: boolean; note?: string; evidenceId?: string; build?: string };
 
 /** A goal whose old status may have changed, for the side effects after the commit. */
 type Change = { goal: Task; previous: TaskStatus };
+
+/** A need opened in a transaction, with what to tell after the commit. */
+export type Asked = Change & { need: GoalNeed; created: boolean; notify: boolean };
 
 @Injectable()
 export class NeedsService {
@@ -36,48 +37,74 @@ export class NeedsService {
     private readonly access: ProjectAccessService,
     private readonly tasks: TasksService,
     private readonly push: PushService,
-    private readonly qaQueue: QaQueueService,
-    private readonly activity: UserActivityService,
+    private readonly goals: GoalsService,
+    private readonly events: GoalsEventsService,
   ) {}
 
-  /** Asking the same again returns the open need. A different approval replaces the open one. */
+  /** Asking the same again returns the open need. A different approval takes the open one's place. */
   async open(goalId: string, kind: NeedKind, raw: unknown, agent: string): Promise<GoalNeed> {
     const parsed = parseNeedBody(kind, raw);
     if ('error' in parsed) throw appError('NEED_INVALID', parsed.error);
-    const body = parsed.value;
-
-    const result = await this.dataSource.transaction(async (manager) => {
-      const goal = await this.lockGoal(manager, goalId);
-      if (kind === 'approve') await this.assertTestUrl(manager, goal.projectId, (body as ApproveBody).url);
-      const open = await manager.findBy(GoalNeed, { taskId: goalId, kind, state: 'open' });
-      const same = open.find((need) =>
-        kind === 'decide'
-          ? need.body.question === (body as DecideBody).question
-          : isDeepStrictEqual(need.body, body),
-      );
-      if (same) return { need: same };
-
-      const first = !!goal.createdById && !(await this.hasOpenNeed(manager, goal.projectId, goal.createdById));
-      // The old build is not the one to look at any more.
-      if (kind === 'approve') await manager.update(GoalNeed, { taskId: goalId, kind, state: 'open' }, { state: 'withdrawn' });
-      const need = await manager.save(
-        manager.create(GoalNeed, { taskId: goalId, kind, body: { ...body }, askedBy: agent }),
-      );
-      const previous = goal.status;
-      if (kind === 'approve') await this.moveTo(manager, goal, 'running', true);
-      return { need, change: { goal, previous }, notify: first };
+    const asked = await this.inGoal(goalId, async (manager, goal) => {
+      if (kind === 'approve') await this.assertTestUrl(manager, goal.projectId, (parsed.value as ApproveBody).url);
+      return this.openIn(manager, goal, kind, parsed.value, agent);
     });
+    if (asked.created) {
+      await this.after(asked.goal.createdById, asked);
+      await this.tell(asked);
+    }
+    return asked.need;
+  }
 
-    if (result.change) await this.after(result.change.goal.createdById, result.change);
-    if (result.notify) await this.notify(result.change!.goal, body);
-    return result.need;
+  /**
+   * The approval a finished goal needs: it has code a person has not accepted and a test page to see it on.
+   * Null when there is nothing to look at. Runs in the caller's transaction; call `tell` after the commit.
+   */
+  async askApproval(manager: EntityManager, goal: Task, agent: string): Promise<Asked | null> {
+    const [note] = await manager.query(
+      `SELECT body->>'code' AS code FROM goal_notes WHERE task_id=$1 AND body->>'code' <> ''
+       ORDER BY created_at DESC LIMIT 1`,
+      [goal.id],
+    );
+    const test = (await this.environments(manager, goal.projectId)).find((environment) => environment.kind === 'test');
+    if (!note || !test) return null;
+    const approvals = await manager.findBy(GoalNeed, { taskId: goal.id, kind: 'approve', state: 'answered' });
+    if (approvals.some((need) => need.answer?.ok === true && need.body.build === note.code)) return null;
+    const lines = await manager.find(GoalLine, { where: { taskId: goal.id }, order: { position: 'ASC' } });
+    return this.openIn(manager, goal, 'approve', {
+      ask: `Does "${goal.title}" look right?`,
+      url: test.url,
+      checked: lines.flatMap((line) => line.proof?.text ?? []),
+      build: note.code,
+    }, agent);
+  }
+
+  /** Code newer than an open approval: what it asked to look at is gone. True when one was withdrawn. */
+  async dropStaleApproval(manager: EntityManager, goal: Task, build: string): Promise<boolean> {
+    const open = await manager.findBy(GoalNeed, { taskId: goal.id, kind: 'approve', state: 'open' });
+    const stale = open.filter((need) => need.body.build !== build);
+    for (const need of stale) await manager.update(GoalNeed, need.id, { state: 'withdrawn' });
+    if (stale.length) await this.moveTo(manager, goal, goal.goalStage, false);
+    return stale.length > 0;
+  }
+
+  /** The stream and the phone. */
+  async tell({ goal, need, notify }: Asked): Promise<void> {
+    this.emit(goal, need.id, 'open');
+    if (notify) await this.notify(goal, need.body as DecideBody | ApproveBody);
   }
 
   /** The person's answer: the need, the rule, the goal's stage and the note for the agent, together. */
   async answer(userId: string, needId: string, answer: Answer): Promise<void> {
     const change = await this.inNeed(userId, needId, async (manager, need, goal) => {
       if (need.state !== 'open') await this.refuseClosed(manager, need);
-      const parsed = parseAnswer(need.kind, need.body, answer);
+      const { build, ...given } = answer;
+      // "Looks right" counts only for the build the person saw.
+      if (need.kind === 'approve' && need.body.build) {
+        if (!build) throw appError('NEED_INVALID', 'Say which build you looked at.');
+        if (build !== need.body.build) throw this.newBuild(need);
+      }
+      const parsed = parseAnswer(need.kind, need.body, given);
       if ('error' in parsed) throw appError('NEED_INVALID', parsed.error);
       const value = parsed.value;
       const previous = goal.status;
@@ -106,6 +133,15 @@ export class NeedsService {
           manager.create(GoalLine, { taskId: goal.id, position: (last?.position ?? -1) + 1, text: said }),
         );
         stored.lineId = line.id;
+        const jobs = await manager.find(Task, {
+          where: { parentTaskId: goal.id },
+          order: { createdAt: 'ASC', taskNumber: 'ASC' },
+        });
+        const job = jobs[jobs.length - 1];
+        if (job) {
+          stored.jobId = job.id;
+          await this.setJob(manager, job.id, 'ready');
+        }
         await this.moveTo(manager, goal, 'running', false);
       }
 
@@ -123,6 +159,7 @@ export class NeedsService {
       return { goal, previous };
     });
     await this.after(userId, change);
+    this.emit(change.goal, needId, 'answered');
   }
 
   /** Takes the answer back, as long as no agent has read it. */
@@ -132,7 +169,7 @@ export class NeedsService {
       const [{ read_at: readAt }] = await manager.query('SELECT read_at FROM goal_needs WHERE id=$1', [need.id]);
       if (readAt) throw appError('NEED_READ');
       const previous = goal.status;
-      const answer = need.answer as Answer & { lineId?: string };
+      const answer = need.answer as Answer & { lineId?: string; jobId?: string };
 
       if (need.kind === 'decide') {
         await manager.delete(SystemRule, { needId: need.id });
@@ -140,6 +177,7 @@ export class NeedsService {
         const [newer] = await manager.findBy(GoalNeed, { taskId: goal.id, kind: 'approve', state: 'open' });
         if (newer) throw this.newBuild(newer);
         if (answer.lineId) await manager.delete(GoalLine, { id: answer.lineId, taskId: goal.id });
+        if (answer.jobId) await this.setJob(manager, answer.jobId, 'done');
         await this.moveTo(manager, goal, 'running', true);
       }
       await manager.query(`DELETE FROM goal_notes WHERE task_id=$1 AND body->>'needId'=$2`, [goal.id, need.id]);
@@ -152,14 +190,14 @@ export class NeedsService {
       return { goal, previous };
     });
     await this.after(userId, change);
+    this.emit(change.goal, needId, 'open');
   }
 
   /** The agent's question no longer needs an answer. */
   async withdraw(needId: string, agent: string): Promise<void> {
     const found = await this.dataSource.getRepository(GoalNeed).findOneBy({ id: needId });
-    if (!found) throw appError('NEED_NOT_FOUND');
-    const change = await this.dataSource.transaction(async (manager) => {
-      const goal = await this.lockGoal(manager, found.taskId);
+    if (!found) throw appError('GOAL_NOT_FOUND');
+    const change = await this.inGoal(found.taskId, async (manager, goal) => {
       const need = await manager.findOneByOrFail(GoalNeed, { id: needId });
       if (need.state !== 'open') await this.refuseClosed(manager, need);
       const previous = goal.status;
@@ -173,12 +211,13 @@ export class NeedsService {
       if (need.kind === 'approve') await this.moveTo(manager, goal, goal.goalStage, false);
       return { goal, previous };
     });
-    await this.after(found.answeredById, change);
+    await this.after(change.goal.createdById, change);
+    this.emit(change.goal, needId, 'withdrawn');
   }
 
   /** An agent read this goal: the answers it saw can no longer be undone. */
-  async markRead(goal: Pick<Goal, 'id' | 'rules'>): Promise<void> {
-    await this.dataSource.query(
+  async markRead(goal: Pick<Goal, 'id' | 'rules'>, manager = this.dataSource.manager): Promise<void> {
+    await manager.query(
       `UPDATE goal_needs SET read_at=now() WHERE state='answered' AND read_at IS NULL AND (task_id=$1 OR id=ANY($2::uuid[]))`,
       [goal.id, goal.rules.flatMap((rule) => rule.needId ?? [])],
     );
@@ -198,7 +237,7 @@ export class NeedsService {
     await this.access.assertProjectAccess(userId, projectId);
     const repository = this.dataSource.getRepository(SystemRule);
     const rule = await repository.findOneBy({ id: ruleId, projectId });
-    if (!rule) throw appError('NEED_NOT_FOUND', 'We couldn’t find that rule.');
+    if (!rule) throw appError('GOAL_NOT_FOUND', 'We couldn’t find that rule.');
     if (changes.text !== undefined) rule.text = changes.text;
     if (changes.active !== undefined) rule.active = changes.active;
     return repository.save(rule);
@@ -208,7 +247,7 @@ export class NeedsService {
   async assertNeed(userId: string, projectId: string, goalId: string, needId: string): Promise<void> {
     await this.assertGoal(userId, projectId, goalId);
     if (!(await this.dataSource.getRepository(GoalNeed).existsBy({ id: needId, taskId: goalId }))) {
-      throw appError('NEED_NOT_FOUND');
+      throw appError('GOAL_NOT_FOUND');
     }
   }
 
@@ -218,7 +257,6 @@ export class NeedsService {
     if (!(await this.dataSource.getRepository(Task).existsBy(where))) throw appError('GOAL_NOT_FOUND');
   }
 
-  /** One writer per goal, so the second of two answers sees the first. */
   private async inNeed<T>(
     userId: string,
     needId: string,
@@ -226,21 +264,60 @@ export class NeedsService {
   ): Promise<T> {
     const found = await this.dataSource.getRepository(GoalNeed).findOneBy({ id: needId });
     const task = found && (await this.dataSource.getRepository(Task).findOneBy({ id: found.taskId }));
-    if (!task) throw appError('NEED_NOT_FOUND');
+    if (!task) throw appError('GOAL_NOT_FOUND');
     await this.access.assertProjectAccess(userId, task.projectId);
+    return this.inGoal(task.id, async (manager, goal) =>
+      run(manager, await manager.findOneByOrFail(GoalNeed, { id: needId }), goal),
+    );
+  }
+
+  /** One writer per project, as takes and reports, so the second of two answers sees the first. */
+  private inGoal<T>(goalId: string, work: (manager: EntityManager, goal: Task) => Promise<T>): Promise<T> {
     return this.dataSource.transaction(async (manager) => {
-      const goal = await this.lockGoal(manager, task.id);
-      return run(manager, await manager.findOneByOrFail(GoalNeed, { id: needId }), goal);
+      await manager.query(
+        'SELECT id FROM projects WHERE id=(SELECT project_id FROM tasks WHERE id=$1) FOR NO KEY UPDATE',
+        [goalId],
+      );
+      const goal = await manager.findOneBy(Task, { id: goalId, parentTaskId: IsNull() });
+      if (!goal) throw appError('GOAL_NOT_FOUND');
+      return work(manager, goal);
     });
   }
 
-  private async lockGoal(manager: EntityManager, goalId: string): Promise<Task> {
-    const goal = await manager.findOne(Task, {
-      where: { id: goalId, parentTaskId: IsNull() },
-      lock: { mode: 'pessimistic_write' },
-    });
-    if (!goal) throw appError('GOAL_NOT_FOUND');
-    return goal;
+  private async openIn(
+    manager: EntityManager,
+    goal: Task,
+    kind: NeedKind,
+    body: DecideBody | ApproveBody,
+    agent: string,
+  ): Promise<Asked> {
+    const previous = goal.status;
+    const open = await manager.findBy(GoalNeed, { taskId: goal.id, kind, state: 'open' });
+    const same = open.find((need) =>
+      kind === 'decide' ? need.body.question === (body as DecideBody).question : isDeepStrictEqual(need.body, body),
+    );
+    if (same) return { need: same, goal, previous, created: false, notify: false };
+
+    const notify = !!goal.createdById && !(await this.hasOpenNeed(manager, goal.projectId, goal.createdById));
+    // One approval at a time, under the same id: a page that shows the old build is refused by its build.
+    const replaced = kind === 'approve' ? open[0] : undefined;
+    const need = await manager.save(
+      manager.create(GoalNeed, { ...replaced, taskId: goal.id, kind, body: { ...body }, askedBy: agent }),
+    );
+    if (kind === 'approve') await this.moveTo(manager, goal, 'running', true);
+    return { need, goal, previous, created: true, notify };
+  }
+
+  private async setJob(manager: EntityManager, jobId: string, stage: 'ready' | 'done') {
+    await manager.query(
+      `UPDATE tasks SET goal_stage=$2, status=$3, job_step_at=NULL, held_by_run_id=NULL, held_until=NULL WHERE id=$1`,
+      [jobId, stage, statusOfStage(stage, false)],
+    );
+  }
+
+  private emit(goal: Task, needId: string, state: GoalNeed['state']) {
+    this.events.goal(goal.projectId, goal.id);
+    this.events.need(goal.projectId, { goalId: goal.id, needId, state });
   }
 
   private newBuild(need: GoalNeed) {
@@ -268,9 +345,13 @@ export class NeedsService {
     await manager.save(goal);
   }
 
-  private async assertTestUrl(manager: EntityManager, projectId: string, url: string) {
+  private async environments(manager: EntityManager, projectId: string) {
     const profile = await manager.findOneBy(ProjectQaProfile, { projectId });
-    if (!isTestUrl(url, withEnvironmentKind(profile?.environments ?? []))) {
+    return withEnvironmentKind(profile?.environments ?? []);
+  }
+
+  private async assertTestUrl(manager: EntityManager, projectId: string, url: string) {
+    if (!isTestUrl(url, await this.environments(manager, projectId))) {
       throw appError('NEED_INVALID', '"url" must be a page of a test environment in the project’s QA info.');
     }
   }
@@ -308,20 +389,9 @@ export class NeedsService {
   }
 
   private async after(userId: string | null, { goal, previous }: Change) {
-    if (goal.status === previous) return;
-    if (statusLeftQaTest(previous, goal.status)) await this.qaQueue.removeTaskFromAllQueues(goal.id);
+    const actor = userId ?? goal.createdById;
+    if (goal.status === previous || !actor) return;
     const project = await this.dataSource.getRepository(Project).findOneByOrFail({ id: goal.projectId });
-    const actorUserId = userId ?? goal.createdById;
-    if (!actorUserId) return;
-    const displayId = formatTaskDisplayId(project.acronym, goal.taskNumber);
-    this.activity.record({
-      organizationId: project.organizationId,
-      actorUserId,
-      action: UserActivityAction.TASK_STATUS_CHANGED,
-      entityType: 'task',
-      entityId: goal.id,
-      summary: `Moved task "${goal.title}" (${displayId}) from ${previous} to ${goal.status}`,
-      metadata: { displayId, previousStatus: previous, status: goal.status, projectId: project.id },
-    });
+    await this.goals.announce(actor, project.organizationId, project, [{ task: goal, previous }]);
   }
 }

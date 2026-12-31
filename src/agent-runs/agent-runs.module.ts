@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { GoalsEventsService } from '../goals/goals-events.service';
 import { ProjectDesign } from '../design/project-design.entity';
 import { ProjectDesignPage } from '../design/project-design-page.entity';
 import { Project } from '../projects/project.entity';
@@ -17,6 +18,7 @@ import { AgentRunsService } from './agent-runs.service';
     ProjectsModule,
   ],
   controllers: [AgentRunsHeartbeatController, AgentRunsController],
-  providers: [AgentRunsService, AgentRunsEventsService],
+  providers: [AgentRunsService, AgentRunsEventsService, GoalsEventsService],
+  exports: [AgentRunsEventsService, GoalsEventsService],
 })
 export class AgentRunsModule {}

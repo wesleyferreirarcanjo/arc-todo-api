@@ -32,6 +32,12 @@ export class AnswerNeedDto {
   @IsOptional()
   @IsUUID()
   evidenceId?: string;
+
+  /** The build the person saw; needed to answer an approval. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  build?: string;
 }
 
 export class UpdateRuleDto {
