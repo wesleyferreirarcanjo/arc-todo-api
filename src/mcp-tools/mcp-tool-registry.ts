@@ -35,6 +35,14 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     sortOrder: 3,
   },
   {
+    key: 'publish_skill_inventory',
+    group: 'context',
+    displayName: 'Publish private skill inventory',
+    description: 'Save a v1 snapshot of skills, servers and tools for the signed-in user.',
+    defaultEnabled: true,
+    sortOrder: 9,
+  },
+  {
     key: 'list_organizations',
     group: 'context',
     displayName: 'List organizations',

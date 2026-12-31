@@ -22,6 +22,223 @@
     "type": "object",
     "additionalProperties": false
   },
+  "publish_skill_inventory": {
+    "$defs": {
+      "InventoryAgentModes": {
+        "properties": {
+          "codex": {
+            "enum": [
+              "auto",
+              "manual",
+              "agent-only",
+              "off",
+              "missing",
+              "unverified"
+            ],
+            "type": "string"
+          },
+          "claude": {
+            "enum": [
+              "auto",
+              "manual",
+              "agent-only",
+              "off",
+              "missing",
+              "unverified"
+            ],
+            "type": "string"
+          },
+          "antigravity": {
+            "enum": [
+              "auto",
+              "manual",
+              "agent-only",
+              "off",
+              "missing",
+              "unverified"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "codex",
+          "claude",
+          "antigravity"
+        ],
+        "type": "object"
+      },
+      "InventoryEntry": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "skill",
+              "server",
+              "tool"
+            ],
+            "type": "string"
+          },
+          "sourceKey": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "provider": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "repository": {
+            "maxLength": 512,
+            "type": "string"
+          },
+          "filePath": {
+            "maxLength": 512,
+            "pattern": "^[^:/\\\\][^:\\\\]*$",
+            "type": "string"
+          },
+          "summary": {
+            "maxLength": 2048,
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "maxLength": 64,
+              "pattern": "^[^,]+$",
+              "type": "string"
+            },
+            "maxItems": 64,
+            "type": "array"
+          },
+          "usage": {
+            "maxLength": 4096,
+            "type": "string"
+          },
+          "instructions": {
+            "maxLength": 32768,
+            "type": "string"
+          },
+          "excerpt": {
+            "type": "boolean"
+          },
+          "links": {
+            "items": {
+              "$ref": "#/$defs/InventoryLink"
+            },
+            "maxItems": 128,
+            "type": "array"
+          },
+          "agentModes": {
+            "$ref": "#/$defs/InventoryAgentModes"
+          },
+          "revision": {
+            "maxLength": 128,
+            "pattern": "^[\\w.:-]+$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "sourceKey",
+          "name",
+          "provider",
+          "summary",
+          "tags",
+          "links",
+          "agentModes",
+          "revision"
+        ],
+        "type": "object"
+      },
+      "InventoryLink": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "skill",
+              "server",
+              "tool"
+            ],
+            "type": "string"
+          },
+          "sourceKey": {
+            "maxLength": 256,
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "sourceKey"
+        ],
+        "type": "object"
+      },
+      "InventoryPartition": {
+        "properties": {
+          "key": {
+            "maxLength": 128,
+            "pattern": "^[\\w.:-]+$",
+            "type": "string"
+          },
+          "complete": {
+            "type": "boolean"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/$defs/InventoryEntry"
+            },
+            "maxItems": 5000,
+            "type": "array"
+          }
+        },
+        "required": [
+          "key",
+          "complete",
+          "entries"
+        ],
+        "type": "object"
+      }
+    },
+    "properties": {
+      "schemaVersion": {
+        "maximum": 1,
+        "minimum": 1,
+        "type": "integer"
+      },
+      "sourceId": {
+        "maxLength": 128,
+        "pattern": "^[\\w.:-]+$",
+        "type": "string"
+      },
+      "revision": {
+        "maxLength": 128,
+        "pattern": "^[\\w.:-]+$",
+        "type": "string"
+      },
+      "capturedAt": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "partitions": {
+        "items": {
+          "$ref": "#/$defs/InventoryPartition"
+        },
+        "maxItems": 128,
+        "type": "array"
+      },
+      "requestId": {
+        "format": "uuid",
+        "type": "string"
+      }
+    },
+    "required": [
+      "schemaVersion",
+      "sourceId",
+      "revision",
+      "capturedAt",
+      "partitions"
+    ],
+    "type": "object"
+  },
   "list_organizations": {
     "properties": {},
     "type": "object",
