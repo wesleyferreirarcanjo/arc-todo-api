@@ -115,14 +115,6 @@ export class BacklogService {
     private readonly events?: GoalsEventsService,
   ) {}
 
-  /** The goal agents take next: the Ready list in the person's order. */
-  nextGoal(projectId: string): Promise<Task | null> {
-    return this.dataSource.getRepository(Task).findOne({
-      where: { projectId, goalStage: 'ready', parentTaskId: IsNull(), archivedInCycleId: IsNull() },
-      order: { goalPosition: { direction: 'ASC', nulls: 'LAST' }, taskNumber: 'ASC' },
-    });
-  }
-
   async bulk(userId: string, orgId: string, projectId: string, dto: BulkGoalsDto): Promise<{ changed: Before[] }> {
     const action = parseAction(dto.action);
     if (!action || (action === 'restore') !== !!dto.rows) throw appError('VAL_REQUEST');

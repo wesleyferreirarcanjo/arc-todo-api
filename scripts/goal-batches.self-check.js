@@ -9,6 +9,7 @@ const { AgentRunsEventsService } = require('../dist/agent-runs/agent-runs-events
 const { GoalBatches1790902151000 } = require('../dist/migrations/1790902151000-GoalBatches');
 const { CreateBatchDto, StartGoalsDto } = require('../dist/goals/dto/goal-batch.dto');
 const { GoalBatchesService } = require('../dist/goals/goal-batches.service');
+const { NeedsService } = require('../dist/goals/needs.service');
 const { GoalJobsService } = require('../dist/goals/goal-jobs.service');
 const { GoalsEventsService } = require('../dist/goals/goals-events.service');
 const { GoalsService } = require('../dist/goals/goals.service');
@@ -46,7 +47,8 @@ withCluster(async (options) => {
       projects, access, db, {}, quiet, quiet, quiet, quiet, { attach: async () => {} }, { get: () => undefined });
     const events = new GoalsEventsService();
     const goals = new GoalsService(db, projects, access, tasks, quiet, quiet, events);
-    const jobs = new GoalJobsService(db, projects, access, goals, events, new AgentRunsEventsService());
+    const needs = new NeedsService(db, access, tasks, { async notifyUser() {} }, goals, events);
+    const jobs = new GoalJobsService(db, projects, access, goals, events, new AgentRunsEventsService(), needs);
     const batches = new GoalBatchesService(db, projects, access, goals, events);
     const seen = [];
     events.events$.subscribe((event) => seen.push(event.goalId));

@@ -138,10 +138,8 @@ withCluster(async (options) => {
     await save({ id: a, size: 'small', lines: ['Works'] }, { id: b, size: 'small' }, { id: c, size: 'large', lines: ['Works'] });
     changed = await bulk([a, b, c], 'plan');
     assert.deepEqual([(await row(a)).goalStage, (await row(b)).goalStage, (await row(c)).goalStage], ['ready', 'discuss', 'discuss']);
-    assert.equal((await backlog.nextGoal(project.id)).id, a);
     await undo(changed);
     assert.deepEqual([(await row(a)).goalStage, (await row(b)).goalStage, await next()], ['backlog', 'backlog', ['A', 'B', 'C']]);
-    assert.equal(await backlog.nextGoal(project.id), null);
 
     // Join keeps both texts, and undo brings the second one back.
     await save({ id: b, objective: 'Text of B', lines: ['B works'] });

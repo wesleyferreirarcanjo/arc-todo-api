@@ -1,15 +1,15 @@
 import { Module } from '@nestjs/common';
-import { PushModule } from '../push/push.module';
 import { AgentRunsModule } from '../agent-runs/agent-runs.module';
+import { PushModule } from '../push/push.module';
 import { ProjectsModule } from '../projects/projects.module';
 import { QaQueueModule } from '../qa-queue/qa-queue.module';
 import { TasksModule } from '../tasks/tasks.module';
 import { UserActivityModule } from '../user-activity/user-activity.module';
-import { GoalPlanController } from './goal-plan.controller';
 import { BacklogService } from './backlog.service';
 import { GoalBacklogController } from './goal-backlog.controller';
 import { GoalBatchesController } from './goal-batches.controller';
 import { GoalBatchesService } from './goal-batches.service';
+import { GoalPlanController } from './goal-plan.controller';
 import { GoalJobsController } from './goal-jobs.controller';
 import { GoalJobsService } from './goal-jobs.service';
 import { GoalLinksController } from './goal-links.controller';
@@ -23,7 +23,7 @@ import { NeedsController } from './needs.controller';
 import { NeedsService } from './needs.service';
 
 @Module({
-  imports: [TasksModule, ProjectsModule, QaQueueModule, UserActivityModule, PushModule, AgentRunsModule],
+  imports: [TasksModule, ProjectsModule, QaQueueModule, UserActivityModule, AgentRunsModule, PushModule],
   controllers: [
     GoalBacklogController,
     GoalBatchesController,
@@ -32,11 +32,16 @@ import { NeedsService } from './needs.service';
     GoalLinksController,
     GoalsController,
     GoalsGlobalController,
-    NeedsController,
-    GoalPlanController,
+    NeedsController, GoalPlanController,
   ],
   providers: [
-    GoalsService, BacklogService, GoalImportService, GoalJobsService, GoalLinksService, GoalBatchesService, NeedsService,
+    GoalsService,
+    BacklogService,
+    GoalImportService,
+    GoalJobsService,
+    GoalLinksService,
+    GoalBatchesService,
+    NeedsService,
   ],
   exports: [GoalsService, BacklogService, GoalJobsService, NeedsService],
 })

@@ -1772,7 +1772,7 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     displayName: 'Ask person',
     description: 'Ask only about money, real customers, data loss, taste or two equal paths.',
     defaultEnabled: true,
-    sortOrder: 42,
+    sortOrder: 43,
   },
   {
     key: 'import_goals',
