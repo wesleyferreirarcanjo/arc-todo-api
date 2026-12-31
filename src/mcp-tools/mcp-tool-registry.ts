@@ -1767,12 +1767,28 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     sortOrder: 41,
   },
   {
+    key: 'ask_person',
+    group: 'goals',
+    displayName: 'Ask person',
+    description: 'Ask only about money, real customers, data loss, taste or two equal paths.',
+    defaultEnabled: true,
+    sortOrder: 43,
+  },
+  {
     key: 'import_goals',
     group: 'goals',
     displayName: 'Import goals',
     description: "Turn a project's old cards into goals. preview only reads. run and undo change the board: call them only after the person saw the preview and agreed.",
     defaultEnabled: true,
     sortOrder: 49,
+  },
+  {
+    key: 'start_goals',
+    group: 'goals',
+    displayName: 'Start goals',
+    description: 'Start a batch, named goals, or the next one.',
+    defaultEnabled: true,
+    sortOrder: 42,
   },
   {
     key: 'save_discussion',

@@ -274,6 +274,21 @@ export const APP_ERRORS = {
     status: HttpStatus.BAD_REQUEST,
     message: 'That finish line is not part of this goal.',
   },
+  GOAL_BATCH_NOT_FOUND: {
+    code: 'ERR-ARC-BATCH-01',
+    status: HttpStatus.NOT_FOUND,
+    message: 'We couldn’t find that batch.',
+  },
+  GOAL_BATCH_NOT_READY: {
+    code: 'ERR-ARC-BATCH-02',
+    status: HttpStatus.CONFLICT,
+    message: 'Only ready goals can start.',
+  },
+  GOAL_BATCH_OTHER_PROJECT: {
+    code: 'ERR-ARC-BATCH-03',
+    status: HttpStatus.BAD_REQUEST,
+    message: 'A batch holds goals of one project only.',
+  },
   GOAL_TOO_MANY: {
     code: 'ERR-ARC-GOAL-04',
     status: HttpStatus.BAD_REQUEST,
@@ -283,6 +298,38 @@ export const APP_ERRORS = {
     code: 'ERR-ARC-GOAL-05',
     status: HttpStatus.CONFLICT,
     message: 'This changed in the meantime, so nothing was done. Look at it again.',
+  },
+
+  GOAL_LINK_OTHER_PROJECT: {
+    code: 'ERR-ARC-LINK-01',
+    status: HttpStatus.BAD_REQUEST,
+    message: 'That was not found in this project, so it cannot be linked to the goal.',
+  },
+
+  NEED_INVALID: {
+    code: 'ERR-ARC-GOAL-10',
+    status: HttpStatus.BAD_REQUEST,
+    message: 'That question or answer is not complete.',
+  },
+  NEED_NEW_BUILD: {
+    code: 'ERR-ARC-GOAL-11',
+    status: HttpStatus.CONFLICT,
+    message: 'The screen changed. Look again.',
+  },
+  NEED_CLOSED: {
+    code: 'ERR-ARC-GOAL-12',
+    status: HttpStatus.CONFLICT,
+    message: 'Someone already answered this question.',
+  },
+  NEED_READ: {
+    code: 'ERR-ARC-GOAL-13',
+    status: HttpStatus.CONFLICT,
+    message: 'An agent already works with this answer. Change the rule instead.',
+  },
+  NEED_PERSON_ONLY: {
+    code: 'ERR-ARC-GOAL-14',
+    status: HttpStatus.FORBIDDEN,
+    message: 'Only a person can do this, in Arc Todo.',
   },
 
   META_FIELD_TYPE: {

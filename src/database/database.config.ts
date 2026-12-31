@@ -50,8 +50,10 @@ import { GoalLine } from '../goals/goal-line.entity';
 import { GoalNeed } from '../goals/goal-need.entity';
 import { SystemRule } from '../goals/system-rule.entity';
 import { GoalNote } from '../goals/goal-note.entity';
+import { GoalBatch } from '../goals/goal-batch.entity';
 import { GoalImport, GoalImportItem } from '../goals/import/goal-import.entity';
 import { GoalTip } from '../goals/goal-tip.entity';
+import { DesignPageTask, GoalLinkRow } from '../goals/goal-link.entity';
 import { ProjectDiscussion } from '../discussions/discussion.entity';
 import { DesktopAuthSession } from '../auth/desktop-auth-session.entity';
 import { User } from '../users/user.entity';
@@ -94,9 +96,12 @@ export const entities = [
   SystemRule,
   ProjectDiscussion,
   GoalNote,
+  GoalBatch,
   GoalImport,
   GoalImportItem,
   GoalTip,
+  GoalLinkRow,
+  DesignPageTask,
   TaskBugFlagDossier,
   TaskComment,
   TaskEvidence,

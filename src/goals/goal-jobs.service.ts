@@ -22,6 +22,7 @@ import { GoalNote } from './goal-note.entity';
 import { Job, Line, Note, Rule, toGoal, toJob } from './goal-view.util';
 import { GoalsEventsService, type GoalsEvent } from './goals-events.service';
 import { GoalsService, type Moved } from './goals.service';
+import { NeedsService, type Asked } from './needs.service';
 import { SystemRule } from './system-rule.entity';
 
 export type Caller = { id: string; username: string };
@@ -39,7 +40,7 @@ export type ReportResult = {
   messages?: Array<{ id: string; kind: AgentRunMessage['kind']; body?: string }>;
 };
 
-type Changed = { run: AgentRun; goal: Task; moved: Moved[] };
+type Changed = { run: AgentRun; goal: Task; moved: Moved[]; asked?: Asked };
 
 /** The agent's name, plus the label of a helper. It signs notes and proofs. */
 function agentOf(run: Pick<AgentRun, 'agentName' | 'label'>): string {
@@ -57,6 +58,7 @@ export class GoalJobsService {
     private readonly goals: GoalsService,
     private readonly events: GoalsEventsService,
     private readonly runEvents: AgentRunsEventsService,
+    private readonly needs: NeedsService,
   ) {}
 
   /** Holds one job, or the second check, for the caller's run. */
@@ -133,6 +135,13 @@ export class GoalJobsService {
         // A job this run just gave up as stuck is not picked again for it.
         const left = holding ? jobs.filter((job) => job.id !== holding.id) : jobs;
         found = nextJob({ stopped: false, waitsFor }, left, heldTouches, now);
+      }
+      // Two goals that touch the same files are never worked on at the same time.
+      if (typeof found !== 'string') {
+        const elsewhere = await this.heldElsewhere(manager, goal);
+        if (meets([...(goal.touches ?? []), ...(found.touches ?? [])], elsewhere.touches)) {
+          return none('touches', { holder: await this.holderOf(manager, elsewhere.jobs) });
+        }
       }
       if (typeof found === 'string') {
         if (found === 'waits') return none(found, { for: waitsFor });
@@ -219,6 +228,13 @@ export class GoalJobsService {
         await this.addNote(manager, goal.id, agent, body);
       }
 
+      if (commit) {
+        const before = goal.status;
+        if (await this.needs.dropStaleApproval(manager, goal, commit) && goal.status !== before) {
+          changed.moved.push({ task: goal, previous: before });
+        }
+      }
+
       if (check && dto.state === 'stuck') {
         await this.rejectCheck(manager, run, goal, dto, agent);
       } else if (finished) {
@@ -233,7 +249,7 @@ export class GoalJobsService {
         }
         run.jobId = null;
         // Only a small goal is finished by its builder; the others wait for the second check.
-        if (check || goal.goalSize === 'small') await this.finishIfProved(manager, goal.id, changed);
+        if (check || goal.goalSize === 'small') await this.finishIfProved(manager, goal.id, agent, changed);
       } else {
         await manager.query(
           `UPDATE tasks SET held_until = now() + $3 * interval '1 millisecond' WHERE id=$1 AND held_by_run_id=$2`,
@@ -376,8 +392,23 @@ export class GoalJobsService {
     const taken = siblings.some(
       (other) => other.id !== job.id && other.goalStage !== 'done' && isHeld(other, new Date()) && meets(other.touches, job.touches),
     );
-    if (taken) throw appError('JOB_NOT_HELD');
+    if (taken || meets([...(goal.touches ?? []), ...(job.touches ?? [])], (await this.heldElsewhere(manager, goal)).touches)) {
+      throw appError('JOB_NOT_HELD');
+    }
     return false;
+  }
+
+  /** The held jobs of the project's other goals, and the files they and their goals touch. */
+  private async heldElsewhere(manager: EntityManager, goal: Task): Promise<{ jobs: Task[]; touches: string[] }> {
+    const jobs = await manager
+      .createQueryBuilder(Task, 'task')
+      .where(
+        `task.projectId = :project AND task.parentTaskId <> :goal AND task.heldUntil > now() AND task.goalStage <> 'done'`,
+        { project: goal.projectId, goal: goal.id },
+      )
+      .getMany();
+    const goals = jobs.length ? await manager.findBy(Task, { id: In(jobs.map((job) => job.parentTaskId)) }) : [];
+    return { jobs, touches: [...jobs, ...goals].flatMap((row) => row.touches ?? []) };
   }
 
   /** The check found a false line: it opens again and the last job waits with that note. */
@@ -412,9 +443,9 @@ export class GoalJobsService {
 
   /**
    * Done when every line is proved and no question is open.
-   * #arc-1331 opens the approval here before the goal is closed.
+   * A goal with something to look at asks for the approval instead.
    */
-  private async finishIfProved(manager: EntityManager, goalId: string, changed: Changed) {
+  private async finishIfProved(manager: EntityManager, goalId: string, agent: string, changed: Changed) {
     const goal = await manager.findOneByOrFail(Task, { id: goalId });
     if (goal.goalStage === 'done') return;
     const [openJobs, openLines, openNeed] = await Promise.all([
@@ -426,8 +457,12 @@ export class GoalJobsService {
     ]);
     if (openJobs || openLines || openNeed) return;
     const previous = goal.status;
-    await this.goals.applyStage(manager, goal, 'done');
-    await manager.save(goal);
+    const asked = await this.needs.askApproval(manager, goal, agent);
+    if (asked) changed.asked = asked;
+    else {
+      await this.goals.applyStage(manager, goal, 'done');
+      await manager.save(goal);
+    }
     if (goal.status !== previous) changed.moved.push({ task: goal, previous });
   }
 
@@ -465,16 +500,20 @@ export class GoalJobsService {
       lines,
       needs: [],
       notes,
+      links: [],
       rules,
       waitsFor: [],
       hasComments: false,
       hasEvidence: false,
     });
+    // The agent now has these answers and rules: they can no longer be undone.
+    await this.needs.markRead({ id: goal.id, rules: view.rules }, manager);
     return { lines: view.lines, rules: view.rules, notes: view.notes };
   }
 
   /** After the commit: the stream, and the same effects as any other stage change. */
-  private async publish(user: Caller, orgId: string, project: Project, { run, goal, moved }: Changed) {
+  private async publish(user: Caller, orgId: string, project: Project, { run, goal, moved, asked }: Changed) {
+    if (asked) await this.needs.tell(asked);
     await this.goals.announce(user.id, orgId, project, moved);
     this.runEvents.emit(run, user.username);
     this.events.goal(project.id, goal.id);
