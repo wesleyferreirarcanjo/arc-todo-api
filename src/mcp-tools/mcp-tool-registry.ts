@@ -1759,6 +1759,14 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     sortOrder: 40,
   },
   {
+    key: 'sort_backlog',
+    group: 'goals',
+    displayName: 'Sort backlog',
+    description: 'Suggest size, place and system for backlog goals, and tips. Moves nothing.',
+    defaultEnabled: true,
+    sortOrder: 41,
+  },
+  {
     key: 'save_discussion',
     group: 'tasks',
     displayName: 'Save discussion page',
