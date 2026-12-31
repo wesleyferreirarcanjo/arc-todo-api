@@ -1,6 +1,7 @@
 import { Type } from 'class-transformer';
 import {
   ArrayMinSize,
+  Equals,
   IsArray,
   IsBoolean,
   IsIn,
@@ -100,6 +101,13 @@ export class SaveGoalDto {
   @IsArray()
   @IsString({ each: true })
   touches?: string[];
+}
+
+export class UpdateGoalDto extends SaveGoalDto {
+  /** Only "carry on": stopping goes through the agent's run. */
+  @Given()
+  @Equals(false)
+  stopped?: false;
 }
 
 export class SaveGoalsDto {

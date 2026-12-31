@@ -6,7 +6,7 @@ const { validate } = require('class-validator');
 const { DataSource } = require('typeorm');
 const { withCluster } = require('./pg-cluster');
 const { entities } = require('../dist/database/database.config');
-const { SaveGoalsDto } = require('../dist/goals/dto/goal.dto');
+const { SaveGoalsDto, UpdateGoalDto } = require('../dist/goals/dto/goal.dto');
 const { GoalsService } = require('../dist/goals/goals.service');
 const { ProjectAccessService } = require('../dist/projects/project-access.service');
 const { ProjectsService } = require('../dist/projects/projects.service');
@@ -126,6 +126,20 @@ withCluster(async (options) => {
     const [summary, ...rest] = await goals.summary(user.id);
     assert.deepEqual([rest.length, summary.blocks.length, summary.needs.map((g) => g.id), summary.ready], [0, 3, [b.id], 0]);
 
+    // Removing a line, and letting a stopped goal carry on.
+    const [line] = (await get(a.id)).lines;
+    await assert.rejects(goals.removeLine(...scope, b.id, line.id), code('ERR-ARC-GOAL-01'));
+    await goals.removeLine(...scope, a.id, line.id);
+    assert.deepEqual((await get(a.id)).lines.map((l) => l.text), ['Stays']);
+    await db.query('UPDATE tasks SET stopped=true WHERE id=$1 OR parent_task_id=$1', [b.id]);
+    const before = await row(b.id);
+    await goals.carryOn(...scope, b.id);
+    const after = await row(b.id);
+    assert.deepEqual([after.stopped, after.status, after.goalStage], [false, before.status, before.goalStage]);
+    assert.equal(await repo('Task').countBy({ stopped: true }), 0);
+    const stop = (stopped) => validate(plainToInstance(UpdateGoalDto, { stopped }), { whitelist: true, forbidNonWhitelisted: true });
+    assert.deepEqual([(await stop(false)).length, (await stop(true)).length], [0, 1]);
+
     // Deleting a system keeps goals and rules.
     await repo('SystemRule').save({ projectId: project.id, systemId: system.id, text: 'Rule' });
     assert.equal((await get(a.id)).rules.length, 1);
@@ -140,6 +154,8 @@ withCluster(async (options) => {
       goals.save(stranger.id, org.id, project.id, [{ title: 'x' }]),
       goals.list(stranger.id, { projectId: project.id }),
       goals.listSystems(stranger.id, org.id, project.id),
+      goals.removeLine(stranger.id, org.id, project.id, a.id, uuid()),
+      goals.carryOn(stranger.id, org.id, project.id, a.id),
     ]) await assert.rejects(call, (e) => e.getResponse().code === same);
     assert.deepEqual(await goals.list(stranger.id, {}), { items: [], next: null });
     console.log('goals routes: ok');

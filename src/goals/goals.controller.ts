@@ -1,7 +1,7 @@
-import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Patch, Post, Req, UseGuards } from '@nestjs/common';
 import { Request } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import { CreateSystemDto, GoalJobDto, SaveGoalDto, SaveGoalsDto, UpdateLineDto, UpdateSystemDto } from './dto/goal.dto';
+import { CreateSystemDto, GoalJobDto, SaveGoalsDto, UpdateGoalDto, UpdateLineDto, UpdateSystemDto } from './dto/goal.dto';
 import { GoalsService } from './goals.service';
 
 interface AuthRequest extends Request {
@@ -38,10 +38,12 @@ export class GoalsController {
     @Param('orgId') orgId: string,
     @Param('projectId') projectId: string,
     @Param('goalId', ParseUUIDPipe) goalId: string,
-    @Body() dto: SaveGoalDto,
+    @Body() dto: UpdateGoalDto,
     @Req() req: AuthRequest,
   ) {
-    await this.goals.save(req.user.id, orgId, projectId, [Object.assign(dto, { id: goalId })]);
+    const { stopped, ...fields } = dto;
+    await this.goals.save(req.user.id, orgId, projectId, [{ ...fields, id: goalId }]);
+    if (stopped === false) await this.goals.carryOn(req.user.id, orgId, projectId, goalId);
     return this.goals.findOne(req.user.id, orgId, projectId, goalId);
   }
 
@@ -67,6 +69,18 @@ export class GoalsController {
     @Req() req: AuthRequest,
   ) {
     return this.goals.updateLine(req.user, orgId, projectId, goalId, lineId, dto);
+  }
+
+  @Delete('goals/:goalId/lines/:lineId')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  removeLine(
+    @Param('orgId') orgId: string,
+    @Param('projectId') projectId: string,
+    @Param('goalId', ParseUUIDPipe) goalId: string,
+    @Param('lineId', ParseUUIDPipe) lineId: string,
+    @Req() req: AuthRequest,
+  ) {
+    return this.goals.removeLine(req.user.id, orgId, projectId, goalId, lineId);
   }
 
   @Get('systems')

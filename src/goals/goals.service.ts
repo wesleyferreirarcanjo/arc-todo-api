@@ -251,6 +251,21 @@ export class GoalsService {
     return this.findOne(user.id, orgId, projectId, goalId);
   }
 
+  async removeLine(userId: string, orgId: string, projectId: string, goalId: string, lineId: string): Promise<void> {
+    await this.projects.findOne(userId, orgId, projectId);
+    const manager = this.dataSource.manager;
+    await this.goalRow(manager, projectId, goalId);
+    const { affected } = await manager.delete(GoalLine, { id: lineId, taskId: goalId });
+    if (!affected) throw appError('GOAL_NOT_FOUND');
+  }
+
+  /** Lets a stopped goal and its jobs carry on. Changes nothing else. */
+  async carryOn(userId: string, orgId: string, projectId: string, goalId: string): Promise<void> {
+    await this.projects.findOne(userId, orgId, projectId);
+    await this.goalRow(this.dataSource.manager, projectId, goalId);
+    await this.dataSource.query('UPDATE tasks SET stopped=false WHERE stopped AND (id=$1 OR parent_task_id=$1)', [goalId]);
+  }
+
   async listSystems(userId: string, orgId: string, projectId: string): Promise<ProjectSystem[]> {
     await this.projects.findOne(userId, orgId, projectId);
     return this.dataSource.getRepository(ProjectSystem).find({
