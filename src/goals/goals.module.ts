@@ -1,10 +1,15 @@
 import { Module } from '@nestjs/common';
 import { PushModule } from '../push/push.module';
+import { AgentRunsModule } from '../agent-runs/agent-runs.module';
 import { ProjectsModule } from '../projects/projects.module';
 import { QaQueueModule } from '../qa-queue/qa-queue.module';
 import { TasksModule } from '../tasks/tasks.module';
 import { UserActivityModule } from '../user-activity/user-activity.module';
 import { GoalPlanController } from './goal-plan.controller';
+import { BacklogService } from './backlog.service';
+import { GoalBacklogController } from './goal-backlog.controller';
+import { GoalJobsController } from './goal-jobs.controller';
+import { GoalJobsService } from './goal-jobs.service';
 import { GoalsGlobalController } from './goals-global.controller';
 import { GoalsController } from './goals.controller';
 import { GoalsService } from './goals.service';
@@ -14,9 +19,12 @@ import { NeedsController } from './needs.controller';
 import { NeedsService } from './needs.service';
 
 @Module({
-  imports: [TasksModule, ProjectsModule, QaQueueModule, UserActivityModule, PushModule],
-  controllers: [GoalsController, GoalsGlobalController, GoalImportController, NeedsController, GoalPlanController],
-  providers: [GoalsService, GoalImportService, NeedsService],
-  exports: [GoalsService, NeedsService],
+  imports: [TasksModule, ProjectsModule, QaQueueModule, UserActivityModule, PushModule, AgentRunsModule],
+  controllers: [
+    GoalBacklogController, GoalImportController, GoalJobsController, GoalsController, GoalsGlobalController,
+    NeedsController, GoalPlanController,
+  ],
+  providers: [GoalsService, BacklogService, GoalImportService, GoalJobsService, NeedsService],
+  exports: [GoalsService, BacklogService, GoalJobsService, NeedsService],
 })
 export class GoalsModule {}
