@@ -1,0 +1,26 @@
+import {
+  ArrayMaxSize,
+  IsArray,
+  IsInt,
+  IsOptional,
+  IsString,
+  MaxLength,
+  Min,
+} from 'class-validator';
+
+export class CreateDiscussionDto {
+  @IsString() @MaxLength(200) title: string;
+  /** Checked block by block in discussion-blocks.util.ts. */
+  @IsArray() blocks: unknown[];
+  @IsOptional() @IsArray() @ArrayMaxSize(100) @IsString({ each: true }) goal_ids?: string[];
+  /** System id or name. */
+  @IsOptional() @IsString() @MaxLength(200) system?: string;
+}
+
+export class UpdateDiscussionDto {
+  @IsInt() @Min(1) base_revision: number;
+  @IsOptional() @IsString() @MaxLength(200) title?: string;
+  @IsOptional() @IsArray() blocks?: unknown[];
+  @IsOptional() @IsArray() @ArrayMaxSize(100) @IsString({ each: true }) goal_ids?: string[];
+  @IsOptional() @IsString() @MaxLength(200) system?: string;
+}

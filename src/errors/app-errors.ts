@@ -902,6 +902,22 @@ export const APP_ERRORS = {
     message: 'Some fields need a closer look. Check what you entered and try again.',
   },
 
+  DISC_NOT_FOUND: {
+    code: 'ERR-ARC-DISC-01',
+    status: HttpStatus.NOT_FOUND,
+    message: 'That discussion page was not found, or you cannot open its project.',
+  },
+  DISC_STALE_REVISION: {
+    code: 'ERR-ARC-DISC-02',
+    status: HttpStatus.CONFLICT,
+    message: 'This page changed since your last read. Read it again and retry.',
+  },
+  DISC_INVALID: {
+    code: 'ERR-ARC-DISC-03',
+    status: HttpStatus.BAD_REQUEST,
+    message: 'That page or answer is not valid.',
+  },
+
   SYS_UNEXPECTED: {
     code: 'ERR-ARC-SYS-01',
     status: HttpStatus.INTERNAL_SERVER_ERROR,

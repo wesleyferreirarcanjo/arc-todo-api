@@ -9,6 +9,7 @@ import { getDatabaseConfig } from './database/database.config';
 import { AppExceptionFilter } from './errors/app-exception.filter';
 import { BoardCyclesModule } from './board-cycles/board-cycles.module';
 import { DiagramsModule } from './diagrams/diagrams.module';
+import { DiscussionsModule } from './discussions/discussions.module';
 import { QaInfoModule } from './qa-info/qa-info.module';
 import { QaQueueModule } from './qa-queue/qa-queue.module';
 import { VideosModule } from './videos/videos.module';
@@ -62,6 +63,7 @@ import { UsersModule } from './users/users.module';
     StorageModule,
     SkillLibraryModule,
     DiagramsModule,
+    DiscussionsModule,
     QaInfoModule,
     QaQueueModule,
     WireframesModule,
