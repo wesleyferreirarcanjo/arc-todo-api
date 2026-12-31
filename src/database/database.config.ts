@@ -39,6 +39,8 @@ import { TaskEvidence } from '../tasks/task-evidence.entity';
 import { TaskHistoryEntry } from '../tasks/task-history-entry.entity';
 import { TaskLog } from '../tasks/task-log.entity';
 import { QaQueueItem } from '../qa-queue/qa-queue-item.entity';
+import { SkillEntry, SkillSnapshotState } from '../skill-library/skill-entry.entity';
+import { SkillComment } from '../skill-library/skill-comment.entity';
 import { AgentRun } from '../agent-runs/agent-run.entity';
 import { TaskBugFlagDossier } from '../analytics/task-bug-flag-dossier.entity';
 import { Task } from '../tasks/task.entity';
@@ -135,6 +137,9 @@ export const entities = [
   WorkflowScreenVersion,
   QaFinding,
   AgentRun,
+  SkillEntry,
+  SkillSnapshotState,
+  SkillComment,
 ];
 
 export function getDatabaseConfig(
