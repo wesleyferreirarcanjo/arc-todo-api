@@ -14,5 +14,5 @@ export class GoalNeed {
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' }) createdAt: Date;
   @Column({ name: 'answered_at', type: 'timestamptz', nullable: true }) answeredAt: Date | null;
   /** Set when an agent first read the answer; from then on it cannot be undone. */
-  @Column({ name: 'read_at', type: 'timestamptz', nullable: true, select: false }) readAt: Date | null;
+  @Column({ name: 'read_at', type: 'timestamptz', nullable: true, select: false, insert: false, update: false }) readAt: Date | null;
 }
