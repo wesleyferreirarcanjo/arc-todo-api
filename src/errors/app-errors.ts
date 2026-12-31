@@ -239,6 +239,27 @@ export const APP_ERRORS = {
       'That person cannot be assigned to this project. Pick a project member or an administrator, or leave it unassigned.',
   },
 
+  GOAL_NOT_FOUND: {
+    code: 'ERR-ARC-GOAL-01',
+    status: HttpStatus.NOT_FOUND,
+    message: 'We couldn’t find that goal. It may have been deleted.',
+  },
+  GOAL_SYSTEM_OTHER_PROJECT: {
+    code: 'ERR-ARC-GOAL-02',
+    status: HttpStatus.BAD_REQUEST,
+    message: 'That system or feature is not part of this project.',
+  },
+  GOAL_WAITS_ITSELF: {
+    code: 'ERR-ARC-GOAL-03',
+    status: HttpStatus.BAD_REQUEST,
+    message: 'A goal cannot wait for itself, directly or through other goals.',
+  },
+  GOAL_TOO_MANY: {
+    code: 'ERR-ARC-GOAL-04',
+    status: HttpStatus.BAD_REQUEST,
+    message: 'Save at most 50 goals at once.',
+  },
+
   META_FIELD_TYPE: {
     code: 'ERR-ARC-META-01',
     status: HttpStatus.BAD_REQUEST,

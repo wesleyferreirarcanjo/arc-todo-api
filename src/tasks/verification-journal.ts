@@ -7,6 +7,7 @@ import type { EntityManager } from 'typeorm';
 import { Project } from '../projects/project.entity';
 import type { VerificationInventory } from '../qa-runs/verification-policy';
 import { retentionDays } from './retention-days';
+import { stageAfterStatus } from '../goals/goal-stage.util';
 import { Task } from './task.entity';
 import { buildVerificationPlan } from './verification-plan';
 import { decideTransition } from './verification-transition';
@@ -175,7 +176,7 @@ export class VerificationJournal {
       let reportId;
       if (result.action === 'review') {
         if (before.status === TaskStatus.QA_TEST) return hold('already-requested');
-        await this.tx.update(Task, taskId, { status: TaskStatus.QA_TEST });
+        await this.tx.update(Task, taskId, { status: TaskStatus.QA_TEST, goalStage: 'running' });
       } else {
         const { expected, observed, classification, fingerprint } = result.finding;
         const [existing] = await this.tx.query(`SELECT summary FROM verification_journal
@@ -234,7 +235,7 @@ export class VerificationJournal {
     const queueVersion = await this.queues(slots);
     if (!queueVersion) throw new ConflictException('Queue ownership changed');
     if (until <= Date.now()) throw new ConflictException('Recovery window unavailable');
-    await this.tx.query("UPDATE tasks SET status='done', updated_at=clock_timestamp() WHERE id=$1", [taskId]);
+    await this.tx.query("UPDATE tasks SET status='done', goal_stage='done', updated_at=clock_timestamp() WHERE id=$1", [taskId]);
     const summary: Summary = { request, proof, epoch, before, after: await this.family(taskId),
       slots, queueVersion, reason: 'verified' };
     await this.tx.query(`INSERT INTO verification_journal(project_id,decision_id,actor_id,task_id,action,summary)
@@ -284,7 +285,9 @@ export class VerificationJournal {
     if (Date.now() >= Date.parse(proof.recoverUntil)) return blocked('reconcile', 'expired');
     if (!apply) return { ...actions, outcome: 'reversible' };
 
-    await this.tx.query('UPDATE tasks SET status=$2, updated_at=clock_timestamp() WHERE id=$1', [taskId, before.status]);
+    const [{ goal_stage }] = await this.tx.query('SELECT goal_stage FROM tasks WHERE id=$1', [taskId]);
+    await this.tx.query('UPDATE tasks SET status=$2, goal_stage=$3, updated_at=clock_timestamp() WHERE id=$1',
+      [taskId, before.status, stageAfterStatus(goal_stage, before.status as TaskStatus)]);
     for (const slot of slots) {
       await this.shift(slot, true);
       await this.tx.query(`INSERT INTO qa_queue_items(id,user_id,task_id,project_id,organization_id,position)

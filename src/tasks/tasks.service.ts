@@ -34,6 +34,7 @@ import {
   shouldFilterAssignedToMe,
 } from './list-tasks-assigned-to-me.util';
 import { UpdateTaskDto } from './dto/update-task.dto';
+import { stageAfterStatus } from '../goals/goal-stage.util';
 import { Task } from './task.entity';
 import { TaskEvidence } from './task-evidence.entity';
 import { DEFAULT_TASK_CATEGORY } from './task-category.enum';
@@ -402,6 +403,7 @@ export class TasksService {
       planCodeDescription: descriptions.planCodeDescription,
       testDescription: descriptions.testDescription,
       status: dto.status ?? TaskStatus.TODO,
+      goalStage: stageAfterStatus('backlog', dto.status ?? TaskStatus.TODO),
       criticity: dto.criticity ?? TaskCriticity.MEDIUM,
       dueDate: dto.dueDate ? new Date(dto.dueDate) : null,
       projectId,
@@ -623,6 +625,9 @@ export class TasksService {
         }
       }
       task.projectId = dto.projectId;
+      // Systems and features belong to one project.
+      task.systemId = null;
+      task.featureId = null;
       await this.moveSubtasksWithParent(taskId, dto.projectId);
     }
 
@@ -655,6 +660,10 @@ export class TasksService {
       }
     } else if (dto.bugReason !== undefined && task.isBug) {
       task.bugReason = dto.bugReason?.trim() || null;
+    }
+
+    if (dto.status !== undefined || dto.isBug) {
+      task.goalStage = stageAfterStatus(task.goalStage, task.status);
     }
 
     let newlyChecked: string[] = [];
@@ -709,7 +718,7 @@ export class TasksService {
               const recordCompletion = await reviewDone(tx);
               if (await this.reviewCompletionBlock(tx, projectId, taskId, true)) throw new ConflictException();
               // The locked receipt permits one status change only. Never cascade or rewrite other task fields.
-              const result = await tx.update(Task, { id: taskId, projectId, status: TaskStatus.QA_TEST }, { status: TaskStatus.DONE });
+              const result = await tx.update(Task, { id: taskId, projectId, status: TaskStatus.QA_TEST }, { status: TaskStatus.DONE, goalStage: 'done' });
               if (result.affected !== 1) throw new ConflictException();
               await recordCompletion();
               return { saved: task, verification: {} };
@@ -950,6 +959,7 @@ export class TasksService {
     for (const subtask of subtasks) {
       if (subtask.status !== TaskStatus.TODO) {
         subtask.status = TaskStatus.TODO;
+        subtask.goalStage = stageAfterStatus(subtask.goalStage, TaskStatus.TODO);
       }
     }
     await this.tasksRepository.save(subtasks);
@@ -962,7 +972,8 @@ export class TasksService {
       return 'completion-guard';
   }
 
-  private async guardManualDone(tx: EntityManager, projectId: string, taskId: string) {
+  async guardManualDone(tx: EntityManager, projectId: string, taskId: string) {
+    if (!verificationEnabled || !this.verificationInventory) return;
     requireInput(!await this.protectedDone(tx, projectId, taskId));
   }
 
@@ -975,7 +986,7 @@ export class TasksService {
     return !!protectedPlan;
   }
 
-  private async completeAllSubtasks(parentTaskId: string, repository = this.tasksRepository): Promise<void> {
+  async completeAllSubtasks(parentTaskId: string, repository = this.tasksRepository): Promise<void> {
     const subtasks = await repository.find({
       where: { parentTaskId },
     });
@@ -987,6 +998,7 @@ export class TasksService {
     }
     for (const subtask of openSubtasks) {
       subtask.status = TaskStatus.DONE;
+      subtask.goalStage = 'done';
     }
     await repository.save(openSubtasks);
   }

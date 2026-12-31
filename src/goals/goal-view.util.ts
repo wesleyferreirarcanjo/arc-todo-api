@@ -1,0 +1,230 @@
+// Rows to the shapes the goal routes answer with. No database access here.
+import type { Task } from '../tasks/task.entity';
+import { formatTaskDisplayId } from '../common/utils/acronym.util';
+import type { GoalLine, LineProof } from './goal-line.entity';
+import type { GoalNeed } from './goal-need.entity';
+import type { GoalNote } from './goal-note.entity';
+import type { GoalStage, Place, Size } from './goal-stage.util';
+import type { SystemRule } from './system-rule.entity';
+
+export type NeedKind = 'decide' | 'approve';
+
+export type GoalCard = {
+  id: string;
+  displayId: string;
+  title: string;
+  kind: 'goal' | 'bug';
+  foundBy?: 'person' | 'ai';
+  projectId: string;
+  systemId: string | null;
+  featureId: string | null;
+  stage: GoalStage;
+  place: Place | null;
+  size: Size | null;
+  position: number | null;
+  addedBy: 'person' | 'ai';
+  suggestion: Task['goalSuggestion'];
+  stopped: boolean;
+  need: { id: string; kind: NeedKind; question: string } | null;
+  jobs: { done: number; total: number };
+  lines: { done: number; total: number };
+  /** Display ids not done yet. */
+  waitsFor: string[];
+  canStart: boolean;
+};
+
+export type Job = {
+  id: string;
+  displayId: string;
+  title: string;
+  state: 'waiting' | 'working' | 'done';
+  steps: string[];
+  stepAt: number | null;
+  /** Set while an agent run holds the job. */
+  runId?: string;
+};
+
+export type Line = {
+  id: string;
+  position: number;
+  text: string;
+  done: boolean;
+  proof: LineProof | null;
+  source: 'goal' | 'import';
+};
+
+export type Need = {
+  id: string;
+  kind: NeedKind;
+  state: GoalNeed['state'];
+  body: Record<string, unknown>;
+  answer: Record<string, unknown> | null;
+  askedBy: string;
+  answeredById: string | null;
+  createdAt: string;
+  answeredAt: string | null;
+};
+
+export type Note = {
+  id: string;
+  kind: GoalNote['kind'];
+  agent: string;
+  body: Record<string, unknown>;
+  createdAt: string;
+};
+
+export type Rule = {
+  id: string;
+  projectId: string;
+  systemId: string | null;
+  text: string;
+  needId: string | null;
+  active: boolean;
+  createdAt: string;
+};
+
+export type Goal = Omit<GoalCard, 'jobs' | 'lines'> & {
+  objective: string;
+  limits: string[];
+  lines: Line[];
+  jobs: Job[];
+  needs: Need[];
+  notes: Note[];
+  rules: Rule[];
+  old: {
+    overview: string | null;
+    plan: string | null;
+    testSteps: string | null;
+    hasComments: boolean;
+    hasEvidence: boolean;
+    cameFromCard: boolean;
+  };
+};
+
+export type CardContext = {
+  acronym: string;
+  /** Child rows of the goal. */
+  jobs: Task[];
+  lines: { done: boolean }[];
+  /** Oldest first. */
+  needs: GoalNeed[];
+  /** Display ids of the goals it waits for that are not done. */
+  waitsFor: string[];
+};
+
+export function toGoalCard(task: Task, context: CardContext): GoalCard {
+  const open = context.needs.find((need) => need.state === 'open');
+  return {
+    id: task.id,
+    displayId: formatTaskDisplayId(context.acronym, task.taskNumber),
+    title: task.title,
+    kind: task.isBug ? 'bug' : 'goal',
+    ...(task.isBug && { foundBy: task.addedBy }),
+    projectId: task.projectId,
+    systemId: task.systemId,
+    featureId: task.featureId,
+    stage: task.goalStage,
+    place: task.goalPlace,
+    size: task.goalSize,
+    position: task.goalPosition,
+    addedBy: task.addedBy,
+    suggestion: task.goalSuggestion,
+    stopped: task.stopped,
+    need: open
+      ? { id: open.id, kind: open.kind, question: String(open.body[open.kind === 'decide' ? 'question' : 'ask'] ?? '') }
+      : null,
+    jobs: { done: context.jobs.filter((job) => job.goalStage === 'done').length, total: context.jobs.length },
+    lines: { done: context.lines.filter((line) => line.done).length, total: context.lines.length },
+    waitsFor: context.waitsFor,
+    canStart: task.goalStage === 'ready' && !open && context.waitsFor.length === 0,
+  };
+}
+
+export function toJob(task: Task, acronym: string, now = new Date()): Job {
+  return {
+    id: task.id,
+    displayId: formatTaskDisplayId(acronym, task.taskNumber),
+    title: task.title,
+    state: task.goalStage === 'done' ? 'done' : task.goalStage === 'running' ? 'working' : 'waiting',
+    steps: task.jobSteps,
+    stepAt: task.jobStepAt,
+    ...(task.heldByRunId && task.heldUntil && task.heldUntil > now && { runId: task.heldByRunId }),
+  };
+}
+
+export function toGoal(
+  task: Task,
+  context: Omit<CardContext, 'lines'> & {
+    lines: GoalLine[];
+    notes: GoalNote[];
+    rules: SystemRule[];
+    hasComments: boolean;
+    hasEvidence: boolean;
+  },
+): Goal {
+  const overview = task.businessDescription ?? task.description;
+  return {
+    ...toGoalCard(task, context),
+    objective: task.goalObjective ?? '',
+    limits: task.goalLimits,
+    lines: context.lines.map(({ id, position, text, done, proof, source }) => ({ id, position, text, done, proof, source })),
+    jobs: context.jobs.map((job) => toJob(job, context.acronym)),
+    needs: context.needs.map((need) => ({
+      id: need.id,
+      kind: need.kind,
+      state: need.state,
+      body: need.body,
+      answer: need.answer,
+      askedBy: need.askedBy ?? '',
+      answeredById: need.answeredById,
+      createdAt: need.createdAt.toISOString(),
+      answeredAt: need.answeredAt?.toISOString() ?? null,
+    })),
+    notes: context.notes.map((note) => ({
+      id: note.id,
+      kind: note.kind,
+      agent: note.agent ?? '',
+      body: note.body,
+      createdAt: note.createdAt.toISOString(),
+    })),
+    rules: context.rules.map((rule) => ({
+      id: rule.id,
+      projectId: rule.projectId,
+      systemId: rule.systemId,
+      text: rule.text,
+      needId: rule.needId,
+      active: rule.active,
+      createdAt: rule.createdAt.toISOString(),
+    })),
+    old: {
+      overview,
+      plan: task.planCodeDescription,
+      testSteps: task.testDescription,
+      hasComments: context.hasComments,
+      hasEvidence: context.hasEvidence,
+      cameFromCard: !!(overview || task.planCodeDescription || task.testDescription),
+    },
+  };
+}
+
+if (require.main === module) {
+  const assert: typeof import('node:assert/strict') = require('node:assert/strict');
+  const task = (over: Partial<Task>) =>
+    ({ id: 'a', taskNumber: 7, goalStage: 'ready', isBug: false, addedBy: 'person', ...over }) as Task;
+  const context: CardContext = { acronym: 'arc', jobs: [], lines: [], needs: [], waitsFor: [] };
+  const need = (state: GoalNeed['state']) =>
+    ({ id: 'n', kind: 'approve', state, body: { ask: 'Look?' } }) as unknown as GoalNeed;
+
+  assert.equal(toGoalCard(task({}), context).canStart, true);
+  assert.equal(toGoalCard(task({}), context).displayId, '#arc-7');
+  assert.equal(toGoalCard(task({ goalStage: 'backlog' }), context).canStart, false);
+  assert.equal(toGoalCard(task({}), { ...context, waitsFor: ['#arc-1'] }).canStart, false);
+  const asked = toGoalCard(task({}), { ...context, needs: [need('open')] });
+  assert.deepEqual([asked.canStart, asked.need], [false, { id: 'n', kind: 'approve', question: 'Look?' }]);
+  assert.equal(toGoalCard(task({}), { ...context, needs: [need('answered')] }).need, null);
+  assert.deepEqual(
+    (['backlog', 'discuss', 'ready', 'running', 'done'] as GoalStage[]).map((goalStage) => toJob(task({ goalStage }), 'arc').state),
+    ['waiting', 'waiting', 'waiting', 'working', 'done'],
+  );
+  console.log('goal view: ok');
+}
