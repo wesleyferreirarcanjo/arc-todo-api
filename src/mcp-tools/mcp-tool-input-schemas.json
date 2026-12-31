@@ -1381,6 +1381,14 @@
             "description": "http or https URL",
             "type": "string"
           },
+          "kind": {
+            "enum": [
+              "test",
+              "live"
+            ],
+            "type": "string",
+            "description": "test or live. Only test addresses keep a password. Omit to keep it while name and URL are unchanged; a new or changed address is live."
+          },
           "notes": {
             "type": "string",
             "description": "Optional notes"
@@ -1388,6 +1396,32 @@
         },
         "required": [
           "name",
+          "url"
+        ],
+        "type": "object"
+      },
+      "QaFakeInput": {
+        "properties": {
+          "service": {
+            "description": "Outside service that has a fake version",
+            "type": "string"
+          },
+          "url": {
+            "description": "http or https address of the fake",
+            "type": "string"
+          },
+          "covers": {
+            "default": "",
+            "description": "What the fake covers",
+            "type": "string"
+          },
+          "reset_url": {
+            "type": "string",
+            "description": "http or https address that resets it. Maps to resetUrl."
+          }
+        },
+        "required": [
+          "service",
           "url"
         ],
         "type": "object"
@@ -1433,6 +1467,13 @@
         "type": "array",
         "description": "Replace the environments list. Omit to keep the current list."
       },
+      "fakes": {
+        "items": {
+          "$ref": "#/$defs/QaFakeInput"
+        },
+        "type": "array",
+        "description": "Replace the fake outside services list. Omit to keep the current list."
+      },
       "users": {
         "items": {
           "$ref": "#/$defs/QaUserInput"
@@ -1448,6 +1489,29 @@
     "required": [
       "organization_id",
       "project_id"
+    ],
+    "type": "object",
+    "additionalProperties": false
+  },
+  "get_test_login": {
+    "properties": {
+      "project": {
+        "description": "Project acronym, slug or name",
+        "type": "string"
+      },
+      "environment": {
+        "description": "Test address name, exactly as in project QA info",
+        "type": "string"
+      },
+      "label": {
+        "description": "Test login label, exactly as in project QA info",
+        "type": "string"
+      }
+    },
+    "required": [
+      "project",
+      "environment",
+      "label"
     ],
     "type": "object",
     "additionalProperties": false

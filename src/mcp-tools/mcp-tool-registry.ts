@@ -430,6 +430,15 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     sortOrder: 81,
   },
   {
+    key: 'get_test_login',
+    group: 'qa',
+    displayName: 'Get test login',
+    description:
+      'Get one saved test login (url, username, password, how to sign in) for a test address. Every call is recorded. Never copy the password into a card, comment, log or picture.',
+    defaultEnabled: true,
+    sortOrder: 82,
+  },
+  {
     key: 'list_project_seo_sites',
     group: 'seo',
     displayName: 'List project SEO sites',

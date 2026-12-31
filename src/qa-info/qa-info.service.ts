@@ -8,8 +8,10 @@ import { ProjectQaProfile } from './project-qa-profile.entity';
 import {
   emptyQaProfile,
   normalizeQaProfile,
+  withEnvironmentKind,
   type EmptyQaProfile,
 } from './qa-info.util';
+import { TestLoginsService, type TestLoginSummary } from './test-logins.service';
 
 @Injectable()
 export class QaInfoService {
@@ -17,18 +19,30 @@ export class QaInfoService {
     @InjectRepository(ProjectQaProfile)
     private readonly profileRepository: Repository<ProjectQaProfile>,
     private readonly projectsService: ProjectsService,
+    private readonly testLogins: TestLoginsService,
   ) {}
 
   async get(
     userId: string,
     orgId: string,
     projectId: string,
-  ): Promise<ProjectQaProfile | EmptyQaProfile> {
+  ): Promise<(ProjectQaProfile | EmptyQaProfile) & { logins: TestLoginSummary[] }> {
     await this.projectsService.findOne(userId, orgId, projectId);
     const profile = await this.profileRepository.findOne({
       where: { projectId },
     });
-    return profile ?? emptyQaProfile(projectId);
+    return this.withLogins(profile ?? emptyQaProfile(projectId), projectId);
+  }
+
+  private async withLogins<T extends ProjectQaProfile | EmptyQaProfile>(
+    profile: T,
+    projectId: string,
+  ) {
+    return {
+      ...profile,
+      environments: withEnvironmentKind(profile.environments),
+      logins: await this.testLogins.list(projectId),
+    };
   }
 
   async upsert(
@@ -36,36 +50,30 @@ export class QaInfoService {
     orgId: string,
     projectId: string,
     dto: UpdateProjectQaInfoDto,
-  ): Promise<ProjectQaProfile> {
+  ): Promise<ProjectQaProfile & { logins: TestLoginSummary[] }> {
     await this.projectsService.findOne(userId, orgId, projectId);
 
     const existing = await this.profileRepository.findOne({
       where: { projectId },
     });
-    const normalized = normalizeQaProfile({
-      environments: dto.environments ?? existing?.environments ?? [],
-      users: dto.users ?? existing?.users ?? [],
-      notes: dto.notes !== undefined ? dto.notes : (existing?.notes ?? null),
-    });
+    const normalized = normalizeQaProfile(
+      {
+        environments: dto.environments ?? existing?.environments ?? [],
+        users: dto.users ?? existing?.users ?? [],
+        fakes: dto.fakes ?? existing?.fakes ?? [],
+        notes: dto.notes !== undefined ? dto.notes : (existing?.notes ?? null),
+      },
+      existing?.environments ?? [],
+    );
     if (!normalized.ok) {
       throw appError(normalized.error);
     }
 
-    if (existing) {
-      existing.environments = normalized.value.environments;
-      existing.users = normalized.value.users;
-      existing.notes = normalized.value.notes;
-      existing.updatedById = userId;
-      return this.profileRepository.save(existing);
-    }
-
-    const created = this.profileRepository.create({
-      projectId,
-      environments: normalized.value.environments,
-      users: normalized.value.users,
-      notes: normalized.value.notes,
-      updatedById: userId,
-    });
-    return this.profileRepository.save(created);
+    const profile =
+      existing ?? this.profileRepository.create({ projectId });
+    Object.assign(profile, normalized.value, { updatedById: userId });
+    const saved = await this.profileRepository.save(profile);
+    await this.testLogins.dropLive(projectId, saved.environments);
+    return this.withLogins(saved, projectId);
   }
 }
