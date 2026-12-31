@@ -8,6 +8,8 @@ import { BacklogService } from './backlog.service';
 import { GoalBacklogController } from './goal-backlog.controller';
 import { GoalJobsController } from './goal-jobs.controller';
 import { GoalJobsService } from './goal-jobs.service';
+import { GoalLinksController } from './goal-links.controller';
+import { GoalLinksService } from './goal-links.service';
 import { GoalsGlobalController } from './goals-global.controller';
 import { GoalsController } from './goals.controller';
 import { GoalsService } from './goals.service';
@@ -16,8 +18,15 @@ import { GoalImportService } from './import/goal-import.service';
 
 @Module({
   imports: [TasksModule, ProjectsModule, QaQueueModule, UserActivityModule, AgentRunsModule],
-  controllers: [GoalBacklogController, GoalImportController, GoalJobsController, GoalsController, GoalsGlobalController],
-  providers: [GoalsService, BacklogService, GoalImportService, GoalJobsService],
+  controllers: [
+    GoalBacklogController,
+    GoalImportController,
+    GoalJobsController,
+    GoalLinksController,
+    GoalsController,
+    GoalsGlobalController,
+  ],
+  providers: [GoalsService, BacklogService, GoalImportService, GoalJobsService, GoalLinksService],
   exports: [GoalsService, BacklogService, GoalJobsService],
 })
 export class GoalsModule {}

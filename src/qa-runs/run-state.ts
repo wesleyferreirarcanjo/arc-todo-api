@@ -164,6 +164,8 @@ export type RunState = {
   control?: Control;
   revision: Revision | null;
   goal?: string;
+  /** The finish line a passing run proves. */
+  goalLine?: { goalId: string; lineId: string };
   environment: QaEnvironment;
   options: Required<Omit<Options, 'sourceBinding'>> & Pick<Options, 'sourceBinding'>;
   budgets: typeof defaults;

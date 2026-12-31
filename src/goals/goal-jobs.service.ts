@@ -465,6 +465,7 @@ export class GoalJobsService {
       lines,
       needs: [],
       notes,
+      links: [],
       rules,
       waitsFor: [],
       hasComments: false,

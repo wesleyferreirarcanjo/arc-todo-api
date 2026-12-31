@@ -38,6 +38,7 @@ import { QaPolicy, QaIntent } from './policy';
 import { QaCredentials } from './credentials';
 import { QaEnvironments } from './qa-permissions.module';
 import { QaRun } from './qa-run.entity';
+import { linkRuns, writeRunProof } from '../goals/goal-links.service';
 
 import { WorkflowRevisions } from '../workflows/revisions';
 import { buildRuns, Authorization, Branch, LocalTarget, Observation, RunState, Start, current, ready, ref, validate } from './run-state';
@@ -255,6 +256,12 @@ export class Runner {
       this.credentials.revoke(run.id);
     }
     await tx.save(run);
+    await writeRunProof(tx, run);
+  }
+
+  /** Links new runs to the goal they were started for. Returns why that failed, if it did. */
+  attachGoal(projectId: string, runIds: string[], goalId: unknown, lineId: unknown) {
+    return linkRuns(this.db, projectId, runIds, goalId, lineId);
   }
 
   private async load(tx: EntityManager, id: string, scope: Partial<QaRun>) {

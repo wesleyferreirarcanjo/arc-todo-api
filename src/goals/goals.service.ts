@@ -16,6 +16,7 @@ import { UserActivityAction } from '../user-activity/user-activity-action.enum';
 import { UserActivityService } from '../user-activity/user-activity.service';
 import { CreateSystemDto, ListGoalsQueryDto, SaveGoalDto, UpdateLineDto, UpdateSystemDto } from './dto/goal.dto';
 import { GoalLine } from './goal-line.entity';
+import { linksOf } from './goal-links.service';
 import { GoalNeed } from './goal-need.entity';
 import { GoalNote } from './goal-note.entity';
 import { GoalStage, statusOfStage } from './goal-stage.util';
@@ -132,7 +133,7 @@ export class GoalsService {
     const manager = this.dataSource.manager;
     const task = await this.goalRow(manager, projectId, goalId);
     const where = { taskId: task.id };
-    const [jobs, lines, needs, notes, rules, comments, evidence, waits] = await Promise.all([
+    const [jobs, lines, needs, notes, rules, comments, evidence, waits, links] = await Promise.all([
       manager.find(Task, { where: { parentTaskId: task.id }, order: { createdAt: 'ASC', taskNumber: 'ASC' } }),
       manager.find(GoalLine, { where, order: { position: 'ASC' } }),
       manager.find(GoalNeed, { where, order: { createdAt: 'ASC' } }),
@@ -147,6 +148,7 @@ export class GoalsService {
       manager.countBy(TaskComment, where),
       manager.countBy(TaskEvidence, where),
       this.waitsFor([task], [project]),
+      linksOf(manager, task, orgId),
     ]);
     return toGoal(task, {
       acronym: project.acronym,
@@ -155,6 +157,7 @@ export class GoalsService {
       needs,
       notes,
       rules,
+      links,
       waitsFor: waits.get(task.id) ?? [],
       hasComments: comments > 0,
       hasEvidence: evidence > 0,
