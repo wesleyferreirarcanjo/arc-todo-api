@@ -11,6 +11,7 @@ import { TasksService } from '../tasks/tasks.service';
 import { BulkAction, insertBefore, mayRestore, parseAction } from './backlog.util';
 import { BeforeDto, BulkGoalsDto, SortBacklogDto } from './dto/backlog.dto';
 import { GoalLine } from './goal-line.entity';
+import { GoalsEventsService } from './goals-events.service';
 import { GoalNote } from './goal-note.entity';
 import type { Place } from './goal-stage.util';
 import { GoalTip } from './goal-tip.entity';
@@ -111,6 +112,7 @@ export class BacklogService {
     private readonly projects: ProjectsService,
     private readonly tasks: TasksService,
     private readonly goals: GoalsService,
+    private readonly events?: GoalsEventsService,
   ) {}
 
   /** The goal agents take next: the Ready list in the person's order. */
@@ -257,7 +259,7 @@ export class BacklogService {
   /** The AI's proposals. Writes suggestions and tips only: no item moves. */
   async sort(userId: string, orgId: string, projectId: string, dto: SortBacklogDto) {
     await this.projects.findOne(userId, orgId, projectId);
-    return this.dataSource.transaction(async (manager) => {
+    const sorted = await this.dataSource.transaction(async (manager) => {
       await this.lock(manager, projectId);
       const goals = await this.load(manager, projectId, []);
       const systems = await manager.findBy(ProjectSystem, { projectId });
@@ -297,6 +299,8 @@ export class BacklogService {
       }
       return { suggested: dto.items.length, tips: dto.tips?.length ?? 0 };
     });
+    for (const id of new Set(dto.items.map((item) => item.goalId))) this.events?.goal(projectId, id);
+    return sorted;
   }
 
   async sortText(userId: string, orgId: string, projectId: string): Promise<{ text: string }> {
@@ -317,10 +321,12 @@ export class BacklogService {
     change: (manager: EntityManager) => Promise<Before[]>,
   ): Promise<{ changed: Before[] }> {
     await this.projects.findOne(userId, orgId, projectId);
-    return this.dataSource.transaction(async (manager) => {
+    const changed = await this.dataSource.transaction(async (manager) => {
       await this.lock(manager, projectId);
-      return { changed: await change(manager) };
+      return change(manager);
     });
+    for (const row of changed) this.events?.goal(projectId, row.id);
+    return { changed };
   }
 
   private lock(manager: EntityManager, projectId: string) {

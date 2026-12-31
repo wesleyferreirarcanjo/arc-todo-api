@@ -42,7 +42,9 @@ withCluster(async (options) => {
     const tasks = new TasksService(repo('Task'), repo('TaskHistoryEntry'), repo('TaskEvidence'),
       projects, access, db, {}, quiet, quiet, quiet, quiet, { attach: async () => {} }, { get: () => undefined });
     const goals = new GoalsService(db, projects, access, tasks, quiet, quiet);
-    const backlog = new BacklogService(db, projects, tasks, goals);
+    const sent = [];
+    const events = { goal: (projectId, id) => sent.push(id) };
+    const backlog = new BacklogService(db, projects, tasks, goals, events);
     const scope = [user.id, org.id, project.id];
 
     const save = async (...items) => goals.save(...scope, (await body(SaveGoalsDto, { items })).items);
@@ -76,6 +78,7 @@ withCluster(async (options) => {
     let changed = await bulk([a, b, c], { place: 'next' });
     assert.deepEqual(await next(), ['A', 'B', 'C']);
     assert.equal(changed.length, 3);
+    assert.deepEqual([...sent].sort(), [a, b, c].sort());
     changed = await bulk([c], { before: a });
     assert.deepEqual([await next(), changed.length], [['C', 'A', 'B'], 1]);
     await undo(changed);
