@@ -44,6 +44,11 @@ import { SkillComment } from '../skill-library/skill-comment.entity';
 import { AgentRun } from '../agent-runs/agent-run.entity';
 import { TaskBugFlagDossier } from '../analytics/task-bug-flag-dossier.entity';
 import { Task } from '../tasks/task.entity';
+import { ProjectSystem } from '../goals/project-system.entity';
+import { GoalLine } from '../goals/goal-line.entity';
+import { GoalNeed } from '../goals/goal-need.entity';
+import { SystemRule } from '../goals/system-rule.entity';
+import { GoalNote } from '../goals/goal-note.entity';
 import { DesktopAuthSession } from '../auth/desktop-auth-session.entity';
 import { User } from '../users/user.entity';
 import { UserActivity } from '../user-activity/user-activity.entity';
@@ -79,6 +84,11 @@ export const entities = [
   Project,
   ProjectMember,
   Task,
+  ProjectSystem,
+  GoalLine,
+  GoalNeed,
+  SystemRule,
+  GoalNote,
   TaskBugFlagDossier,
   TaskComment,
   TaskEvidence,

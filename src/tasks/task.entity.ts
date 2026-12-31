@@ -11,6 +11,7 @@ import {
 import { Project } from '../projects/project.entity';
 import { User } from '../users/user.entity';
 import { TaskCriticity, TaskStatus } from './task.enums';
+import type { GoalStage, Place, Size } from '../goals/goal-stage.util';
 
 @Entity('tasks')
 export class Task {
@@ -87,6 +88,58 @@ export class Task {
 
   @Column({ name: 'qa_checklist_state', type: 'jsonb', default: {} })
   qaChecklistState: Record<string, unknown>;
+
+  // Goal fields. A card without a parent is a goal, a child card is a job.
+  @Column({ name: 'goal_stage', type: 'text', default: 'backlog' })
+  goalStage: GoalStage;
+
+  @Column({ name: 'goal_place', type: 'text', nullable: true })
+  goalPlace: Place | null;
+
+  @Column({ name: 'goal_size', type: 'text', nullable: true })
+  goalSize: Size | null;
+
+  @Column({ name: 'goal_position', type: 'double precision', nullable: true })
+  goalPosition: number | null;
+
+  @Column({ name: 'goal_objective', type: 'text', nullable: true })
+  goalObjective: string | null;
+
+  @Column({ name: 'goal_limits', type: 'jsonb', default: [] })
+  goalLimits: string[];
+
+  @Column({ name: 'system_id', type: 'uuid', nullable: true })
+  systemId: string | null;
+
+  @Column({ name: 'feature_id', type: 'uuid', nullable: true })
+  featureId: string | null;
+
+  @Column({ name: 'after_ids', type: 'uuid', array: true, default: '{}' })
+  afterIds: string[];
+
+  @Column({ type: 'text', array: true, default: '{}' })
+  touches: string[];
+
+  @Column({ name: 'goal_suggestion', type: 'jsonb', nullable: true })
+  goalSuggestion: { place: Place; size: Size; systemId?: string; why: string } | null;
+
+  @Column({ name: 'added_by', type: 'text', default: 'person' })
+  addedBy: 'person' | 'ai';
+
+  @Column({ name: 'job_steps', type: 'jsonb', default: [] })
+  jobSteps: string[];
+
+  @Column({ name: 'job_step_at', type: 'int', nullable: true })
+  jobStepAt: number | null;
+
+  @Column({ name: 'held_by_run_id', type: 'uuid', nullable: true })
+  heldByRunId: string | null;
+
+  @Column({ name: 'held_until', type: 'timestamptz', nullable: true })
+  heldUntil: Date | null;
+
+  @Column({ default: false })
+  stopped: boolean;
 
   @ManyToOne(() => Task, (task) => task.subtasks, {
     onDelete: 'CASCADE',
