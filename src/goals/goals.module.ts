@@ -8,8 +8,12 @@ import { UserActivityModule } from '../user-activity/user-activity.module';
 import { GoalPlanController } from './goal-plan.controller';
 import { BacklogService } from './backlog.service';
 import { GoalBacklogController } from './goal-backlog.controller';
+import { GoalBatchesController } from './goal-batches.controller';
+import { GoalBatchesService } from './goal-batches.service';
 import { GoalJobsController } from './goal-jobs.controller';
 import { GoalJobsService } from './goal-jobs.service';
+import { GoalLinksController } from './goal-links.controller';
+import { GoalLinksService } from './goal-links.service';
 import { GoalsGlobalController } from './goals-global.controller';
 import { GoalsController } from './goals.controller';
 import { GoalsService } from './goals.service';
@@ -21,10 +25,19 @@ import { NeedsService } from './needs.service';
 @Module({
   imports: [TasksModule, ProjectsModule, QaQueueModule, UserActivityModule, PushModule, AgentRunsModule],
   controllers: [
-    GoalBacklogController, GoalImportController, GoalJobsController, GoalsController, GoalsGlobalController,
-    NeedsController, GoalPlanController,
+    GoalBacklogController,
+    GoalBatchesController,
+    GoalImportController,
+    GoalJobsController,
+    GoalLinksController,
+    GoalsController,
+    GoalsGlobalController,
+    NeedsController,
+    GoalPlanController,
   ],
-  providers: [GoalsService, BacklogService, GoalImportService, GoalJobsService, NeedsService],
+  providers: [
+    GoalsService, BacklogService, GoalImportService, GoalJobsService, GoalLinksService, GoalBatchesService, NeedsService,
+  ],
   exports: [GoalsService, BacklogService, GoalJobsService, NeedsService],
 })
 export class GoalsModule {}

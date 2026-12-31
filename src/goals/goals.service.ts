@@ -15,7 +15,9 @@ import { TasksService } from '../tasks/tasks.service';
 import { UserActivityAction } from '../user-activity/user-activity-action.enum';
 import { UserActivityService } from '../user-activity/user-activity.service';
 import { CreateSystemDto, ListGoalsQueryDto, SaveGoalDto, UpdateLineDto, UpdateSystemDto } from './dto/goal.dto';
+import { GoalBatch } from './goal-batch.entity';
 import { GoalLine } from './goal-line.entity';
+import { linksOf } from './goal-links.service';
 import { GoalNeed } from './goal-need.entity';
 import { GoalNote } from './goal-note.entity';
 import { GoalStage, statusOfStage } from './goal-stage.util';
@@ -132,7 +134,7 @@ export class GoalsService {
     const manager = this.dataSource.manager;
     const task = await this.goalRow(manager, projectId, goalId);
     const where = { taskId: task.id };
-    const [jobs, lines, needs, notes, rules, comments, evidence, waits] = await Promise.all([
+    const [jobs, lines, needs, notes, rules, comments, evidence, waits, links] = await Promise.all([
       manager.find(Task, { where: { parentTaskId: task.id }, order: { createdAt: 'ASC', taskNumber: 'ASC' } }),
       manager.find(GoalLine, { where, order: { position: 'ASC' } }),
       manager.find(GoalNeed, { where, order: { createdAt: 'ASC' } }),
@@ -147,6 +149,7 @@ export class GoalsService {
       manager.countBy(TaskComment, where),
       manager.countBy(TaskEvidence, where),
       this.waitsFor([task], [project]),
+      linksOf(manager, task, orgId),
     ]);
     return toGoal(task, {
       acronym: project.acronym,
@@ -155,6 +158,7 @@ export class GoalsService {
       needs,
       notes,
       rules,
+      links,
       waitsFor: waits.get(task.id) ?? [],
       hasComments: comments > 0,
       hasEvidence: evidence > 0,
@@ -453,24 +457,30 @@ export class GoalsService {
     if (goals.length === 0) return [];
     const ids = goals.map((goal) => goal.id);
     const manager = this.dataSource.manager;
-    const [jobs, lines, needs, waits] = await Promise.all([
+    const [jobs, lines, needs, waits, batches] = await Promise.all([
       manager.findBy(Task, { parentTaskId: In(ids) }),
       manager.find(GoalLine, { where: { taskId: In(ids) }, select: { taskId: true, done: true } }),
       manager.find(GoalNeed, { where: { taskId: In(ids), state: 'open' }, order: { createdAt: 'ASC' } }),
       this.waitsFor(goals, projects),
+      // ponytail: a taken batch marks its ready goals for a day, so a session that died does not mark them for ever.
+      manager.createQueryBuilder(GoalBatch, 'batch')
+        .where(`batch.taskIds && :ids::uuid[] AND batch.takenAt > now() - interval '1 day'`, { ids })
+        .getMany(),
     ]);
+    const queued = new Set(batches.flatMap((batch) => batch.taskIds));
     const jobsOf = groupBy(jobs, (job) => job.parentTaskId!);
     const linesOf = groupBy(lines, (line) => line.taskId);
     const needsOf = groupBy(needs, (need) => need.taskId);
     const acronyms = new Map(projects.map((project) => [project.id, project.acronym]));
-    return goals.map((goal) =>
-      toGoalCard(goal, {
+    return goals.map((goal) => ({
+      ...toGoalCard(goal, {
         acronym: acronyms.get(goal.projectId)!,
         jobs: jobsOf.get(goal.id) ?? [],
         lines: linesOf.get(goal.id) ?? [],
         needs: needsOf.get(goal.id) ?? [],
         waitsFor: waits.get(goal.id) ?? [],
       }),
-    );
+      ...(goal.goalStage === 'ready' && queued.has(goal.id) && { queued: true as const }),
+    }));
   }
 }

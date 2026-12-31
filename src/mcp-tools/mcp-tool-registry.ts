@@ -1783,6 +1783,14 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     sortOrder: 49,
   },
   {
+    key: 'start_goals',
+    group: 'goals',
+    displayName: 'Start goals',
+    description: 'Start a batch, named goals, or the next one.',
+    defaultEnabled: true,
+    sortOrder: 42,
+  },
+  {
     key: 'save_discussion',
     group: 'tasks',
     displayName: 'Save discussion page',
