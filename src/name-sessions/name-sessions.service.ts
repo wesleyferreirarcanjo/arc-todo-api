@@ -8,6 +8,7 @@ import { ProjectAccessService } from '../projects/project-access.service';
 import { CreateNameSessionDto } from './dto/create-name-session.dto';
 import {
   AddNameCandidatesDto,
+  CheckEndingsDto,
   CheckNameDto,
   CheckNamesBatchDto,
   CrownBatchWinnerDto,
@@ -33,6 +34,9 @@ import {
 import { NameCandidateFeedback } from './name-candidate-feedback.entity';
 import { NameCheckService } from './name-check.service';
 import {
+  NameTld,
+  NAME_TLDS,
+  mergeDomainPass,
   CandidateSource,
   DEFAULT_NAMING_GOAL,
   googleQueryUrl,
@@ -332,7 +336,7 @@ export class NameSessionsService {
   async check(
     userId: string,
     sessionId: string,
-    dto: CheckNameDto,
+    dto: CheckEndingsDto,
     source: CandidateSource = 'human',
   ) {
     await this.findOne(sessionId);
@@ -340,18 +344,22 @@ export class NameSessionsService {
     if (!name) {
       throw appError('NAME_REQUIRED');
     }
-    const evidence = await this.collectCheckEvidence(name);
+    const endings = dto.endings ?? NAME_TLDS;
+    // Without .com there is no history, parking or autocomplete to refresh; the stored ones stay.
+    const evidence = endings.includes('com')
+      ? await this.collectCheckEvidence(name, endings)
+      : { domainChecks: await this.nameCheckService.checkName(name, endings) };
     return this.withSessionLock(
       sessionId,
       (session) => {
+        // Passes can overlap, so merge against the candidate as locked now.
+        const stored = this.asCandidates(session.candidates).find(
+          (item) => normalizeNameKey(item.name) === normalizeNameKey(name),
+        );
         const candidate = this.upsertCandidate(session, {
           name,
           source,
-          domainChecks: evidence.domainChecks,
-          domainHistory: evidence.domainHistory,
-          takenEndingCount: evidence.takenEndingCount,
-          comIncumbency: evidence.comIncumbency,
-          organicCompetition: evidence.organicCompetition,
+          ...mergeDomainPass(stored?.domainChecks, evidence),
           googleQueryUrl: googleQueryUrl(name),
         });
         return this.exposeCandidate(
@@ -930,8 +938,8 @@ export class NameSessionsService {
     return projectMyRating(candidate, userId);
   }
 
-  private async collectDomainEvidence(name: string) {
-    const domainChecks = await this.nameCheckService.checkName(name);
+  private async collectDomainEvidence(name: string, endings?: readonly NameTld[]) {
+    const domainChecks = await this.nameCheckService.checkName(name, endings);
     const comCheck = domainChecks.find((check) => check.tld === 'com');
     if (!comCheck || comCheck.availability !== 'taken') {
       return shapeDomainEvidence({ domainChecks });
@@ -943,9 +951,9 @@ export class NameSessionsService {
     return shapeDomainEvidence({ domainChecks, domainHistory, parking });
   }
 
-  private async collectCheckEvidence(name: string) {
+  private async collectCheckEvidence(name: string, endings?: readonly NameTld[]) {
     const [domain, autocomplete] = await Promise.all([
-      this.collectDomainEvidence(name),
+      this.collectDomainEvidence(name, endings),
       this.nameOrganicService.lookupAutocomplete(name),
     ]);
     return shapeCheckEvidence(domain, autocomplete);

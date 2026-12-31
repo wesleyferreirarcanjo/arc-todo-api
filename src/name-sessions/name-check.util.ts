@@ -119,6 +119,19 @@ export function countTakenEndings(
   return checks.filter((check) => check.availability === 'taken').length;
 }
 
+/** One lookup pass over some endings, merged into the stored checks in ladder order. */
+export function mergeDomainPass<T extends { domainChecks: Array<{ tld: string; availability: string }> }>(
+  stored: unknown,
+  pass: T,
+) {
+  const byTld = new Map<string, { tld: string; availability: string }>();
+  for (const check of [...(Array.isArray(stored) ? stored : []), ...pass.domainChecks]) {
+    byTld.set(check?.tld, check);
+  }
+  const domainChecks = NAME_TLDS.flatMap((tld) => byTld.get(tld) ?? []);
+  return { ...pass, domainChecks, takenEndingCount: countTakenEndings(domainChecks) };
+}
+
 export function parseHistoryTimestamp(value: string | null | undefined): number | null {
   if (!value) return null;
   if (/^\d{14}$/.test(value)) {
@@ -334,6 +347,36 @@ if (require.main === module) {
         'Helios,Nova,Lumina',
     ],
   ];
+  const stored = {
+    organicCompetition: 'organic',
+    comIncumbency: 'incumbency',
+    domainChecks: [
+      { tld: 'com', availability: 'taken' },
+      { tld: 'app', availability: 'unknown' },
+    ],
+  };
+  const merged = {
+    ...stored,
+    ...mergeDomainPass(stored.domainChecks, {
+      domainChecks: [
+        { tld: 'dev', availability: 'taken' },
+        { tld: 'app', availability: 'available' },
+      ],
+    }),
+  };
+  checks.push(
+    [
+      'pass merge keeps other endings and replaces the same one',
+      merged.domainChecks.map((check) => `${check.tld}:${check.availability}`).join(',') ===
+        'com:taken,app:available,dev:taken',
+    ],
+    ['pass merge recounts taken', merged.takenEndingCount === 2],
+    [
+      'pass without com keeps organic and incumbency',
+      merged.organicCompetition === 'organic' && merged.comIncumbency === 'incumbency',
+    ],
+  );
+
   const paced: number[] = [];
   const slots = Array.from({ length: PACE_LIMIT * 2 + 1 }, () => reserveSlot(paced, 0, 20_000));
   checks.push(

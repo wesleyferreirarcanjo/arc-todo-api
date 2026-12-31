@@ -2,6 +2,7 @@ import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   ArrayMinSize,
+  ArrayUnique,
   IsArray,
   IsBoolean,
   IsIn,
@@ -15,11 +16,21 @@ import {
   ValidateIf,
   ValidateNested,
 } from 'class-validator';
+import { NAME_TLDS, NameTld } from '../name-check.util';
 
 export class CheckNameDto {
   @IsString()
   @IsNotEmpty()
   name: string;
+}
+
+export class CheckEndingsDto extends CheckNameDto {
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayUnique()
+  @IsIn([...NAME_TLDS], { each: true })
+  endings?: NameTld[];
 }
 
 export class CheckNamesBatchDto {

@@ -16,6 +16,7 @@ import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CreateNameSessionDto } from './dto/create-name-session.dto';
 import {
   AddNameCandidatesDto,
+  CheckEndingsDto,
   CheckNameDto,
   CheckNamesBatchDto,
   CrownBatchWinnerDto,
@@ -85,7 +86,7 @@ export class NameSessionsController {
   @Post(':sessionId/check')
   check(
     @Param('sessionId') sessionId: string,
-    @Body() dto: CheckNameDto,
+    @Body() dto: CheckEndingsDto,
     @Req() req: AuthRequest,
   ) {
     return this.nameSessionsService.check(

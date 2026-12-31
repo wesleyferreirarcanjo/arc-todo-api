@@ -41,13 +41,13 @@ export type DomainCheck = {
 
 @Injectable()
 export class NameCheckService {
-  async checkName(name: string): Promise<DomainCheck[]> {
+  async checkName(name: string, endings: readonly NameTld[] = NAME_TLDS): Promise<DomainCheck[]> {
     const slug = slugifyName(name);
     if (!slug) {
       return [];
     }
     return Promise.all(
-      NAME_TLDS.map(async (tld) => {
+      NAME_TLDS.filter((tld) => endings.includes(tld)).map(async (tld) => {
         const host = `${slug}.${tld}`;
         const dnsStatus = await this.lookupDns(host);
         // A DNS hit already means taken, so spare the registry that request.
