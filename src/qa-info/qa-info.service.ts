@@ -71,8 +71,13 @@ export class QaInfoService {
 
     const profile =
       existing ?? this.profileRepository.create({ projectId });
-    Object.assign(profile, normalized.value, { updatedById: userId });
+    Object.assign(profile, normalized.value, {
+      updatedById: userId,
+      liveErrors: dto.liveErrors ?? existing?.liveErrors ?? false,
+    });
     const saved = await this.profileRepository.save(profile);
+    // Turned on again later, the reading starts fresh instead of importing old errors.
+    if (!saved.liveErrors) await this.profileRepository.update({ projectId }, { liveErrorsReadTo: null });
     await this.testLogins.dropLive(projectId, saved.environments);
     return this.withLogins(saved, projectId);
   }
