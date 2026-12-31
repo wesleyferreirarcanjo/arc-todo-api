@@ -240,7 +240,7 @@ export class GoalJobsService {
       } else if (finished) {
         if (!check) {
           await manager.query(
-            `UPDATE tasks SET goal_stage='done', status='done', held_by_run_id=NULL, held_until=NULL WHERE id=$1`,
+            `UPDATE tasks SET goal_stage='done', status='done', held_by_run_id=NULL, held_until=NULL, updated_at=now() WHERE id=$1`,
             [job.id],
           );
           if (!run.builtGoalIds.includes(goal.id)) run.builtGoalIds = [...run.builtGoalIds, goal.id];
@@ -514,7 +514,8 @@ export class GoalJobsService {
   /** After the commit: the stream, and the same effects as any other stage change. */
   private async publish(user: Caller, orgId: string, project: Project, { run, goal, moved, asked }: Changed) {
     if (asked) await this.needs.tell(asked);
-    await this.goals.announce(user.id, orgId, project, moved);
+    // An agent did this, under the person's own token: that person must still be told.
+    await this.goals.announce(user.id, orgId, project, moved, null);
     this.runEvents.emit(run, user.username);
     this.events.goal(project.id, goal.id);
   }

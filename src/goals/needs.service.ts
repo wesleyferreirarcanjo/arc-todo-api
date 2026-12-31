@@ -12,6 +12,7 @@ import { TaskEvidence } from '../tasks/task-evidence.entity';
 import { Task } from '../tasks/task.entity';
 import { TaskStatus } from '../tasks/task.enums';
 import { TasksService } from '../tasks/tasks.service';
+import { goalAddress } from './goal-address.util';
 import { GoalLine } from './goal-line.entity';
 import { GoalNeed } from './goal-need.entity';
 import { GoalNote } from './goal-note.entity';
@@ -475,7 +476,8 @@ export class NeedsService {
       kind: 'needs_you',
       title: project.name,
       body: 'question' in body ? body.question : body.ask,
-      url: `/goals?goal=${displayId.slice(1)}`,
+      // A question is answered on Goals, whichever board its project uses.
+      url: goalAddress(displayId),
       taskId: goal.id,
       displayId,
     });

@@ -1,3 +1,4 @@
+import type { GoalStage } from '../goals/goal-stage.util';
 import { TaskStatus } from '../tasks/task.enums';
 import {
   ANALYTICS_COMPLETION_TIMESTAMP_SOURCE,
@@ -59,6 +60,20 @@ export interface AnalyticsLongestStay {
   sampleSize: number;
 }
 
+/** Stage times come from status changes, which cannot tell Backlog, Discuss and Ready apart. */
+export type AnalyticsDwellStage = 'notStarted' | 'running' | 'done';
+
+/** The projects in scope that are on goals. */
+export interface AnalyticsGoals {
+  /** The scope also holds projects on the old board: `byStatus` and `dwellByStatus` count only those. */
+  oldBoard: boolean;
+  /** Goals on the wall now: top-level and not archived. */
+  byStage: Record<GoalStage, number>;
+  needsYou: number;
+  dwell: Record<AnalyticsDwellStage, AnalyticsDwellStat>;
+  longestStay: (AnalyticsDwellStat & { label: string; averageMs: number }) | null;
+}
+
 export type AnalyticsTrendGranularity = 'day' | 'week';
 
 export interface AnalyticsTrendBucket {
@@ -102,6 +117,8 @@ export interface AnalyticsSummary {
   testDurationSource: typeof ANALYTICS_TEST_DURATION_SOURCE;
   dwellByStatus: AnalyticsDwellByStatus;
   longestStay: AnalyticsLongestStay | null;
+  /** Absent when no project in scope is on goals. */
+  goals?: AnalyticsGoals;
   checklistTasks: number;
   checklistItemsTotal: number;
   checklistItemsChecked: number;

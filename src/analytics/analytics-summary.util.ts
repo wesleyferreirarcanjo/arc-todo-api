@@ -145,6 +145,34 @@ export function closedStatusDwells(events: StatusChangeEvent[]): ClosedDwell[] {
   return dwells;
 }
 
+const DWELL_STAGE: Record<TaskStatus, 'notStarted' | 'running' | 'done'> = {
+  [TaskStatus.TODO]: 'notStarted',
+  [TaskStatus.IN_PROGRESS]: 'running',
+  [TaskStatus.DEV_TEST]: 'running',
+  [TaskStatus.QA_TEST]: 'running',
+  [TaskStatus.DONE]: 'done',
+};
+
+/**
+ * Closed stays by goal stage. Changes inside one unfinished stage are one stay.
+ * Done is left as `closedStatusDwells` counts it, so a sprint close still counts.
+ */
+export function closedStageDwells(events: StatusChangeEvent[], include: (endMs: number) => boolean) {
+  const byStage = { notStarted: [] as number[], running: [] as number[], done: [] as number[] };
+  const stageOf = (event: StatusChangeEvent) =>
+    isTaskStatus(event.status) ? DWELL_STAGE[event.status] : undefined;
+  for (const list of groupSorted(events).values()) {
+    let start = list[0];
+    for (const next of list.slice(1)) {
+      const stage = stageOf(start);
+      if (stage && stage !== 'done' && stageOf(next) === stage) continue;
+      if (stage && include(next.atMs)) byStage[stage].push(next.atMs - start.atMs);
+      start = next;
+    }
+  }
+  return byStage;
+}
+
 export function timestampMs(value: unknown): number {
   if (value instanceof Date) {
     return value.getTime();
@@ -741,6 +769,13 @@ if (require.main === module) {
   console.assert(dwells.devTest.length === 1 && dwells.devTest[0] === 4_000, 'closed dev-test dwell');
   console.assert(dwells.qaTest.length === 1 && dwells.qaTest[0] === 6_000, 'closed qa-test dwell');
   console.assert(dwells.byStatus.dev_test[0] === 4_000, 'status-keyed dwell');
+  const stays = closedStageDwells(
+    ['todo', 'in_progress', 'dev_test', 'qa_test', 'done'].map((status, i) => ({
+      taskId: 't1', atMs: i * 1_000, status, createdById: null,
+    })),
+    () => true,
+  );
+  console.assert(stays.notStarted[0] === 1_000 && stays.running.length === 1 && stays.running[0] === 3_000, 'one running stay');
   console.assert(dwells.byCreator.get('u1')?.devTest[0] === 4_000, 'creator-keyed dwell');
   console.assert(
     (dwells.byCreator.get('u2')?.qaTest.length ?? 0) === 0,
