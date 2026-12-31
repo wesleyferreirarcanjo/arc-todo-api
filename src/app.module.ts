@@ -33,6 +33,7 @@ import { ObserverModule } from './observer/observer.module';
 import { ScopeResolverModule } from './scope-resolver/scope-resolver.module';
 import { QaRunsModule } from './qa-runs/qa-runs.module';
 import { SeoModule } from './seo/seo.module';
+import { SkillLibraryModule } from './skill-library/skill-library.module';
 import { StorageModule } from './storage/storage.module';
 import { TasksModule } from './tasks/tasks.module';
 import { UserActivityModule } from './user-activity/user-activity.module';
@@ -59,6 +60,7 @@ import { UsersModule } from './users/users.module';
     TasksModule,
     BoardCyclesModule,
     StorageModule,
+    SkillLibraryModule,
     DiagramsModule,
     QaInfoModule,
     QaQueueModule,
