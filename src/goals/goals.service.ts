@@ -1,0 +1,463 @@
+import { Injectable } from '@nestjs/common';
+import { DataSource, EntityManager, In, IsNull } from 'typeorm';
+import { formatTaskDisplayId, parseTaskDisplayId } from '../common/utils/acronym.util';
+import { appError } from '../errors/app-errors';
+import { Project } from '../projects/project.entity';
+import { ProjectAccessService } from '../projects/project-access.service';
+import { ProjectsService } from '../projects/projects.service';
+import { QaQueueService } from '../qa-queue/qa-queue.service';
+import { statusLeftQaTest } from '../qa-queue/qa-queue.util';
+import { TaskComment } from '../tasks/task-comment.entity';
+import { TaskEvidence } from '../tasks/task-evidence.entity';
+import { Task } from '../tasks/task.entity';
+import { TaskStatus } from '../tasks/task.enums';
+import { TasksService } from '../tasks/tasks.service';
+import { UserActivityAction } from '../user-activity/user-activity-action.enum';
+import { UserActivityService } from '../user-activity/user-activity.service';
+import { CreateSystemDto, ListGoalsQueryDto, SaveGoalDto, UpdateLineDto, UpdateSystemDto } from './dto/goal.dto';
+import { GoalLine } from './goal-line.entity';
+import { GoalNeed } from './goal-need.entity';
+import { GoalNote } from './goal-note.entity';
+import { GoalStage, statusOfStage } from './goal-stage.util';
+import { Goal, GoalCard, NeedKind, toGoal, toGoalCard } from './goal-view.util';
+import { ProjectSystem } from './project-system.entity';
+import { SystemRule } from './system-rule.entity';
+
+const MAX_ITEMS = 50;
+
+export type GoalProjectSummary = {
+  projectId: string;
+  organizationId: string;
+  name: string;
+  acronym: string;
+  color: string | null;
+  blocks: { id: string; stage: GoalStage; need: NeedKind | null; kind: 'goal' | 'bug' }[];
+  needs: GoalCard[];
+  ready: number;
+};
+
+/** A saved goal whose old status changed, for the side effects after the commit. */
+type Moved = { task: Task; previous: TaskStatus };
+
+function groupBy<T>(rows: T[], key: (row: T) => string): Map<string, T[]> {
+  const groups = new Map<string, T[]>();
+  for (const row of rows) {
+    const group = groups.get(key(row));
+    if (group) group.push(row);
+    else groups.set(key(row), [row]);
+  }
+  return groups;
+}
+
+@Injectable()
+export class GoalsService {
+  constructor(
+    private readonly dataSource: DataSource,
+    private readonly projects: ProjectsService,
+    private readonly access: ProjectAccessService,
+    private readonly tasks: TasksService,
+    private readonly qaQueue: QaQueueService,
+    private readonly activity: UserActivityService,
+  ) {}
+
+  async list(userId: string, query: ListGoalsQueryDto): Promise<{ items: GoalCard[]; next: string | null }> {
+    const projects = query.projectId
+      ? [await this.access.assertProjectAccess(userId, query.projectId)]
+      : await this.access.listAccessibleProjects(userId);
+    if (projects.length === 0) return { items: [], next: null };
+
+    const qb = this.dataSource.getRepository(Task).createQueryBuilder('task')
+      .where('task.projectId IN (:...projectIds)', { projectIds: projects.map((project) => project.id) })
+      .andWhere('task.parentTaskId IS NULL');
+    if (query.systemId) qb.andWhere('task.systemId = :systemId', { systemId: query.systemId });
+    if (query.stage) qb.andWhere('task.goalStage = :stage', { stage: query.stage });
+    if (query.place) qb.andWhere('task.goalPlace = :place', { place: query.place });
+    if (query.kind) qb.andWhere('task.isBug = :bug', { bug: query.kind === 'bug' });
+
+    const q = query.q?.trim();
+    const number = q ? parseTaskDisplayId(q) : null;
+    if (number) {
+      // A full number finds its goal even when archived.
+      const owner = projects.find((project) => project.acronym === number.acronym);
+      if (!owner) return { items: [], next: null };
+      qb.andWhere('task.projectId = :owner AND task.taskNumber = :number', { owner: owner.id, number: number.taskNumber });
+    } else {
+      qb.andWhere('task.archivedInCycleId IS NULL');
+      if (q) qb.andWhere('task.title ILIKE :q', { q: `%${q.replace(/[\\%_]/g, '\\$&')}%` });
+    }
+
+    // ponytail: offset cursor, a change between pages can repeat or skip a row; keyset if lists grow large.
+    const offset = query.cursor ?? 0;
+    const limit = query.limit ?? 50;
+    const rows = await qb
+      .orderBy('task.goalPosition', 'ASC', 'NULLS LAST')
+      .addOrderBy('task.createdAt', 'DESC')
+      .addOrderBy('task.id', 'ASC')
+      .offset(offset)
+      .limit(limit + 1)
+      .getMany();
+    return {
+      items: await this.cards(rows.slice(0, limit), projects),
+      next: rows.length > limit ? String(offset + limit) : null,
+    };
+  }
+
+  async summary(userId: string): Promise<GoalProjectSummary[]> {
+    const projects = await this.access.listAccessibleProjects(userId);
+    if (projects.length === 0) return [];
+    const goals = await this.dataSource.getRepository(Task).find({
+      where: { projectId: In(projects.map((project) => project.id)), parentTaskId: IsNull(), archivedInCycleId: IsNull() },
+      order: { createdAt: 'ASC' },
+    });
+    const cards = groupBy(await this.cards(goals, projects), (card) => card.projectId);
+    return projects.map((project) => {
+      const own = cards.get(project.id) ?? [];
+      return {
+        projectId: project.id,
+        organizationId: project.organizationId,
+        name: project.name,
+        acronym: project.acronym,
+        color: project.color ?? null,
+        blocks: own.map((card) => ({ id: card.id, stage: card.stage, need: card.need?.kind ?? null, kind: card.kind })),
+        needs: own.filter((card) => card.need),
+        ready: own.filter((card) => card.canStart).length,
+      };
+    });
+  }
+
+  async findOne(userId: string, orgId: string, projectId: string, goalId: string): Promise<Goal> {
+    const project = await this.projects.findOne(userId, orgId, projectId);
+    const manager = this.dataSource.manager;
+    const task = await this.goalRow(manager, projectId, goalId);
+    const where = { taskId: task.id };
+    const [jobs, lines, needs, notes, rules, comments, evidence, waits] = await Promise.all([
+      manager.find(Task, { where: { parentTaskId: task.id }, order: { createdAt: 'ASC', taskNumber: 'ASC' } }),
+      manager.find(GoalLine, { where, order: { position: 'ASC' } }),
+      manager.find(GoalNeed, { where, order: { createdAt: 'ASC' } }),
+      manager.find(GoalNote, { where, order: { createdAt: 'ASC' } }),
+      manager.find(SystemRule, {
+        where: [
+          { projectId, systemId: IsNull(), active: true },
+          ...(task.systemId ? [{ projectId, systemId: task.systemId, active: true }] : []),
+        ],
+        order: { createdAt: 'ASC' },
+      }),
+      manager.countBy(TaskComment, where),
+      manager.countBy(TaskEvidence, where),
+      this.waitsFor([task], [project]),
+    ]);
+    return toGoal(task, {
+      acronym: project.acronym,
+      jobs,
+      lines,
+      needs,
+      notes,
+      rules,
+      waitsFor: waits.get(task.id) ?? [],
+      hasComments: comments > 0,
+      hasEvidence: evidence > 0,
+    });
+  }
+
+  /** Creates the items without an id and changes the others. All or nothing. */
+  async save(userId: string, orgId: string, projectId: string, items: SaveGoalDto[]): Promise<GoalCard[]> {
+    if (items.length > MAX_ITEMS) throw appError('GOAL_TOO_MANY');
+    if (items.some((item) => !item.id && !item.title)) throw appError('VAL_REQUEST');
+    const project = await this.projects.findOne(userId, orgId, projectId);
+
+    const { saved, created, moved } = await this.dataSource.transaction(async (manager) => {
+      // One writer per project: keeps the loop check and the "only add" rules true.
+      await manager.query('SELECT id FROM projects WHERE id=$1 FOR UPDATE', [projectId]);
+      const systems = await manager.findBy(ProjectSystem, { projectId });
+      const saved: Task[] = [];
+      const created: Task[] = [];
+      const moved: Moved[] = [];
+      for (const item of items) {
+        let task: Task;
+        if (item.id) {
+          task = await this.goalRow(manager, projectId, item.id);
+        } else {
+          ({ saved: task } = await this.tasks.insertTask(manager, userId, orgId, projectId, {
+            title: item.title!,
+            status: statusOfStage(item.stage ?? 'backlog', false),
+          }));
+          task.goalStage = item.stage ?? 'backlog';
+          created.push(task);
+        }
+        const previous = task.status;
+        this.applyFields(task, item, systems);
+        if (item.after !== undefined) task.afterIds = [...new Set(item.after)];
+        if (item.id && item.stage !== undefined) await this.applyStage(manager, task, item.stage);
+        saved.push(await manager.save(task));
+        if (task.status !== previous) moved.push({ task, previous });
+        await this.addLines(manager, task.id, item.lines ?? []);
+        await this.addJobs(manager, userId, orgId, task, item.jobs ?? []);
+      }
+      await this.checkAfter(manager, projectId, saved);
+      return { saved, created, moved };
+    });
+
+    for (const task of created) {
+      this.activity.record({
+        organizationId: orgId,
+        actorUserId: userId,
+        action: UserActivityAction.TASK_CREATED,
+        entityType: 'task',
+        entityId: task.id,
+        summary: `Created task "${task.title}"`,
+        metadata: { displayId: formatTaskDisplayId(project.acronym, task.taskNumber), projectId },
+      });
+    }
+    for (const { task, previous } of moved) {
+      if (statusLeftQaTest(previous, task.status)) await this.qaQueue.removeTaskFromAllQueues(task.id);
+      const displayId = formatTaskDisplayId(project.acronym, task.taskNumber);
+      this.activity.record({
+        organizationId: orgId,
+        actorUserId: userId,
+        action: UserActivityAction.TASK_STATUS_CHANGED,
+        entityType: 'task',
+        entityId: task.id,
+        summary: `Moved task "${task.title}" (${displayId}) from ${previous} to ${task.status}`,
+        metadata: { displayId, previousStatus: previous, status: task.status, projectId },
+      });
+    }
+    return this.cards(saved, [project]);
+  }
+
+  async updateLine(
+    user: { id: string; username: string },
+    orgId: string,
+    projectId: string,
+    goalId: string,
+    lineId: string,
+    dto: UpdateLineDto,
+  ): Promise<Goal> {
+    await this.projects.findOne(user.id, orgId, projectId);
+    const manager = this.dataSource.manager;
+    await this.goalRow(manager, projectId, goalId);
+    const line = await manager.findOneBy(GoalLine, { id: lineId, taskId: goalId });
+    if (!line) throw appError('GOAL_NOT_FOUND');
+    if (dto.text !== undefined) line.text = dto.text;
+    if (dto.done !== undefined) line.done = dto.done;
+    if (dto.proof !== undefined) {
+      line.proof = dto.proof && {
+        text: dto.proof.text,
+        url: dto.proof.url,
+        evidenceId: dto.proof.evidenceId,
+        by: user.username,
+      };
+    }
+    await manager.save(line);
+    return this.findOne(user.id, orgId, projectId, goalId);
+  }
+
+  async removeLine(userId: string, orgId: string, projectId: string, goalId: string, lineId: string): Promise<void> {
+    await this.projects.findOne(userId, orgId, projectId);
+    const manager = this.dataSource.manager;
+    await this.goalRow(manager, projectId, goalId);
+    const { affected } = await manager.delete(GoalLine, { id: lineId, taskId: goalId });
+    if (!affected) throw appError('GOAL_NOT_FOUND');
+  }
+
+  /** Lets a stopped goal and its jobs carry on. Changes nothing else. */
+  async carryOn(userId: string, orgId: string, projectId: string, goalId: string): Promise<void> {
+    await this.projects.findOne(userId, orgId, projectId);
+    await this.goalRow(this.dataSource.manager, projectId, goalId);
+    await this.dataSource.query('UPDATE tasks SET stopped=false WHERE stopped AND (id=$1 OR parent_task_id=$1)', [goalId]);
+  }
+
+  async listSystems(userId: string, orgId: string, projectId: string): Promise<ProjectSystem[]> {
+    await this.projects.findOne(userId, orgId, projectId);
+    return this.dataSource.getRepository(ProjectSystem).find({
+      where: { projectId },
+      order: { sortOrder: 'ASC', name: 'ASC' },
+    });
+  }
+
+  async createSystem(userId: string, orgId: string, projectId: string, dto: CreateSystemDto): Promise<ProjectSystem> {
+    await this.projects.findOne(userId, orgId, projectId);
+    const repository = this.dataSource.getRepository(ProjectSystem);
+    // Two levels only: a feature cannot have features.
+    if (dto.parentId && !(await repository.existsBy({ id: dto.parentId, projectId, parentId: IsNull() }))) {
+      throw appError('GOAL_SYSTEM_OTHER_PROJECT');
+    }
+    return repository.save(repository.create({ ...dto, projectId }));
+  }
+
+  async updateSystem(
+    userId: string,
+    orgId: string,
+    projectId: string,
+    systemId: string,
+    dto: UpdateSystemDto,
+  ): Promise<ProjectSystem> {
+    await this.projects.findOne(userId, orgId, projectId);
+    const repository = this.dataSource.getRepository(ProjectSystem);
+    const system = await repository.findOneBy({ id: systemId, projectId });
+    if (!system) throw appError('GOAL_SYSTEM_OTHER_PROJECT');
+    return repository.save(Object.assign(system, dto));
+  }
+
+  /** Goals lose the system (database rule); its rules and its features' rules stay, turned off. */
+  async deleteSystem(userId: string, orgId: string, projectId: string, systemId: string): Promise<void> {
+    await this.projects.findOne(userId, orgId, projectId);
+    await this.dataSource.transaction(async (manager) => {
+      const system = await manager.findOneBy(ProjectSystem, { id: systemId, projectId });
+      if (!system) throw appError('GOAL_SYSTEM_OTHER_PROJECT');
+      const features = await manager.findBy(ProjectSystem, { parentId: systemId });
+      await manager.update(SystemRule, { systemId: In([systemId, ...features.map((row) => row.id)]) }, { active: false });
+      await manager.delete(ProjectSystem, { id: systemId });
+    });
+  }
+
+  /** A goal is a card without a parent. */
+  private async goalRow(manager: EntityManager, projectId: string, goalId: string): Promise<Task> {
+    const task = await manager.findOneBy(Task, { id: goalId, projectId, parentTaskId: IsNull() });
+    if (!task) throw appError('GOAL_NOT_FOUND');
+    return task;
+  }
+
+  private applyFields(task: Task, item: SaveGoalDto, systems: ProjectSystem[]) {
+    if (item.title !== undefined) task.title = item.title;
+    if (item.objective !== undefined) task.goalObjective = item.objective;
+    // Written directly: the old bug report path would move the card back to To Do.
+    if (item.kind !== undefined) task.isBug = item.kind === 'bug';
+    if (item.place !== undefined) task.goalPlace = item.place;
+    if (item.size !== undefined) task.goalSize = item.size;
+    if (item.limits !== undefined) task.goalLimits = item.limits;
+    if (item.touches !== undefined) task.touches = item.touches;
+
+    const find = (id: string) => systems.find((row) => row.id === id);
+    if (item.systemId !== undefined) {
+      if (item.systemId && !(find(item.systemId) && !find(item.systemId)!.parentId)) {
+        throw appError('GOAL_SYSTEM_OTHER_PROJECT');
+      }
+      task.systemId = item.systemId;
+      // A feature of another system does not follow.
+      if (task.featureId && find(task.featureId)?.parentId !== item.systemId) task.featureId = null;
+    }
+    if (item.featureId !== undefined) {
+      if (item.featureId) {
+        const parentId = find(item.featureId)?.parentId;
+        if (!parentId || (item.systemId !== undefined && item.systemId !== parentId)) {
+          throw appError('GOAL_SYSTEM_OTHER_PROJECT');
+        }
+        task.systemId = parentId;
+      }
+      task.featureId = item.featureId;
+    }
+  }
+
+  /** A stage change derives the old status, with the same effects as moving the card. */
+  private async applyStage(manager: EntityManager, task: Task, stage: GoalStage) {
+    if (stage === task.goalStage) return;
+    const openApprove = await manager.existsBy(GoalNeed, { taskId: task.id, kind: 'approve', state: 'open' });
+    const status = statusOfStage(stage, openApprove);
+    task.goalStage = stage;
+    if (status === task.status) return;
+    task.status = status;
+    if (status === TaskStatus.DONE) {
+      await this.tasks.guardManualDone(manager, task.projectId, task.id);
+      await this.tasks.completeAllSubtasks(task.id, manager.getRepository(Task));
+    }
+  }
+
+  private async addLines(manager: EntityManager, taskId: string, texts: string[]) {
+    if (texts.length === 0) return;
+    const lines = await manager.findBy(GoalLine, { taskId });
+    const known = new Set(lines.map((line) => line.text));
+    let position = lines.reduce((max, line) => Math.max(max, line.position + 1), 0);
+    for (const text of texts) {
+      if (known.has(text)) continue;
+      known.add(text);
+      await manager.save(manager.create(GoalLine, { taskId, position: position++, text }));
+    }
+  }
+
+  private async addJobs(
+    manager: EntityManager,
+    userId: string,
+    orgId: string,
+    goal: Task,
+    jobs: NonNullable<SaveGoalDto['jobs']>,
+  ) {
+    if (jobs.length === 0) return;
+    const existing = await manager.findBy(Task, { parentTaskId: goal.id });
+    const known = new Set(existing.map((job) => job.title));
+    for (const job of jobs) {
+      if (known.has(job.title)) continue;
+      known.add(job.title);
+      const done = goal.goalStage === 'done';
+      // Attached after the insert: the parent may be uncommitted, and it is already checked.
+      const { saved } = await this.tasks.insertTask(manager, userId, orgId, goal.projectId, {
+        title: job.title,
+        status: done ? TaskStatus.DONE : TaskStatus.TODO,
+      });
+      saved.parentTaskId = goal.id;
+      saved.jobSteps = job.steps ?? [];
+      await manager.save(saved);
+    }
+  }
+
+  /** Every goal waited for is in the project, and no chain leads back to a saved goal. */
+  private async checkAfter(manager: EntityManager, projectId: string, saved: Task[]) {
+    const changed = saved.filter((task) => task.afterIds?.length);
+    if (changed.length === 0) return;
+    const goals = await manager.find(Task, {
+      where: { projectId, parentTaskId: IsNull() },
+      select: { id: true, afterIds: true },
+    });
+    const after = new Map(goals.map((goal) => [goal.id, goal.afterIds]));
+    for (const task of changed) {
+      const seen = new Set<string>();
+      const queue = [...task.afterIds];
+      for (const id of queue) {
+        if (id === task.id) throw appError('GOAL_WAITS_ITSELF');
+        if (seen.has(id)) continue;
+        seen.add(id);
+        queue.push(...(after.get(id) ?? []));
+      }
+      if (task.afterIds.some((id) => !after.has(id))) throw appError('GOAL_NOT_FOUND');
+    }
+  }
+
+  /** Goal id to the display ids it still waits for. */
+  private async waitsFor(goals: Task[], projects: Project[]): Promise<Map<string, string[]>> {
+    const ids = [...new Set(goals.flatMap((goal) => goal.afterIds ?? []))];
+    const targets = ids.length
+      ? await this.dataSource.getRepository(Task).findBy({ id: In(ids), projectId: In(projects.map((p) => p.id)) })
+      : [];
+    const acronyms = new Map(projects.map((project) => [project.id, project.acronym]));
+    const open = new Map(
+      targets
+        .filter((target) => target.goalStage !== 'done')
+        .map((target) => [target.id, formatTaskDisplayId(acronyms.get(target.projectId)!, target.taskNumber)]),
+    );
+    return new Map(goals.map((goal) => [goal.id, (goal.afterIds ?? []).flatMap((id) => open.get(id) ?? [])]));
+  }
+
+  private async cards(goals: Task[], projects: Project[]): Promise<GoalCard[]> {
+    if (goals.length === 0) return [];
+    const ids = goals.map((goal) => goal.id);
+    const manager = this.dataSource.manager;
+    const [jobs, lines, needs, waits] = await Promise.all([
+      manager.findBy(Task, { parentTaskId: In(ids) }),
+      manager.find(GoalLine, { where: { taskId: In(ids) }, select: { taskId: true, done: true } }),
+      manager.find(GoalNeed, { where: { taskId: In(ids), state: 'open' }, order: { createdAt: 'ASC' } }),
+      this.waitsFor(goals, projects),
+    ]);
+    const jobsOf = groupBy(jobs, (job) => job.parentTaskId!);
+    const linesOf = groupBy(lines, (line) => line.taskId);
+    const needsOf = groupBy(needs, (need) => need.taskId);
+    const acronyms = new Map(projects.map((project) => [project.id, project.acronym]));
+    return goals.map((goal) =>
+      toGoalCard(goal, {
+        acronym: acronyms.get(goal.projectId)!,
+        jobs: jobsOf.get(goal.id) ?? [],
+        lines: linesOf.get(goal.id) ?? [],
+        needs: needsOf.get(goal.id) ?? [],
+        waitsFor: waits.get(goal.id) ?? [],
+      }),
+    );
+  }
+}
