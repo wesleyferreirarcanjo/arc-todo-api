@@ -1758,6 +1758,14 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     defaultEnabled: true,
     sortOrder: 40,
   },
+  {
+    key: 'import_goals',
+    group: 'goals',
+    displayName: 'Import goals',
+    description: "Turn a project's old cards into goals. preview only reads. run and undo change the board: call them only after the person saw the preview and agreed.",
+    defaultEnabled: true,
+    sortOrder: 41,
+  },
 ];
 
 export const MCP_TOOL_GROUPS = [

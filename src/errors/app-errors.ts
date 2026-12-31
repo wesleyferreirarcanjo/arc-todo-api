@@ -966,6 +966,16 @@ export const APP_ERRORS = {
     status: HttpStatus.BAD_REQUEST,
     message: 'Write what the agent should do instead.',
   },
+  GOAL_IMPORT_NOT_FOUND: {
+    code: 'ERR-ARC-IMPORT-01',
+    status: HttpStatus.NOT_FOUND,
+    message: 'That import is not in this project.',
+  },
+  GOAL_IMPORT_UNDONE: {
+    code: 'ERR-ARC-IMPORT-02',
+    status: HttpStatus.CONFLICT,
+    message: 'That import was already undone.',
+  },
 } as const satisfies Record<string, AppErrorDef>;
 
 export type AppErrorKey = keyof typeof APP_ERRORS;

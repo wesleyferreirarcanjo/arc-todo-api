@@ -50,6 +50,7 @@ import { GoalLine } from '../goals/goal-line.entity';
 import { GoalNeed } from '../goals/goal-need.entity';
 import { SystemRule } from '../goals/system-rule.entity';
 import { GoalNote } from '../goals/goal-note.entity';
+import { GoalImport, GoalImportItem } from '../goals/import/goal-import.entity';
 import { DesktopAuthSession } from '../auth/desktop-auth-session.entity';
 import { User } from '../users/user.entity';
 import { UserActivity } from '../user-activity/user-activity.entity';
@@ -90,6 +91,8 @@ export const entities = [
   GoalNeed,
   SystemRule,
   GoalNote,
+  GoalImport,
+  GoalImportItem,
   TaskBugFlagDossier,
   TaskComment,
   TaskEvidence,
