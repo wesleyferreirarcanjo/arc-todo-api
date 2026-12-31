@@ -26,6 +26,9 @@ export class PushPreference {
   @Column({ name: 'notify_due_today', default: true })
   notifyDueToday: boolean;
 
+  @Column({ name: 'notify_needs_you', default: true })
+  notifyNeedsYou: boolean;
+
   @Column({ name: 'opted_in_at', type: 'timestamptz', nullable: true })
   optedInAt: Date | null;
 

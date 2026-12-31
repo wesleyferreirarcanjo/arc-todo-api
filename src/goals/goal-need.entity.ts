@@ -13,4 +13,6 @@ export class GoalNeed {
   @Column({ name: 'answered_by_id', type: 'uuid', nullable: true }) answeredById: string | null;
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' }) createdAt: Date;
   @Column({ name: 'answered_at', type: 'timestamptz', nullable: true }) answeredAt: Date | null;
+  /** Set when an agent first read the answer; from then on it cannot be undone. */
+  @Column({ name: 'read_at', type: 'timestamptz', nullable: true, select: false }) readAt: Date | null;
 }
