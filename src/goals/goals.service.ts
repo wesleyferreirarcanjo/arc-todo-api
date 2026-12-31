@@ -109,6 +109,9 @@ export class GoalsService {
 
   /** Every project the person can read, and since when it is on goals. */
   async projectStates(userId: string) {
+    const imported: { id: string }[] = await this.dataSource.query(
+      'SELECT DISTINCT project_id AS id FROM goal_imports WHERE undone_at IS NULL',
+    );
     return (await this.access.listAccessibleProjects(userId)).map((project) => ({
       projectId: project.id,
       organizationId: project.organizationId,
@@ -116,6 +119,7 @@ export class GoalsService {
       acronym: project.acronym,
       color: project.color ?? null,
       goalsSince: project.goalsSince,
+      broughtOver: imported.some((row) => row.id === project.id),
     }));
   }
 
@@ -409,6 +413,8 @@ export class GoalsService {
   /** A stage change derives the old status, with the same effects as moving the card. */
   async applyStage(manager: EntityManager, task: Task, stage: GoalStage) {
     if (stage === task.goalStage) return;
+    // A goal reopened after the week comes back to the wall.
+    if (stage !== 'done') task.archivedInCycleId = null;
     const openApprove = await manager.existsBy(GoalNeed, { taskId: task.id, kind: 'approve', state: 'open' });
     const status = statusOfStage(stage, openApprove);
     task.goalStage = stage;

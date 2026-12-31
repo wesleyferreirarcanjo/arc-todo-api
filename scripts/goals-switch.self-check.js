@@ -182,6 +182,9 @@ withCluster(async (options) => {
     assert.deepEqual(await projectRow(), beforeProject);
     assert.equal((await goals.projectStates(boss.id))[0].goalsSince.getTime(), switched.getTime());
 
+    await assert.rejects(imports.undo(boss.id, org.id, project.id, first.importId), /old board before/);
+    assert.equal((await goals.projectStates(boss.id))[0].broughtOver, true);
+
     // old addresses
     const to = async (ref) => {
       const found = await goals.address(boss.id, ref);
@@ -254,6 +257,11 @@ withCluster(async (options) => {
     assert.ok((await listed({ archived: 'true' })).includes(archived));
     assert.ok(!(await listed({ archived: 'true' })).includes(late));
     assert.deepEqual(await listed({ q: 'Old pri' }), [archived]);
+
+    // reopening an archived goal puts it back on the wall, so it cannot disappear
+    await save([{ id: doing, stage: 'running' }]);
+    assert.equal((await row(doing)).archived_in_cycle_id, null);
+    assert.ok((await listed({})).includes(doing));
 
     await new ProjectGoalsSince1790902155000().down(runner);
     console.log('goals switch: ok');

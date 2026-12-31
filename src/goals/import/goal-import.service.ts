@@ -160,6 +160,8 @@ export class GoalImportService {
     await this.project(userId, orgId, projectId);
     return this.db.transaction(async (manager) => {
       await this.lock(manager, projectId);
+      const [project] = await manager.query('SELECT goals_since AS since FROM projects WHERE id = $1', [projectId]);
+      if (project.since) throw appError('GOAL_IMPORT_ON_GOALS');
       const [run] = await manager.query(
         'SELECT report, undone_at FROM goal_imports WHERE id = $1 AND project_id = $2 FOR UPDATE',
         [importId, projectId],
