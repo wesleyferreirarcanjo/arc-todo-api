@@ -1075,6 +1075,16 @@ export const APP_ERRORS = {
     status: HttpStatus.BAD_REQUEST,
     message: 'Write what the agent should do instead.',
   },
+  GOAL_SWITCH_BLOCKED: {
+    code: 'ERR-ARC-SWITCH-01',
+    status: HttpStatus.CONFLICT,
+    message: 'Some open cards are not in Goals yet. Look at the list, then try again.',
+  },
+  GOAL_IMPORT_ON_GOALS: {
+    code: 'ERR-ARC-SWITCH-02',
+    status: HttpStatus.CONFLICT,
+    message: 'Go back to the old board before undoing the import.',
+  },
   GOAL_IMPORT_NOT_FOUND: {
     code: 'ERR-ARC-IMPORT-01',
     status: HttpStatus.NOT_FOUND,

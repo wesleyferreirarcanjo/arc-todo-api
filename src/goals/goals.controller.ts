@@ -1,8 +1,9 @@
 import { Body, Controller, Delete, Get, Headers, HttpCode, HttpStatus, Param, ParseUUIDPipe, Patch, Post, Req, UseGuards } from '@nestjs/common';
 import { Request } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import { CreateSystemDto, GoalJobDto, SaveGoalsDto, UpdateGoalDto, UpdateLineDto, UpdateSystemDto } from './dto/goal.dto';
+import { CreateSystemDto, GoalJobDto, SaveGoalsDto, SwitchGoalsDto, UpdateGoalDto, UpdateLineDto, UpdateSystemDto } from './dto/goal.dto';
 import { GoalsService } from './goals.service';
+import { GoalImportService } from './import/goal-import.service';
 import { isMcpRequest } from './need.util';
 import { NeedsService } from './needs.service';
 
@@ -16,7 +17,27 @@ export class GoalsController {
   constructor(
     private readonly goals: GoalsService,
     private readonly needs: NeedsService,
+    private readonly imports: GoalImportService,
   ) {}
+
+  /** Admin only; the import service checks it. */
+  @Get('goals/switch')
+  switchState(@Param('orgId') orgId: string, @Param('projectId') projectId: string, @Req() req: AuthRequest) {
+    return this.imports.switchState(req.user.id, orgId, projectId);
+  }
+
+  @Post('goals/switch')
+  @HttpCode(HttpStatus.OK)
+  switch(
+    @Param('orgId') orgId: string,
+    @Param('projectId') projectId: string,
+    @Body() dto: SwitchGoalsDto,
+    @Req() req: AuthRequest,
+  ) {
+    return dto.on
+      ? this.imports.switchOn(req.user.id, orgId, projectId)
+      : this.imports.switchOff(req.user.id, orgId, projectId);
+  }
 
   @Post('goals')
   async save(

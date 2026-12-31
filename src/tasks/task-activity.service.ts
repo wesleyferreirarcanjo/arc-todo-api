@@ -1,3 +1,4 @@
+import { cardUrl } from '../goals/goal-address.util';
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -82,14 +83,16 @@ export class TaskActivityService {
       relations: ['createdBy'],
     });
 
-    void this.pushService.notifyUser(task.createdById, userId, 'comment', {
-      title: `New comment on ${task.displayId}`,
-      body: dto.body.trim().slice(0, 120),
-      url: `/board?task=${task.id}`,
-      kind: 'comment',
-      taskId: task.id,
-      displayId: task.displayId,
-    });
+    void cardUrl(this.commentsRepository.manager, task.id).then((url) =>
+      this.pushService.notifyUser(task.createdById, userId, 'comment', {
+        title: `New comment on ${task.displayId}`,
+        body: dto.body.trim().slice(0, 120),
+        url,
+        kind: 'comment',
+        taskId: task.id,
+        displayId: task.displayId,
+      }),
+    );
 
     return this.toCommentResponse(withAuthor ?? saved);
   }

@@ -26,6 +26,7 @@
     "test:goal-batches": "npm run build && node dist/goals/start-text.util.js && node scripts/goal-batches.self-check.js",
     "test:backlog": "npm run build && node dist/goals/backlog.util.js && node scripts/backlog.self-check.js",
     "test:goal-import": "npm run build && node dist/goals/import/goal-from-task.util.js && node scripts/goal-import.self-check.js",
+    "test:goals-switch": "npm run build && node scripts/goals-switch.self-check.js",
     "test:goal-jobs": "npm run build && node dist/goals/goal-jobs.util.js && node scripts/goal-jobs.self-check.js",
     "test:goal-links": "npm run build && node scripts/goal-links.self-check.js",
     "test:goals": "npm run build && node dist/goals/goal-stage.util.js && node scripts/goals-migration.self-check.js && node dist/goals/goal-view.util.js && node scripts/goals-routes.self-check.js",

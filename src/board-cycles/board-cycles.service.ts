@@ -352,7 +352,7 @@ export class BoardCyclesService {
       await taskRepo
         .createQueryBuilder()
         .update(Task)
-        .set({ archivedInCycleId: activeCycle.id })
+        .set({ archivedInCycleId: activeCycle.id, goalStage: 'done' })
         .where('project_id = :projectId', { projectId: project.id })
         .andWhere('status = :status', { status: TaskStatus.DONE })
         .andWhere('archived_in_cycle_id IS NULL')

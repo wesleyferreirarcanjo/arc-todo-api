@@ -42,6 +42,10 @@ export class Project {
   @Column({ name: 'default_assignee_id', type: 'uuid', nullable: true })
   defaultAssigneeId: string | null;
 
+  /** When the project moved to goals; null while it is on the old board. */
+  @Column({ name: 'goals_since', type: 'timestamptz', nullable: true })
+  goalsSince: Date | null;
+
   @ManyToOne(() => Organization, (organization) => organization.projects, {
     onDelete: 'CASCADE',
   })

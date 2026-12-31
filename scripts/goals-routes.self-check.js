@@ -121,7 +121,9 @@ withCluster(async (options) => {
     }
     assert.deepEqual(titles.sort(), ['Broken', 'First', 'Old card', 'Third']);
     await repo('Task').update(a.id, { archivedInCycleId: uuid() });
-    assert.equal((await goals.list(user.id, { q: 'Fir' })).items.length, 0);
+    // Off the wall, still found by the search (#arc-1346).
+    assert.equal((await goals.list(user.id, { projectId: project.id })).items.some((g) => g.id === a.id), false);
+    assert.equal((await goals.list(user.id, { q: 'Fir' })).items[0].id, a.id);
     assert.equal((await goals.list(user.id, { q: '#arc-1' })).items[0].id, a.id);
     const [summary, ...rest] = await goals.summary(user.id);
     assert.deepEqual([rest.length, summary.blocks.length, summary.needs.map((g) => g.id), summary.ready], [0, 3, [b.id], 0]);

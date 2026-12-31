@@ -1,3 +1,4 @@
+import { cardUrl } from '../goals/goal-address.util';
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -73,7 +74,7 @@ export class PushDueTodaySchedulerService implements OnModuleInit {
             dueCount === 1 && sample
               ? `"${sample.title}" is due today`
               : `You have ${dueCount} tasks due today`,
-          url: sample ? `/board?task=${sample.id}` : '/board',
+          url: sample ? await cardUrl(this.tasksRepository.manager, sample.id) : '/board',
           kind: 'due_today',
           taskId: sample?.id,
         });
