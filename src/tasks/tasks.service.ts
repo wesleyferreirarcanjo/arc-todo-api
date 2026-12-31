@@ -51,6 +51,7 @@ import {
   buildAssigneeHistoryDraft,
 } from './task-history.util';
 import { resolveCreateAssigneeId } from './task-assignee.util';
+import { cardUrl } from '../goals/goal-address.util';
 import {
   computeSubtaskProgress,
   SubtaskProgress,
@@ -793,18 +794,20 @@ export class TasksService {
         dto.status === TaskStatus.QA_TEST ||
         dto.status === TaskStatus.DONE
       ) {
-        void this.pushService.notifyUser(
-          saved.createdById,
-          userId,
-          'status_gate',
-          {
-            title: `${enriched.displayId} → ${dto.status === TaskStatus.DONE ? 'Done' : 'QA Test'}`,
-            body: `"${saved.title}" moved to ${dto.status === TaskStatus.DONE ? 'Done' : 'QA Test'}`,
-            url: `/board?task=${saved.id}`,
-            kind: 'status_gate',
-            taskId: saved.id,
-            displayId: enriched.displayId,
-          },
+        void cardUrl(this.dataSource.manager, saved.id).then((url) =>
+          this.pushService.notifyUser(
+            saved.createdById,
+            userId,
+            'status_gate',
+            {
+              title: `${enriched.displayId} → ${dto.status === TaskStatus.DONE ? 'Done' : 'QA Test'}`,
+              body: `"${saved.title}" moved to ${dto.status === TaskStatus.DONE ? 'Done' : 'QA Test'}`,
+              url,
+              kind: 'status_gate',
+              taskId: saved.id,
+              displayId: enriched.displayId,
+            },
+          ),
         );
       }
     } else if (

@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { isUUID } from 'class-validator';
 import { DataSource, EntityManager, In, IsNull } from 'typeorm';
 import { formatTaskDisplayId, parseTaskDisplayId } from '../common/utils/acronym.util';
 import { appError } from '../errors/app-errors';
@@ -86,7 +87,9 @@ export class GoalsService {
       if (!owner) return { items: [], next: null };
       qb.andWhere('task.projectId = :owner AND task.taskNumber = :number', { owner: owner.id, number: number.taskNumber });
     } else {
-      qb.andWhere('task.archivedInCycleId IS NULL');
+      // The wall leaves archived goals out; the search and "Show earlier" find them.
+      if (query.archived) qb.andWhere('task.archivedInCycleId IS NOT NULL');
+      else if (!q) qb.andWhere('task.archivedInCycleId IS NULL');
       if (q) qb.andWhere('task.title ILIKE :q', { q: `%${q.replace(/[\\%_]/g, '\\$&')}%` });
     }
 
@@ -103,6 +106,52 @@ export class GoalsService {
     return {
       items: await this.cards(rows.slice(0, limit), projects),
       next: rows.length > limit ? String(offset + limit) : null,
+    };
+  }
+
+  /** Every project the person can read, and since when it is on goals. */
+  async projectStates(userId: string) {
+    const imported: { id: string }[] = await this.dataSource.query(
+      'SELECT DISTINCT project_id AS id FROM goal_imports WHERE undone_at IS NULL',
+    );
+    return (await this.access.listAccessibleProjects(userId)).map((project) => ({
+      projectId: project.id,
+      organizationId: project.organizationId,
+      name: project.name,
+      acronym: project.acronym,
+      color: project.color ?? null,
+      goalsSince: project.goalsSince,
+      broughtOver: imported.some((row) => row.id === project.id),
+    }));
+  }
+
+  /** Where an old card address (id or number) leads: a job leads to its goal. */
+  async address(userId: string, card: string) {
+    const repository = this.dataSource.getRepository(Task);
+    const number = parseTaskDisplayId(card);
+    let task: Task | null = null;
+    if (number) {
+      const owner = await this.projects.findByAcronym(number.acronym);
+      if (owner) task = await repository.findOneBy({ projectId: owner.id, taskNumber: number.taskNumber });
+    } else if (isUUID(card)) {
+      task = await repository.findOneBy({ id: card });
+    }
+    if (!task) throw appError('TASK_NOT_FOUND');
+    const project = await this.access.assertProjectAccess(userId, task.projectId);
+    let goal = task;
+    for (let depth = 0; goal.parentTaskId && depth < 10; depth += 1) {
+      const parent = await repository.findOneBy({ id: goal.parentTaskId, projectId: project.id });
+      if (!parent) break;
+      goal = parent;
+    }
+    return {
+      taskId: task.id,
+      displayId: formatTaskDisplayId(project.acronym, task.taskNumber),
+      organizationId: project.organizationId,
+      projectId: project.id,
+      goalsSince: project.goalsSince,
+      goalDisplayId: formatTaskDisplayId(project.acronym, goal.taskNumber),
+      jobId: goal.id === task.id ? null : task.id,
     };
   }
 
@@ -368,6 +417,8 @@ export class GoalsService {
   /** A stage change derives the old status, with the same effects as moving the card. */
   async applyStage(manager: EntityManager, task: Task, stage: GoalStage) {
     if (stage === task.goalStage) return;
+    // A goal reopened after the week comes back to the wall.
+    if (stage !== 'done') task.archivedInCycleId = null;
     const openApprove = await manager.existsBy(GoalNeed, { taskId: task.id, kind: 'approve', state: 'open' });
     const status = statusOfStage(stage, openApprove);
     task.goalStage = stage;

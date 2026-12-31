@@ -15,6 +15,7 @@ import { TasksService } from '../tasks/tasks.service';
 import { GoalLine } from './goal-line.entity';
 import { GoalNeed } from './goal-need.entity';
 import { GoalNote } from './goal-note.entity';
+import { ProjectSystem } from './project-system.entity';
 import { GoalStage, statusOfStage } from './goal-stage.util';
 import type { Goal, NeedKind } from './goal-view.util';
 import { GoalsEventsService } from './goals-events.service';
@@ -29,6 +30,15 @@ type Change = { goal: Task; previous: TaskStatus };
 
 /** A need opened in a transaction, with what to tell after the commit. */
 export type Asked = Change & { need: GoalNeed; created: boolean; notify: boolean };
+
+/** What the plan page of a system shows. */
+const discussGoals = (projectId: string, systemId: string) => ({
+  projectId,
+  systemId,
+  goalStage: 'discuss' as const,
+  parentTaskId: IsNull(),
+  archivedInCycleId: IsNull(),
+});
 
 @Injectable()
 export class NeedsService {
@@ -96,70 +106,145 @@ export class NeedsService {
 
   /** The person's answer: the need, the rule, the goal's stage and the note for the agent, together. */
   async answer(userId: string, needId: string, answer: Answer): Promise<void> {
-    const change = await this.inNeed(userId, needId, async (manager, need, goal) => {
-      if (need.state !== 'open') await this.refuseClosed(manager, need);
-      const { build, ...given } = answer;
-      // "Looks right" counts only for the build the person saw.
-      if (need.kind === 'approve' && need.body.build) {
-        if (!build) throw appError('NEED_INVALID', 'Say which build you looked at.');
-        if (build !== need.body.build) throw this.newBuild(need);
-      }
-      const parsed = parseAnswer(need.kind, need.body, given);
-      if ('error' in parsed) throw appError('NEED_INVALID', parsed.error);
-      const value = parsed.value;
-      const previous = goal.status;
-      const stored: Record<string, unknown> = { ...value };
-      let said = 'Looks right';
-
-      if ('optionId' in value) {
-        const body = need.body as DecideBody;
-        const label = body.options.find((option) => option.id === value.optionId)!.label;
-        said = `${body.question} Answer: ${label}`;
-        await manager.save(manager.create(SystemRule, {
-          projectId: goal.projectId,
-          systemId: goal.systemId,
-          text: body.rule.split('{answer}').join(label),
-          needId: need.id,
-        }));
-      } else if (value.ok) {
-        const lines = await manager.findBy(GoalLine, { taskId: goal.id });
-        if (lines.every((line) => line.done)) await this.moveTo(manager, goal, 'done', false);
-        else await this.moveTo(manager, goal, 'running', false);
-      } else {
-        said = `Not yet: ${value.note}`;
-        if (value.evidenceId) await this.assertEvidence(manager, goal.id, value.evidenceId);
-        const last = await manager.findOne(GoalLine, { where: { taskId: goal.id }, order: { position: 'DESC' } });
-        const line = await manager.save(
-          manager.create(GoalLine, { taskId: goal.id, position: (last?.position ?? -1) + 1, text: said }),
-        );
-        stored.lineId = line.id;
-        const jobs = await manager.find(Task, {
-          where: { parentTaskId: goal.id },
-          order: { createdAt: 'ASC', taskNumber: 'ASC' },
-        });
-        const job = jobs[jobs.length - 1];
-        if (job) {
-          stored.jobId = job.id;
-          await this.setJob(manager, job.id, 'ready');
-        }
-        await this.moveTo(manager, goal, 'running', false);
-      }
-
-      await manager.save(manager.create(GoalNote, {
-        taskId: goal.id,
-        kind: 'reply',
-        body: {
-          needId: need.id,
-          text: said,
-          ...('evidenceId' in value && { evidenceId: value.evidenceId }),
-        },
-      }));
-      Object.assign(need, { state: 'answered', answer: stored, answeredById: userId, answeredAt: new Date() });
-      await manager.save(need);
-      return { goal, previous };
-    });
+    const change = await this.inNeed(userId, needId, (manager, need, goal) =>
+      this.answerIn(manager, userId, need, goal, answer));
     await this.after(userId, change);
     this.emit(change.goal, needId, 'answered');
+  }
+
+  /** Every open question of the system's goals in Discuss gets its recommendation, all or none. */
+  async answerAll(userId: string, projectId: string, systemId: string): Promise<string[]> {
+    await this.assertSystem(userId, projectId, systemId);
+    const answered = await this.dataSource.transaction(async (manager) => {
+      // Locked in one order, so two of these cannot wait for each other.
+      const goals = await manager.find(Task, {
+        where: discussGoals(projectId, systemId),
+        order: { id: 'ASC' },
+        lock: { mode: 'pessimistic_write' },
+      });
+      const done: { goal: Task; needId: string }[] = [];
+      for (const goal of goals) {
+        const open = await manager.findBy(GoalNeed, { taskId: goal.id, kind: 'decide', state: 'open' });
+        for (const need of open) {
+          // A decide answer leaves the old status alone, so there is nothing to do after the commit.
+          await this.answerIn(manager, userId, need, goal, { optionId: (need.body as DecideBody).recommended });
+          done.push({ goal, needId: need.id });
+        }
+      }
+      return done;
+    });
+    for (const { goal, needId } of answered) this.emit(goal, needId, 'answered');
+    return answered.map((row) => row.needId);
+  }
+
+  /** The answers in words, readable by an AI that has no connection to Arc Todo. */
+  async planText(userId: string, projectId: string, systemId: string): Promise<string> {
+    const system = await this.assertSystem(userId, projectId, systemId);
+    const manager = this.dataSource.manager;
+    const { name, acronym } = await manager.findOneByOrFail(Project, { id: projectId });
+    const goals = await manager.find(Task, {
+      where: discussGoals(projectId, systemId),
+      order: { taskNumber: 'ASC' },
+    });
+    const features = await manager.findBy(ProjectSystem, { parentId: systemId });
+    // The shared part first, as on the page.
+    const rank = (goal: Task) => {
+      const feature = features.find((row) => row.id === goal.featureId);
+      return feature ? (feature.shared ? 0 : 1) : 2;
+    };
+    const out = [`My plan for ${system.name} (${name}).`];
+    for (const goal of goals.sort((a, b) => rank(a) - rank(b))) {
+      const needs = (await manager.find(GoalNeed, {
+        where: { taskId: goal.id, kind: 'decide' },
+        order: { createdAt: 'ASC' },
+      })).filter((need) => need.state !== 'withdrawn');
+      const feature = features.find((row) => row.id === goal.featureId);
+      const title = `${formatTaskDisplayId(acronym, goal.taskNumber).slice(1)} ${goal.title}`;
+      out.push('', feature && feature.name !== goal.title ? `${feature.name}: ${title}` : title);
+      if (!needs.length) out.push('- No questions yet');
+      for (const need of needs) {
+        const body = need.body as DecideBody;
+        const chosen = body.options.find((option) => option.id === need.answer?.optionId);
+        out.push(`- ${body.question} ${need.state === 'answered' && chosen ? chosen.label : 'Not decided yet'}`);
+      }
+    }
+    const rules = await manager.find(SystemRule, {
+      where: { projectId, systemId, active: true },
+      order: { createdAt: 'ASC' },
+    });
+    if (rules.length) out.push('', `Rules of ${system.name}:`, ...rules.map((rule) => `- ${rule.text}`));
+    out.push('', `/goal Every feature of ${system.name} has a finish line, jobs and what it waits for. ` +
+      'Use these answers and rules and do not ask them again.');
+    return out.join('\n');
+  }
+
+  private async answerIn(
+    manager: EntityManager,
+    userId: string,
+    need: GoalNeed,
+    goal: Task,
+    answer: Answer,
+  ): Promise<Change> {
+    if (need.state !== 'open') await this.refuseClosed(manager, need);
+    const { build, ...given } = answer;
+    // "Looks right" counts only for the build the person saw.
+    if (need.kind === 'approve' && need.body.build) {
+      if (!build) throw appError('NEED_INVALID', 'Say which build you looked at.');
+      if (build !== need.body.build) throw this.newBuild(need);
+    }
+    const parsed = parseAnswer(need.kind, need.body, given);
+    if ('error' in parsed) throw appError('NEED_INVALID', parsed.error);
+    const value = parsed.value;
+    const previous = goal.status;
+    const stored: Record<string, unknown> = { ...value };
+    let said = 'Looks right';
+
+    if ('optionId' in value) {
+      const body = need.body as DecideBody;
+      const label = body.options.find((option) => option.id === value.optionId)!.label;
+      said = `${body.question} Answer: ${label}`;
+      await manager.save(manager.create(SystemRule, {
+        projectId: goal.projectId,
+        systemId: goal.systemId,
+        text: body.rule.split('{answer}').join(label),
+        needId: need.id,
+      }));
+    } else if (value.ok) {
+      const lines = await manager.findBy(GoalLine, { taskId: goal.id });
+      if (lines.every((line) => line.done)) await this.moveTo(manager, goal, 'done', false);
+      else await this.moveTo(manager, goal, 'running', false);
+    } else {
+      said = `Not yet: ${value.note}`;
+      if (value.evidenceId) await this.assertEvidence(manager, goal.id, value.evidenceId);
+      const last = await manager.findOne(GoalLine, { where: { taskId: goal.id }, order: { position: 'DESC' } });
+      const line = await manager.save(
+        manager.create(GoalLine, { taskId: goal.id, position: (last?.position ?? -1) + 1, text: said }),
+      );
+      stored.lineId = line.id;
+      const jobs = await manager.find(Task, {
+        where: { parentTaskId: goal.id },
+        order: { createdAt: 'ASC', taskNumber: 'ASC' },
+      });
+      const job = jobs[jobs.length - 1];
+      if (job) {
+        stored.jobId = job.id;
+        await this.setJob(manager, job.id, 'ready');
+      }
+      await this.moveTo(manager, goal, 'running', false);
+    }
+
+    await manager.save(manager.create(GoalNote, {
+      taskId: goal.id,
+      kind: 'reply',
+      body: {
+        needId: need.id,
+        text: said,
+        ...('evidenceId' in value && { evidenceId: value.evidenceId }),
+      },
+    }));
+    Object.assign(need, { state: 'answered', answer: stored, answeredById: userId, answeredAt: new Date() });
+    await manager.save(need);
+    return { goal, previous };
   }
 
   /** Takes the answer back, as long as no agent has read it. */
@@ -318,6 +403,14 @@ export class NeedsService {
   private emit(goal: Task, needId: string, state: GoalNeed['state']) {
     this.events.goal(goal.projectId, goal.id);
     this.events.need(goal.projectId, { goalId: goal.id, needId, state });
+  }
+
+  private async assertSystem(userId: string, projectId: string, systemId: string): Promise<ProjectSystem> {
+    await this.access.assertProjectAccess(userId, projectId);
+    const system = await this.dataSource.getRepository(ProjectSystem)
+      .findOneBy({ id: systemId, projectId, parentId: IsNull() });
+    if (!system) throw appError('GOAL_SYSTEM_OTHER_PROJECT');
+    return system;
   }
 
   private newBuild(need: GoalNeed) {

@@ -10,6 +10,7 @@ import { BacklogService } from './backlog.service';
 import { GoalBacklogController } from './goal-backlog.controller';
 import { GoalBatchesController } from './goal-batches.controller';
 import { GoalBatchesService } from './goal-batches.service';
+import { GoalPlanController } from './goal-plan.controller';
 import { GoalJobsController } from './goal-jobs.controller';
 import { GoalJobsService } from './goal-jobs.service';
 import { GoalLinksController } from './goal-links.controller';
@@ -33,7 +34,7 @@ import { NeedsService } from './needs.service';
     GoalLinksController,
     GoalsController,
     GoalsGlobalController,
-    NeedsController,
+    NeedsController, GoalPlanController,
   ],
   providers: [
     GoalsService,

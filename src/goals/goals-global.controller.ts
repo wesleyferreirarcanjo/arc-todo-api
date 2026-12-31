@@ -1,7 +1,7 @@
 import { Controller, Get, Query, Req, UseGuards } from '@nestjs/common';
 import { Request } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import { ListGoalsQueryDto } from './dto/goal.dto';
+import { AddressQueryDto, ListGoalsQueryDto } from './dto/goal.dto';
 import { GoalsService } from './goals.service';
 
 interface AuthRequest extends Request {
@@ -16,6 +16,16 @@ export class GoalsGlobalController {
   @Get()
   list(@Query() query: ListGoalsQueryDto, @Req() req: AuthRequest) {
     return this.goals.list(req.user.id, query);
+  }
+
+  @Get('projects')
+  projects(@Req() req: AuthRequest) {
+    return this.goals.projectStates(req.user.id);
+  }
+
+  @Get('address')
+  address(@Query() query: AddressQueryDto, @Req() req: AuthRequest) {
+    return this.goals.address(req.user.id, query.card);
   }
 
   @Get('summary')
