@@ -41,8 +41,8 @@ export class NameSessionsController {
   constructor(private readonly nameSessionsService: NameSessionsService) {}
 
   @Get()
-  findAll() {
-    return this.nameSessionsService.findAll();
+  findAll(@Req() req: AuthRequest) {
+    return this.nameSessionsService.findAll(req.user.id);
   }
 
   @Post()

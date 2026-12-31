@@ -71,6 +71,7 @@ import { NameOrganicService } from './name-organic.service';
 import {
   existingAutocomplete,
   withoutWaveHandles,
+  isKeptByUser,
 } from './name-organic.util';
 import {
   collectOtherRaterIds,
@@ -93,6 +94,8 @@ export type ProjectNameSessionSummary = {
   participationMode: 'solo' | 'team';
   recommendedName: string | null;
   candidateCount: number;
+  mine: boolean;
+  keptCount: number;
   createdAt: Date;
   updatedAt: Date;
 };
@@ -142,7 +145,7 @@ export class NameSessionsService {
     return match?.name ?? null;
   }
 
-  async findAll(): Promise<ProjectNameSessionSummary[]> {
+  async findAll(userId: string): Promise<ProjectNameSessionSummary[]> {
     const rows = await this.sessionRepository.find({
       select: [
         'id',
@@ -152,6 +155,7 @@ export class NameSessionsService {
         'feedbackRounds',
         'candidates',
         'recommendedCandidateId',
+        'createdById',
         'createdAt',
         'updatedAt',
       ],
@@ -167,6 +171,11 @@ export class NameSessionsService {
       ),
       recommendedName: this.recommendedName(row),
       candidateCount: this.asCandidates(row.candidates).length,
+      mine: row.createdById === userId,
+      keptCount: this.asCandidates(row.candidates).filter(
+        (candidate) =>
+          asUserRatings(candidate.userRatings)[userId]?.favorited === true,
+      ).length,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
     }));
@@ -346,7 +355,9 @@ export class NameSessionsService {
           googleQueryUrl: googleQueryUrl(name),
         });
         return this.exposeCandidate(
-          withoutWaveHandles(session.shortlistIds, candidate),
+          isKeptByUser(session.shortlistIds, candidate, userId)
+            ? candidate
+            : withoutWaveHandles(session.shortlistIds, candidate),
           userId,
         );
       },
@@ -393,7 +404,9 @@ export class NameSessionsService {
         return {
           candidates: candidates.map((candidate) =>
             this.exposeCandidate(
-              withoutWaveHandles(session.shortlistIds, candidate),
+              isKeptByUser(session.shortlistIds, candidate, userId)
+                ? candidate
+                : withoutWaveHandles(session.shortlistIds, candidate),
               userId,
             ),
           ),
@@ -484,10 +497,7 @@ export class NameSessionsService {
     if (!existing) {
       throw appError('NAME_CANDIDATE_NOT_FOUND');
     }
-    const shortlistIds = Array.isArray(session.shortlistIds)
-      ? session.shortlistIds
-      : [];
-    if (!shortlistIds.includes(existing.id)) {
+    if (!isKeptByUser(session.shortlistIds, existing, userId)) {
       throw appError('NAME_HANDLES_NOT_KEPT');
     }
     const handleChecks = await this.nameOrganicService.probeHandles(
@@ -503,10 +513,7 @@ export class NameSessionsService {
         if (!target) {
           throw appError('NAME_CANDIDATE_NOT_FOUND');
         }
-        const lockedShortlist = Array.isArray(session.shortlistIds)
-          ? session.shortlistIds
-          : [];
-        if (!lockedShortlist.includes(target.id)) {
+        if (!isKeptByUser(session.shortlistIds, target, userId)) {
           throw appError('NAME_HANDLES_NOT_KEPT');
         }
         target.handleChecks = handleChecks;

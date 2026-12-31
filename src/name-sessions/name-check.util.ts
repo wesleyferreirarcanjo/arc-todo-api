@@ -1,6 +1,17 @@
 export const NAME_TLDS = ['com', 'com.br', 'app', 'dev', 'io', 'xyz'] as const;
 export type NameTld = (typeof NAME_TLDS)[number];
 
+// Registry RDAP bases. .com, .br, .app, .dev and .xyz are in https://data.iana.org/rdap/dns.json; .io is not listed there.
+const RDAP_BASES: Record<NameTld, string> = {
+  com: 'https://rdap.verisign.com/com/v1/',
+  'com.br': 'https://rdap.registro.br/',
+  app: 'https://pubapi.registry.google/rdap/',
+  dev: 'https://pubapi.registry.google/rdap/',
+  io: 'https://rdap.identitydigital.services/rdap/',
+  xyz: 'https://rdap.centralnic.com/xyz/',
+};
+export const rdapUrl = (host: string, tld: NameTld) => `${RDAP_BASES[tld]}domain/${host}`;
+
 export type Availability = 'available' | 'taken' | 'unknown';
 export type IncumbencyGrade =
   | 'dormant'
@@ -234,6 +245,13 @@ if (require.main === module) {
       NAME_TLDS[0] === 'com' &&
         NAME_TLDS.includes('com.br') &&
         NAME_TLDS.length === 6,
+    ],
+    [
+      'rdap direct registry',
+      rdapUrl('cobrito.com.br', 'com.br') ===
+        'https://rdap.registro.br/domain/cobrito.com.br' &&
+        rdapUrl('cobrito.io', 'io') ===
+          'https://rdap.identitydigital.services/rdap/domain/cobrito.io',
     ],
     [
       'taken endings',

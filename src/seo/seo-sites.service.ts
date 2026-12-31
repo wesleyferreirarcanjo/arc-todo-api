@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { appError } from '../errors/app-errors';
+import { ProjectAccessService } from '../projects/project-access.service';
 import { ProjectsService } from '../projects/projects.service';
 import { CreateSeoSiteDto } from './dto/create-seo-site.dto';
 import { SeoKeywordsDto } from './dto/seo-keywords.dto';
@@ -32,7 +33,29 @@ export class SeoSitesService {
     private readonly projectsService: ProjectsService,
     private readonly auditService: SeoAuditService,
     private readonly gscService: SeoGscService,
+    private readonly projectAccess: ProjectAccessService,
   ) {}
+
+  async findAllAccessible(userId: string) {
+    const projects = await this.projectAccess.listAccessibleProjects(userId);
+    if (!projects.length) return [];
+    const byId = new Map(projects.map((project) => [project.id, project]));
+    const sites = await this.sitesRepository
+      .createQueryBuilder('site')
+      .addSelect('site.gscRefreshToken')
+      .where('site.projectId IN (:...ids)', { ids: [...byId.keys()] })
+      .orderBy('site.createdAt', 'DESC')
+      .getMany();
+    return sites.map((site) => {
+      const project = byId.get(site.projectId)!;
+      return {
+        ...this.toView(site),
+        organizationId: project.organizationId,
+        organizationName: project.organization.name,
+        projectName: project.name,
+      };
+    });
+  }
 
   async findAll(
     userId: string,

@@ -1,4 +1,5 @@
 import { normalizeNameKey, slugifyName } from './name-check.util';
+import { asUserRatings } from './name-user-rating.util';
 
 export type AutocompleteStatus = 'established' | 'no_hit' | 'unknown';
 export type OrganicStatus = 'crowded' | 'quiet' | 'unknown';
@@ -153,6 +154,18 @@ export function withoutWaveHandles<T extends { id: string }>(
     return candidate;
   }
   return { ...candidate, handleChecks: [] } as T;
+}
+
+/** Team finalist, or the caller's own heart. */
+export function isKeptByUser(
+  shortlistIds: string[] | undefined,
+  candidate: { id: string; userRatings?: unknown },
+  userId: string,
+): boolean {
+  return (
+    (Array.isArray(shortlistIds) && shortlistIds.includes(candidate.id)) ||
+    asUserRatings(candidate.userRatings)[userId]?.favorited === true
+  );
 }
 
 export function handleSlug(name: string): string {
@@ -330,6 +343,23 @@ if (require.main === module) {
           handleChecks: [{ platform: 'x' }],
         }).handleChecks.length === 1,
     ],
+    [
+      "another user's heart is not kept",
+      isKeptByUser(
+        [],
+        { id: 'n', userRatings: { other: { favorited: true } } },
+        'me',
+      ) === false,
+    ],
+    [
+      'own heart is kept',
+      isKeptByUser(
+        [],
+        { id: 'n', userRatings: { me: { favorited: true } } },
+        'me',
+      ) === true,
+    ],
+    ['team finalist is kept', isKeptByUser(['n'], { id: 'n' }, 'me') === true],
     [
       'no clear/available organic status',
       !(['clear', 'available'] as string[]).includes(

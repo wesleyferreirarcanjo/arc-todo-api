@@ -3,8 +3,10 @@ import { promises as dns } from 'dns';
 import {
   Availability,
   NAME_TLDS,
+  NameTld,
   combineAvailability,
   dnsErrorToAvailability,
+  rdapUrl,
   slugifyName,
 } from './name-check.util';
 
@@ -27,23 +29,23 @@ export class NameCheckService {
     if (!slug) {
       return [];
     }
-    const results: DomainCheck[] = [];
-    for (const tld of NAME_TLDS) {
-      const host = `${slug}.${tld}`;
-      const [dnsStatus, rdapStatus] = await Promise.all([
-        this.lookupDns(host),
-        this.lookupRdap(host),
-      ]);
-      results.push({
-        host,
-        tld,
-        dnsStatus,
-        rdapStatus,
-        availability: combineAvailability(dnsStatus, rdapStatus),
-        checkedAt: new Date().toISOString(),
-      });
-    }
-    return results;
+    return Promise.all(
+      NAME_TLDS.map(async (tld) => {
+        const host = `${slug}.${tld}`;
+        const dnsStatus = await this.lookupDns(host);
+        // A DNS hit already means taken, so spare the registry that request.
+        const rdapStatus =
+          dnsStatus === 'taken' ? 'unknown' : await this.lookupRdap(host, tld);
+        return {
+          host,
+          tld,
+          dnsStatus,
+          rdapStatus,
+          availability: combineAvailability(dnsStatus, rdapStatus),
+          checkedAt: new Date().toISOString(),
+        };
+      }),
+    );
   }
 
   private async lookupDns(host: string): Promise<Availability> {
@@ -66,11 +68,11 @@ export class NameCheckService {
     return 'unknown';
   }
 
-  private async lookupRdap(host: string): Promise<Availability> {
+  private async lookupRdap(host: string, tld: NameTld): Promise<Availability> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), RDAP_TIMEOUT_MS);
     try {
-      const response = await fetch(`https://rdap.org/domain/${host}`, {
+      const response = await fetch(rdapUrl(host, tld), {
         method: 'GET',
         signal: controller.signal,
         headers: { 'User-Agent': USER_AGENT, Accept: 'application/rdap+json, application/json' },

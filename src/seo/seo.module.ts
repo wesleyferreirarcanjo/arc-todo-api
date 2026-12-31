@@ -11,6 +11,7 @@ import { SeoAuditService } from './seo-audit.service';
 import { SeoCrawlService } from './seo-crawl.service';
 import { SeoGscCallbackController } from './seo-gsc-callback.controller';
 import { SeoGscService } from './seo-gsc.service';
+import { SeoHubController } from './seo-hub.controller';
 import { SeoLighthouseService } from './seo-lighthouse.service';
 import { SeoSetting } from './seo-setting.entity';
 import { SeoSettingsController } from './seo-settings.controller';
@@ -33,6 +34,7 @@ import { SeoSitesService } from './seo-sites.service';
   ],
   controllers: [
     SeoSitesController,
+    SeoHubController,
     SeoSettingsController,
     SeoGscCallbackController,
   ],
