@@ -8,4 +8,5 @@ export enum UserActivityAction {
   MEMBER_REMOVED = 'member.removed',
   MEMBER_ROLE_CHANGED = 'member.role_changed',
   USER_CREATED = 'user.created',
+  TEST_LOGIN_READ = 'test_login.read',
 }

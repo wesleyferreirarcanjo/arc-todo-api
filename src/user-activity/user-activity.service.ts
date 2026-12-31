@@ -45,7 +45,8 @@ export class UserActivityService {
     });
   }
 
-  private async persist(input: RecordUserActivityInput): Promise<void> {
+  /** Awaited form, for audit rows that must exist before the answer is given. */
+  async persist(input: RecordUserActivityInput): Promise<void> {
     const entry = this.activityRepository.create({
       organizationId: input.organizationId,
       actorUserId: input.actorUserId,

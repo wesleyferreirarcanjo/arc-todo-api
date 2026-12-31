@@ -10,6 +10,10 @@ export class UpdateProjectQaInfoDto {
   users?: unknown[];
 
   @IsOptional()
+  @IsArray()
+  fakes?: unknown[];
+
+  @IsOptional()
   @IsString()
   notes?: string | null;
 }

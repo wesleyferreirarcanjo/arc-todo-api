@@ -521,6 +521,32 @@ export const APP_ERRORS = {
     message:
       'QA info could not be saved. Check environment names and URLs, and give each test user a label.',
   },
+  QA_LOGIN_KEY_MISSING: {
+    code: 'ERR-ARC-QA-06',
+    status: HttpStatus.SERVICE_UNAVAILABLE,
+    message:
+      'Saved passwords are not set up on this server. An administrator has to set TEST_LOGIN_KEY.',
+  },
+  QA_LOGIN_NOT_TEST: {
+    code: 'ERR-ARC-QA-07',
+    status: HttpStatus.BAD_REQUEST,
+    message: 'Only test addresses keep a password.',
+  },
+  QA_LOGIN_INVALID: {
+    code: 'ERR-ARC-QA-08',
+    status: HttpStatus.BAD_REQUEST,
+    message: 'A test login needs a label, a user and a password.',
+  },
+  QA_LOGIN_NOT_FOUND: {
+    code: 'ERR-ARC-QA-09',
+    status: HttpStatus.NOT_FOUND,
+    message: 'That test login is no longer saved. Reload the page.',
+  },
+  QA_LOGIN_UNREADABLE: {
+    code: 'ERR-ARC-QA-10',
+    status: HttpStatus.CONFLICT,
+    message: 'That saved password cannot be opened. Save it again.',
+  },
   QA_QUEUE_PROJECT_CONFLICT: {
     code: 'ERR-ARC-QA-03',
     status: HttpStatus.CONFLICT,

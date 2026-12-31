@@ -2,6 +2,15 @@ export type QaEnvironment = {
   name: string;
   url: string;
   notes?: string;
+  /** Only `test` addresses may keep a password. Stored items without it read as `live`. */
+  kind: 'test' | 'live';
+};
+
+export type QaFake = {
+  service: string;
+  url: string;
+  covers: string;
+  resetUrl?: string;
 };
 
 export type QaUser = {
@@ -14,6 +23,7 @@ export type QaUser = {
 export type QaProfilePayload = {
   environments: QaEnvironment[];
   users: QaUser[];
+  fakes: QaFake[];
   notes: string | null;
 };
 
@@ -22,6 +32,7 @@ export type EmptyQaProfile = {
   projectId: string;
   environments: [];
   users: [];
+  fakes: [];
   notes: null;
   updatedById: null;
   createdAt: null;
@@ -36,6 +47,7 @@ export function emptyQaProfile(projectId: string): EmptyQaProfile {
     projectId,
     environments: [],
     users: [],
+    fakes: [],
     notes: null,
     updatedById: null,
     createdAt: null,
@@ -61,8 +73,16 @@ function optionalText(value: unknown): string | undefined {
   return trimmed ? trimmed : undefined;
 }
 
+export function withEnvironmentKind(environments: QaEnvironment[]): QaEnvironment[] {
+  return environments.map((item) => ({
+    ...item,
+    kind: item.kind === 'test' ? 'test' : 'live',
+  }));
+}
+
 function normalizeEnvironments(
   value: unknown,
+  previous: QaEnvironment[],
 ): { ok: true; value: QaEnvironment[] } | { ok: false; error: QaNormalizeError } {
   if (!Array.isArray(value)) {
     return { ok: false, error: 'QA_INVALID_PROFILE' };
@@ -86,7 +106,18 @@ function normalizeEnvironments(
     if (!isHttpUrl(url)) {
       return { ok: false, error: 'QA_INVALID_URL' };
     }
-    const environment: QaEnvironment = { name, url };
+    if (rec.kind != null && rec.kind !== 'test' && rec.kind !== 'live') {
+      return { ok: false, error: 'QA_INVALID_PROFILE' };
+    }
+    // A writer that omits `kind` keeps it only while name and address are unchanged.
+    const kind =
+      rec.kind ??
+      previous.find((old) => old.name === name && old.url === url)?.kind;
+    const environment: QaEnvironment = {
+      name,
+      url,
+      kind: kind === 'test' ? 'test' : 'live',
+    };
     if (notes) {
       environment.notes = notes;
     }
@@ -134,20 +165,67 @@ function normalizeUsers(
   return { ok: true, value: users };
 }
 
-export function normalizeQaProfile(input: {
-  environments?: unknown;
-  users?: unknown;
-  notes?: unknown;
-}):
+function normalizeFakes(
+  value: unknown,
+): { ok: true; value: QaFake[] } | { ok: false; error: QaNormalizeError } {
+  if (!Array.isArray(value)) {
+    return { ok: false, error: 'QA_INVALID_PROFILE' };
+  }
+
+  const fakes: QaFake[] = [];
+  for (const item of value) {
+    if (item == null || typeof item !== 'object' || Array.isArray(item)) {
+      return { ok: false, error: 'QA_INVALID_PROFILE' };
+    }
+    const rec = item as Record<string, unknown>;
+    const service = asTrimmed(rec.service);
+    const url = asTrimmed(rec.url);
+    const covers = asTrimmed(rec.covers);
+    const resetUrl = optionalText(rec.resetUrl);
+    if (!service && !url && !covers && !resetUrl) {
+      continue;
+    }
+    if (!service) {
+      return { ok: false, error: 'QA_INVALID_PROFILE' };
+    }
+    if (!isHttpUrl(url) || (resetUrl && !isHttpUrl(resetUrl))) {
+      return { ok: false, error: 'QA_INVALID_URL' };
+    }
+    const fake: QaFake = { service, url, covers };
+    if (resetUrl) {
+      fake.resetUrl = resetUrl;
+    }
+    fakes.push(fake);
+  }
+  return { ok: true, value: fakes };
+}
+
+export function normalizeQaProfile(
+  input: {
+    environments?: unknown;
+    users?: unknown;
+    fakes?: unknown;
+    notes?: unknown;
+  },
+  previousEnvironments: QaEnvironment[] = [],
+):
   | { ok: true; value: QaProfilePayload }
   | { ok: false; error: QaNormalizeError } {
-  const environmentsResult = normalizeEnvironments(input.environments ?? []);
+  const environmentsResult = normalizeEnvironments(
+    input.environments ?? [],
+    previousEnvironments,
+  );
   if (!environmentsResult.ok) {
     return environmentsResult;
   }
   const usersResult = normalizeUsers(input.users ?? []);
   if (!usersResult.ok) {
     return usersResult;
+  }
+
+  const fakesResult = normalizeFakes(input.fakes ?? []);
+  if (!fakesResult.ok) {
+    return fakesResult;
   }
 
   let notes: string | null = null;
@@ -164,6 +242,7 @@ export function normalizeQaProfile(input: {
     value: {
       environments: environmentsResult.value,
       users: usersResult.value,
+      fakes: fakesResult.value,
       notes,
     },
   };
@@ -192,12 +271,35 @@ if (require.main === module) {
   const unnamed = normalizeQaProfile({
     environments: [{ name: '', url: 'https://example.com' }],
   });
+  const kept = normalizeQaProfile(
+    {
+      environments: [
+        { name: 'A', url: 'https://a.test' },
+        { name: 'B', url: 'https://b-new.test' },
+        { name: 'C', url: 'https://c.test', kind: 'live' },
+        { name: 'D', url: 'https://d.test' },
+      ],
+      fakes: [{ service: 'mail', url: 'http://localhost:1', covers: 'send' }],
+    },
+    ['A', 'B', 'C'].map((name) => ({
+      name,
+      url: `https://${name.toLowerCase()}.test`,
+      kind: 'test' as const,
+    })),
+  );
   const passwordDropped =
     good.ok &&
     !('password' in (good.value.users[0] as Record<string, unknown>)) &&
     good.value.users[0].howToSignIn === 'Google';
 
   const checks: Array<[string, boolean]> = [
+    [
+      'kind defaults to live',
+      kept.ok &&
+        kept.value.environments.map((e) => e.kind).join() ===
+          'test,live,live,live',
+    ],
+    ['fake kept', kept.ok && kept.value.fakes[0].covers === 'send'],
     ['https ok', isHttpUrl('https://example.com')],
     ['http ok', isHttpUrl('http://localhost:5173')],
     ['reject junk', !isHttpUrl('nao-e-um-site')],

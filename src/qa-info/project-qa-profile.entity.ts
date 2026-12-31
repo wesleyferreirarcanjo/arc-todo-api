@@ -10,7 +10,7 @@ import {
 } from 'typeorm';
 import { Project } from '../projects/project.entity';
 import { User } from '../users/user.entity';
-import type { QaEnvironment, QaUser } from './qa-info.util';
+import type { QaEnvironment, QaFake, QaUser } from './qa-info.util';
 
 @Entity('project_qa_profiles')
 @Unique(['projectId'])
@@ -26,6 +26,9 @@ export class ProjectQaProfile {
 
   @Column({ type: 'jsonb', default: () => "'[]'" })
   users: QaUser[];
+
+  @Column({ type: 'jsonb', default: () => "'[]'" })
+  fakes: QaFake[];
 
   @Column({ type: 'text', nullable: true })
   notes: string | null;

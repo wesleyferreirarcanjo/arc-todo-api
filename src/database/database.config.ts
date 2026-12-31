@@ -12,6 +12,7 @@ import { ProjectDiagram } from '../diagrams/project-diagram.entity';
 import { RunEvent } from '../qa-runs/run-event.entity';
 import { FixtureLedger } from '../qa-runs/fixture-ledger.entity';
 import { ProjectQaProfile } from '../qa-info/project-qa-profile.entity';
+import { TestLogin } from '../qa-info/test-login.entity';
 import { ProjectWireframe } from '../wireframes/project-wireframe.entity';
 import { ProjectDesign } from '../design/project-design.entity';
 import { ProjectDesignAsset } from '../design/project-design-asset.entity';
@@ -91,6 +92,7 @@ export const entities = [
   RunEvent,
   FixtureLedger,
   ProjectQaProfile,
+  TestLogin,
   ProjectWireframe,
   ProjectDesign,
   ProjectDesignPage,
