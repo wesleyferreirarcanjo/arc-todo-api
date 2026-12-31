@@ -51,6 +51,11 @@ export class SaveGoalDto {
   @IsString()
   objective?: string;
 
+  /** Sent by the MCP server for a goal an agent creates. Read on create only. */
+  @Given()
+  @IsIn(['person', 'ai'])
+  addedBy?: 'person' | 'ai';
+
   @Given()
   @IsIn(KINDS)
   kind?: 'goal' | 'bug';
