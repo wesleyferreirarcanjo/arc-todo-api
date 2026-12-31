@@ -13,6 +13,10 @@ export class UpdatePushPreferencesDto {
   @IsBoolean()
   notifyDueToday?: boolean;
 
+  @IsOptional()
+  @IsBoolean()
+  notifyNeedsYou?: boolean;
+
   /** Explicit opt-in / opt-out. When true, sets optedInAt if missing. When false, clears optedInAt. */
   @IsOptional()
   @IsBoolean()

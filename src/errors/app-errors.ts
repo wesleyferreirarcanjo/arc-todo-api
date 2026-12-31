@@ -260,6 +260,37 @@ export const APP_ERRORS = {
     message: 'Save at most 50 goals at once.',
   },
 
+  NEED_NOT_FOUND: {
+    code: 'ERR-ARC-NEED-01',
+    status: HttpStatus.NOT_FOUND,
+    message: 'We couldn’t find that question.',
+  },
+  NEED_INVALID: {
+    code: 'ERR-ARC-NEED-02',
+    status: HttpStatus.BAD_REQUEST,
+    message: 'That question or answer is not complete.',
+  },
+  NEED_NEW_BUILD: {
+    code: 'ERR-ARC-NEED-03',
+    status: HttpStatus.CONFLICT,
+    message: 'The screen changed. Look again.',
+  },
+  NEED_CLOSED: {
+    code: 'ERR-ARC-NEED-04',
+    status: HttpStatus.CONFLICT,
+    message: 'Someone already answered this question.',
+  },
+  NEED_READ: {
+    code: 'ERR-ARC-NEED-05',
+    status: HttpStatus.CONFLICT,
+    message: 'An agent already works with this answer. Change the rule instead.',
+  },
+  NEED_PERSON_ONLY: {
+    code: 'ERR-ARC-NEED-06',
+    status: HttpStatus.FORBIDDEN,
+    message: 'Only a person can do this, in Arc Todo.',
+  },
+
   META_FIELD_TYPE: {
     code: 'ERR-ARC-META-01',
     status: HttpStatus.BAD_REQUEST,

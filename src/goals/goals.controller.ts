@@ -1,8 +1,10 @@
-import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Patch, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Headers, HttpCode, HttpStatus, Param, ParseUUIDPipe, Patch, Post, Req, UseGuards } from '@nestjs/common';
 import { Request } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CreateSystemDto, GoalJobDto, SaveGoalsDto, UpdateGoalDto, UpdateLineDto, UpdateSystemDto } from './dto/goal.dto';
 import { GoalsService } from './goals.service';
+import { isMcpRequest } from './need.util';
+import { NeedsService } from './needs.service';
 
 interface AuthRequest extends Request {
   user: { id: string; username: string };
@@ -11,7 +13,10 @@ interface AuthRequest extends Request {
 @Controller('organizations/:orgId/projects/:projectId')
 @UseGuards(JwtAuthGuard)
 export class GoalsController {
-  constructor(private readonly goals: GoalsService) {}
+  constructor(
+    private readonly goals: GoalsService,
+    private readonly needs: NeedsService,
+  ) {}
 
   @Post('goals')
   async save(
@@ -24,13 +29,16 @@ export class GoalsController {
   }
 
   @Get('goals/:goalId')
-  findOne(
+  async findOne(
     @Param('orgId') orgId: string,
     @Param('projectId') projectId: string,
     @Param('goalId', ParseUUIDPipe) goalId: string,
     @Req() req: AuthRequest,
+    @Headers() headers: Record<string, string>,
   ) {
-    return this.goals.findOne(req.user.id, orgId, projectId, goalId);
+    const goal = await this.goals.findOne(req.user.id, orgId, projectId, goalId);
+    if (isMcpRequest(headers)) await this.needs.markRead(goal);
+    return goal;
   }
 
   @Patch('goals/:goalId')
