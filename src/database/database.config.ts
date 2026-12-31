@@ -53,6 +53,7 @@ import { ProjectSeoSite } from '../seo/project-seo-site.entity';
 import { SeoSetting } from '../seo/seo-setting.entity';
 import { QaRun } from '../qa-runs/qa-run.entity';
 import { Machine } from '../control/machine.entity';
+import { RefreshJob } from '../skill-library/refresh-job.entity';
 import { MachineConnectSession } from '../control/machine-connect-session.entity';
 import { ControlSession } from '../control/control-session.entity';
 import { ControlToolCall } from '../control/control-tool-call.entity';
@@ -120,6 +121,7 @@ export const entities = [
   SeoSetting,
   QaRun,
   Machine,
+  RefreshJob,
   MachineConnectSession,
   ControlSession,
   ControlToolCall,

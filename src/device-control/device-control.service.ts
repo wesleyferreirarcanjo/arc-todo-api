@@ -51,6 +51,16 @@ export class DeviceControlService {
     });
   }
 
+  refreshInventory(deviceId: string, requestId: string, ownerId: string) {
+    return this.hub('POST', `/v1/devices/${encodeURIComponent(deviceId)}/commands`, {
+      action: 'refresh_skill_inventory',
+      payload: { requestId },
+      requestedBy: ownerId,
+      idempotencyKey: `inventory:${requestId}`,
+      ttlSeconds: 120,
+    });
+  }
+
   async revoke(deviceId: string) {
     await this.devices.revokeBySourceIdIfPresent(deviceId);
     return this.hub('POST', `/v1/devices/${encodeURIComponent(deviceId)}/revoke`, {});
@@ -79,6 +89,7 @@ export class DeviceControlService {
       throw appError('DEVICE_HUB_NOT_CONFIGURED');
     }
     const response = await fetch(`${base}${path}`, {
+      signal: AbortSignal.timeout(8000),
       method,
       headers: {
         Authorization: `Bearer ${token}`,

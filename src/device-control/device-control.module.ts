@@ -8,5 +8,6 @@ import { DeviceControlService } from './device-control.service';
   imports: [ProjectAccessModule, DevicesModule],
   controllers: [DeviceControlController],
   providers: [DeviceControlService],
+  exports: [DeviceControlService],
 })
 export class DeviceControlModule {}
