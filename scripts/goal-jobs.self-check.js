@@ -1,0 +1,249 @@
+// Holding, silence, stop, proof and the stream, against a real database.
+const assert = require('node:assert/strict');
+const { randomUUID: uuid } = require('node:crypto');
+const { plainToInstance } = require('class-transformer');
+const { validate } = require('class-validator');
+const { DataSource } = require('typeorm');
+const { withCluster } = require('./pg-cluster');
+const { entities } = require('../dist/database/database.config');
+const { AgentRunsEventsService } = require('../dist/agent-runs/agent-runs-events.service');
+const { AgentRunsService } = require('../dist/agent-runs/agent-runs.service');
+const { GoalJobs1790902148000 } = require('../dist/migrations/1790902148000-GoalJobs');
+const { ReportJobDto, TakeJobDto } = require('../dist/goals/dto/goal-job.dto');
+const { GoalJobsService } = require('../dist/goals/goal-jobs.service');
+const { GoalsEventsService } = require('../dist/goals/goals-events.service');
+const { GoalsService } = require('../dist/goals/goals.service');
+const { ProjectAccessService } = require('../dist/projects/project-access.service');
+const { ProjectsService } = require('../dist/projects/projects.service');
+const { TasksService } = require('../dist/tasks/tasks.service');
+
+const wait = () => new Promise((resolve) => setTimeout(resolve, 300));
+
+withCluster(async (options) => {
+  const db = await new DataSource({ ...options, entities, synchronize: true, extra: { max: 30 } }).initialize();
+  try {
+    // The migration itself, over the table as it was before it.
+    const migration = new GoalJobs1790902148000();
+    const runner = db.createQueryRunner();
+    await runner.query(`ALTER TABLE agent_runs DROP CONSTRAINT "UQ_agent_runs_user_session_project",
+      DROP state, DROP step, DROP reason, DROP label, DROP job_id, DROP built_goal_ids,
+      ADD CONSTRAINT "UQ_agent_runs_user_session_project" UNIQUE (user_id, mcp_session_id, project_id)`);
+    await migration.up(runner);
+    await migration.down(runner);
+    await migration.up(runner);
+    await runner.release();
+
+    const repo = (name) => db.getRepository(name);
+    const org = await repo('Organization').save({ name: 'Org', slug: 'org' });
+    const user = await repo('User').save({ username: 'wes', passwordHash: 'x' });
+    const stranger = await repo('User').save({ username: 'other', passwordHash: 'x' });
+    const project = await repo('Project').save({ organizationId: org.id, name: 'Arc', acronym: 'arc', nextTaskNumber: 1 });
+    await repo('ProjectMember').save({ userId: user.id, projectId: project.id });
+
+    const access = new ProjectAccessService(repo('User'), repo('ProjectMember'), repo('Project'), repo('Organization'));
+    const projects = new ProjectsService(repo('Project'), access, db, {});
+    const quiet = { record() {}, async notifyUser() {}, async emitTaskIfQueued() {}, async removeTaskFromAllQueues() {} };
+    const tasks = new TasksService(repo('Task'), repo('TaskHistoryEntry'), repo('TaskEvidence'),
+      projects, access, db, {}, quiet, quiet, quiet, quiet, { attach: async () => {} }, { get: () => undefined });
+    const goalsEvents = new GoalsEventsService();
+    const runEvents = new AgentRunsEventsService();
+    const goals = new GoalsService(db, projects, access, tasks, quiet, quiet, goalsEvents);
+    const jobs = new GoalJobsService(db, projects, access, goals, goalsEvents, runEvents);
+    const runs = new AgentRunsService(repo('AgentRun'), repo('Task'), repo('Project'), repo('ProjectDesignPage'),
+      repo('ProjectDesign'), repo('User'), access, projects, db, runEvents, goalsEvents);
+
+    const me = { id: user.id, username: 'wes' };
+    const scope = [org.id, project.id];
+    const save = async (item) => (await goals.save(user.id, ...scope, [item]))[0];
+    const get = (id) => goals.findOne(user.id, ...scope, id);
+    const row = (id) => repo('Task').findOneByOrFail({ id });
+    const run = (id) => repo('AgentRun').findOneByOrFail({ id });
+    const code = (value) => (error) => error.getResponse().code === value;
+    const who = (label, session = 's1') => ({ mcp_session_id: session, agent_name: 'Claude Code', ...(label && { agent_label: label }) });
+    const take = (goal, label, more = {}, session) => jobs.take(me, ...scope, goal.id, { ...who(label, session), ...more });
+    const report = (goal, taken, body) => jobs.report(me, ...scope, goal.id,
+      { job_id: taken.check ? goal.id : taken.job.id, run_id: taken.run_id, state: 'working', ...body });
+    const expire = (id) => db.query(`UPDATE tasks SET held_until = now() - interval '1 second' WHERE id=$1`, [id]);
+    const beat = (more = {}, session = 's1') => runs.heartbeat(user.id, { mcp_session_id: session, agent_name: 'Claude Code', tool: 'x', ...more });
+    const tell = (runId, kind, text) => runs.addMessage(user.id, ...scope, runId, kind, text);
+
+    const seen = [];
+    const hidden = [];
+    const sub = jobs.stream(user.id).subscribe((m) => seen.push(m));
+    const sub2 = jobs.stream(stranger.id).subscribe((m) => hidden.push(m));
+
+    // Twenty agents ask at once for a goal with three jobs.
+    const big = await save({ title: 'Big', stage: 'ready', lines: ['One', 'Two'], jobs: [{ title: 'A' }, { title: 'B' }, { title: 'C' }] });
+    const all = await Promise.all(Array.from({ length: 20 }, (_, i) => take(big, `h${i}`)));
+    const got = all.filter((r) => r.job);
+    assert.equal(got.length, 3);
+    assert.equal(new Set(got.map((r) => r.job.id)).size, 3);
+    assert.equal(new Set(got.map((r) => r.run_id)).size, 3);
+    assert.deepEqual([...new Set(all.filter((r) => !r.job).map((r) => r.none))], ['all_held']);
+    assert.deepEqual([(await row(big.id)).goalStage, (await row(big.id)).status], ['running', 'in_progress']);
+    assert.ok((await get(big.id)).jobs.every((j) => j.runId && j.state === 'working'));
+
+    // Helpers that share a run never share a job, even asking at once.
+    const two = await save({ title: 'Shared', stage: 'ready', jobs: [{ title: 'A' }, { title: 'B' }] });
+    const shared = await Promise.allSettled([take(two, undefined, {}, 's2'), take(two, undefined, {}, 's2')]);
+    assert.deepEqual(shared.map((r) => r.status).sort(), ['fulfilled', 'rejected']);
+    assert.equal(shared.find((r) => r.status === 'rejected').reason.getResponse().code, 'ERR-ARC-JOB-01');
+    const mine = shared.find((r) => r.status === 'fulfilled').value;
+    await assert.rejects(take(big, undefined, {}, 's2'), code('ERR-ARC-JOB-01'));
+    assert.equal((await take(two, undefined, { job_id: mine.job.id }, 's2')).job.id, mine.job.id);
+    // Stuck: the run may move on, and gets the other job.
+    await report(two, mine, { state: 'stuck', reason: 'No key' });
+    const moved = await take(two, undefined, {}, 's2');
+    assert.notEqual(moved.job.id, mine.job.id);
+    assert.equal((await row(mine.job.id)).heldByRunId, null);
+
+    // Silence frees the job; the next agent gets the note and the steps; the old one is refused.
+    const one = await save({ title: 'One', stage: 'ready', jobs: [{ title: 'Send', steps: ['Write', 'Send'] }] });
+    const first = await take(one, 'first');
+    await report(one, first, { step_at: 1, steps: ['Write', 'Send'], note: { done: 'Wrote', next: 'Send it' } });
+    assert.equal((await run(first.run_id)).step, 'Send');
+    assert.equal((await take(one, 'second')).none, 'all_held');
+    await expire(first.job.id);
+    const second = await take(one, 'second');
+    assert.deepEqual([second.job.id, second.job.stepAt, second.job.steps], [first.job.id, 1, ['Write', 'Send']]);
+    assert.equal(second.notes.at(-1).body.next, 'Send it');
+    const snapshot = JSON.stringify([await row(first.job.id), await repo('GoalNote').countBy({ taskId: one.id })]);
+    await assert.rejects(report(one, first, { state: 'done', step_at: 0, note: { done: 'x', next: 'y' } }), code('ERR-ARC-JOB-02'));
+    assert.equal(JSON.stringify([await row(first.job.id), await repo('GoalNote').countBy({ taskId: one.id })]), snapshot);
+
+    // An agent that left no note leaves an automatic one.
+    await expire(second.job.id);
+    const third = await take(one, 'third');
+    assert.match(third.notes.at(-1).body.done, /without a note\. It was at step 2: Send/);
+
+    // A run_id of one goal does nothing on another, and a late agent nobody replaced carries on.
+    await assert.rejects(report(big, third, {}), code('ERR-ARC-GOAL-01'));
+    await expire(third.job.id);
+    await report(one, third, { step: 'Still here' });
+    assert.ok((await row(third.job.id)).heldUntil > new Date());
+
+    // Heartbeat: renews, delivers only to a sole live run, never adds an unlabelled one beside helpers.
+    const solo = await save({ title: 'Solo', stage: 'ready', jobs: [{ title: 'A' }, { title: 'B' }] });
+    const h1 = await take(solo, 'h1', {}, 's3');
+    await db.query(`UPDATE tasks SET held_until = now() + interval '1 second' WHERE id=$1`, [h1.job.id]);
+    await tell(h1.run_id, 'redirect', 'Use blue');
+    const beaten = await beat({ task_id: solo.id }, 's3');
+    assert.deepEqual([beaten.run_id, beaten.messages], [h1.run_id, [{ kind: 'redirect', text: 'Use blue' }]]);
+    assert.ok((await row(h1.job.id)).heldUntil - Date.now() > 500_000);
+    const h2 = await take(solo, 'h2', {}, 's3');
+    await tell(h2.run_id, 'redirect', 'Red');
+    assert.deepEqual(await beat({ task_id: solo.id }, 's3'), { run_id: null, messages: [] });
+    assert.equal(await repo('AgentRun').countBy({ mcpSessionId: 's3' }), 2);
+    const answer = await report(solo, h2, {});
+    assert.deepEqual(answer.messages.map((m) => [m.kind, m.body]), [['redirect', 'Red']]);
+    assert.equal((await report(solo, h2, {})).messages, undefined);
+
+    // Stop by heartbeat: released, stopped, automatic note; the agent's own note is still taken.
+    const halt = await save({ title: 'Halt', stage: 'ready', jobs: [{ title: 'A' }] });
+    const s = await take(halt, undefined, {}, 's4');
+    await tell(s.run_id, 'stop');
+    assert.equal((await beat({ task_id: halt.id }, 's4')).messages[0].kind, 'stop');
+    assert.deepEqual([(await row(halt.id)).stopped, (await row(s.job.id)).heldByRunId, (await row(s.job.id)).status], [true, null, 'todo']);
+    assert.equal((await get(halt.id)).notes.at(-1).body.done, 'Stopped by the person');
+    assert.equal((await take(halt, 'x')).none, 'stopped');
+    await report(halt, s, { state: 'waiting', note: { done: 'Half', next: 'Rest' } });
+    assert.equal((await get(halt.id)).notes.at(-1).body.done, 'Half');
+    assert.equal((await row(s.job.id)).heldByRunId, null);
+    await report(halt, s, { state: 'waiting', note: { done: 'Half', next: 'Rest' } });
+    await goals.carryOn(user.id, ...scope, halt.id);
+    const again = await take(halt, 'x');
+    assert.equal(again.job.id, s.job.id);
+    await assert.rejects(report(halt, s, {}), code('ERR-ARC-JOB-02'));
+    // Stop for an agent that never called again.
+    await tell(again.run_id, 'stop');
+    await expire(again.job.id);
+    assert.equal((await take(halt, 'y')).none, 'stopped');
+    assert.equal((await row(halt.id)).stopped, true);
+    // Stop delivered by a report that carries its note: no automatic one.
+    await goals.carryOn(user.id, ...scope, halt.id);
+    const z = await take(halt, 'z');
+    await tell(z.run_id, 'stop');
+    const before = await repo('GoalNote').countBy({ taskId: halt.id });
+    const stopped = await report(halt, z, { note: { done: 'Mine', next: '' } });
+    assert.equal(stopped.messages[0].kind, 'stop');
+    assert.equal(await repo('GoalNote').countBy({ taskId: halt.id }), before + 1);
+    assert.equal((await row(z.job.id)).heldByRunId, null);
+
+    // Touches and waiting.
+    const touch = await save({ title: 'Touch', stage: 'ready', jobs: [{ title: 'A' }, { title: 'B' }] });
+    await db.query(`UPDATE tasks SET touches='{api}' WHERE parent_task_id=$1`, [touch.id]);
+    await take(touch, 't1');
+    assert.deepEqual(await take(touch, 't2'), { none: 'touches', holder: 'Claude Code (t1)' });
+    const later = await save({ title: 'Later', stage: 'ready', after: [touch.id], jobs: [{ title: 'A' }] });
+    assert.equal((await take(later, 'w')).none, 'waits');
+    const idea = await save({ title: 'Idea', jobs: [{ title: 'A' }] });
+    assert.equal((await take(idea, 'w')).none, 'not_ready');
+
+    // Proof and the second check.
+    const proved = await save({ title: 'Proved', stage: 'ready', size: 'medium', lines: ['Works', 'Refuses'], jobs: [{ title: 'Build' }] });
+    await repo('Task').update({ parentTaskId: proved.id }, { category: 'coding' });
+    const builder = await take(proved, 'builder');
+    const [l1, l2] = builder.lines;
+    assert.equal((await take(proved, 'checker', { check: true })).none, 'not_built');
+    await assert.rejects(report(proved, builder, { state: 'done', reason: 'x' }), code('ERR-ARC-JOB-03'));
+    await assert.rejects(report(proved, builder, { proof: { line_id: uuid(), text: 'x' } }), code('ERR-ARC-JOB-04'));
+    await report(proved, builder, { proof: { line_id: l1.id, text: 'Ran it' } });
+    await report(proved, builder, { state: 'done', commit: 'abc123', proof: { line_id: l2.id, text: 'Saw it' } });
+    let goal = await get(proved.id);
+    assert.deepEqual([goal.stage, goal.reason, goal.lines.map((l) => l.proof.by), goal.jobs[0].state],
+      ['running', 'Waiting for a second check', ['Claude Code (builder)', 'Claude Code (builder)'], 'done']);
+    assert.equal(goal.notes.at(-1).body.code, 'abc123');
+    assert.equal((await take(proved, 'builder', { check: true })).none, 'built_by_you');
+    assert.equal((await take(proved, 'late')).none, 'needs_check');
+    const checker = await take(proved, 'checker', { check: true });
+    assert.equal(checker.check, true);
+    assert.equal((await take(proved, 'checker2', { check: true })).none, 'all_held');
+    await report(proved, checker, { state: 'stuck', reason: 'Line 2: it accepts anyone' });
+    goal = await get(proved.id);
+    assert.deepEqual([goal.lines.map((l) => l.done), goal.jobs[0].state, goal.reason], [[true, false], 'waiting', undefined]);
+    assert.equal(goal.notes.at(-1).body.next, 'Line 2: it accepts anyone');
+    assert.equal((await row(proved.id)).heldByRunId, null);
+    const fix = await take(proved, 'builder');
+    await report(proved, fix, { state: 'done', commit: 'def', proof: { line_id: l2.id, text: 'Refused now' } });
+    const check2 = await take(proved, 'checker', { check: true });
+    await report(proved, check2, { state: 'done', proof: { line_id: l2.id, text: 'Refused for a stranger' } });
+    assert.deepEqual([(await row(proved.id)).goalStage, (await row(proved.id)).status], ['done', 'done']);
+    assert.equal((await take(proved, 'late')).none, 'done');
+
+    // A small goal finishes without it; a goal without jobs gets one.
+    const small = await save({ title: 'Small', stage: 'ready', size: 'small', lines: ['Done'] });
+    const quick = await take(small, 'q');
+    assert.equal(quick.job.title, 'Small');
+    await report(small, quick, { state: 'done', proof: { line_id: quick.lines[0].id, text: 'Checked' } });
+    assert.equal((await row(small.id)).goalStage, 'done');
+
+    // The stream: goal cards and runs, only for members.
+    await wait();
+    assert.equal(seen[0].type, 'heartbeat');
+    const card = seen.filter((m) => m.type === 'goal' && m.data.id === small.id).at(-1).data;
+    assert.deepEqual([card.stage, card.displayId], ['done', small.displayId]);
+    const live = seen.find((m) => m.type === 'run' && m.data.id === quick.run_id).data;
+    assert.deepEqual([live.task_id, live.job_id, live.is_mine, live.state], [small.id, quick.job.id, true, 'working']);
+    assert.deepEqual(hidden.map((m) => m.type), ['heartbeat']);
+    sub.unsubscribe();
+    sub2.unsubscribe();
+
+    // Outsiders and bad bodies.
+    await assert.rejects(jobs.take({ id: stranger.id, username: 'o' }, ...scope, big.id, who()));
+    await assert.rejects(jobs.report({ id: stranger.id, username: 'o' }, ...scope, solo.id, { run_id: h2.run_id, job_id: h2.job.id, state: 'done' }));
+    const check = async (type, body) => (await validate(plainToInstance(type, body), { whitelist: true, forbidNonWhitelisted: true })).length;
+    assert.equal(await check(TakeJobDto, { ...who('a'), job_id: uuid(), check: true }), 0);
+    assert.equal(await check(TakeJobDto, who('x'.repeat(61))), 1);
+    const full = { job_id: uuid(), run_id: uuid(), state: 'done', step: 's', step_at: 0, steps: ['a'], reason: 'r', commit: 'c',
+      proof: { line_id: uuid(), text: 't', url: 'u' }, note: { done: 'd', next: 'n', decided: 'd', avoid: 'a', code: 'c' } };
+    assert.equal(await check(ReportJobDto, full), 0);
+    assert.equal(await check(ReportJobDto, { ...full, note: { done: 'x'.repeat(1001), next: '' } }), 1);
+    assert.equal(await check(ReportJobDto, { ...full, proof: { line_id: uuid(), text: 't', by: 'me' } }), 1);
+    console.log('goal jobs routes: ok');
+  } finally {
+    await db.destroy();
+  }
+}).catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

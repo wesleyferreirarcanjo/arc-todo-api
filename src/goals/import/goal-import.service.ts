@@ -95,7 +95,9 @@ function filled(card: Card, fill: GoalFill, isJob: boolean, busy: boolean): Fiel
   const next = pick(card, WATCHED);
   // An archived card's stage comes from the status it was archived with, not from anyone.
   const untouchedStage =
-    card.goal_place === null && (card.goal_stage === 'backlog' || (!!card.archivedInCycleId && !busy));
+    card.goal_place === null &&
+    (card.goal_stage === 'backlog' || (!!card.archivedInCycleId && !busy)) &&
+    !(fill.stage === 'ready' && busy);
   if (untouchedStage) next.goal_stage = fill.stage;
   if (card.goal_objective === null) next.goal_objective = fill.objective;
   if (!card.goal_limits.length) next.goal_limits = fill.limits;
@@ -385,12 +387,7 @@ export class GoalImportService {
         const open = card.status !== TaskStatus.DONE && !card.archivedInCycleId;
         const parentDone = !!parent && (parent.status === TaskStatus.DONE || !!parent.archivedInCycleId);
         if (parent && parentDone && open) why.push(`Open job in the finished goal ${display(parent.taskNumber)}`);
-        const jobStarted = (childrenOf.get(card.id) ?? []).some(
-          (job) => job.status !== TaskStatus.TODO || !!job.archivedInCycleId,
-        );
-        if (after.goal_stage === 'backlog' && jobStarted) {
-          why.push('Work started under a card still in To Do');
-        }
+        if (fill.stage === 'ready') why.push('Work already started in a To Do card');
         if (why.length) {
           unclear.push({
             taskId: card.id,

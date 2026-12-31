@@ -171,7 +171,10 @@ function handoffOf(children: GoalSourceTask[], bugReason: string | null): { done
 }
 
 export function goalFromTask(task: GoalSourceTask, children: GoalSourceTask[] = []): GoalFill {
-  const stage = stageOf(task);
+  const own = stageOf(task);
+  // A card still in To Do with a job started or done is work to continue, not backlog.
+  const jobStarted = children.some((job) => ['running', 'done'].includes(stageOf(job)));
+  const stage = own === 'backlog' && jobStarted ? 'ready' : own;
   const unix = (text: string | null) => (text ?? '').replace(/\r\n?/g, '\n');
   const body = unix(task.businessDescription?.trim() ? task.businessDescription : task.description);
   const objective = objectiveOf(body);
@@ -213,10 +216,7 @@ export function goalFromTask(task: GoalSourceTask, children: GoalSourceTask[] = 
     unclear.push('Open job in a finished goal');
   }
 
-  // Work can have started on the jobs of a card that is still in To Do.
-  const started =
-    stage === 'running' ||
-    (stage !== 'done' && children.some((job) => ['running', 'done'].includes(stageOf(job))));
+  const started = stage === 'running' || (stage !== 'done' && jobStarted);
   const handoff = started
     ? handoffOf(children, bugReason)
     : bugReason
@@ -434,8 +434,15 @@ Second paragraph.
     done: 'Jobs done:\n- #11 Tables',
     next: `Jobs still open:\n- #12 Rules (in progress)\n- #13 Page\n${read}`,
   });
-  // jobs started under a card still in To Do are handed on too
-  assert.match(goalFromTask(card(), jobs).handoff!.next, /#12 Rules/);
+  // a To Do card with a job started or done is ready to be continued
+  for (const status of [IN_PROGRESS, DONE]) {
+    const half = goalFromTask(card(), [card({ status, title: 'Rules', taskNumber: 12 }), card()]);
+    assert.deepEqual([half.stage, half.place, half.stopped, half.suggestion], ['ready', null, false, null]);
+    assert.match(`${half.handoff!.done}\n${half.handoff!.next}`, /#12 Rules/);
+    assert.ok(half.unclear.includes('No finish line'));
+  }
+  assert.equal(goalFromTask(card({ title: 'Discuss x' }), jobs).stage, 'discuss');
+  assert.equal(goalFromTask(card(), [card()]).stage, 'backlog');
   assert.deepEqual(goalFromTask(card({ isBug: true, bugReason: 'It crashes' })).handoff, {
     done: '',
     next: 'Bug: It crashes',
