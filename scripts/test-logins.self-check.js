@@ -6,6 +6,7 @@ const { entities } = require('../dist/database/database.config');
 const { ProjectQaProfiles1753400000000 } = require('../dist/migrations/1753400000000-ProjectQaProfiles');
 const { UserActivity1752100000000 } = require('../dist/migrations/1752100000000-UserActivity');
 const { TestLogins1790902147000 } = require('../dist/migrations/1790902147000-TestLogins');
+const { LiveErrors1790902156000 } = require('../dist/migrations/1790902156000-LiveErrors');
 const { ProjectQaProfile } = require('../dist/qa-info/project-qa-profile.entity');
 const { TestLogin } = require('../dist/qa-info/test-login.entity');
 const { QaInfoService } = require('../dist/qa-info/qa-info.service');
@@ -25,12 +26,13 @@ withCluster(async options => {
       CREATE TABLE users(id uuid PRIMARY KEY);
       CREATE TABLE organizations(id uuid PRIMARY KEY);
       CREATE TABLE projects(id uuid PRIMARY KEY);
+      CREATE TABLE tasks(id uuid PRIMARY KEY);
       INSERT INTO users VALUES ('${user}');
       INSERT INTO organizations VALUES ('${org}');
       INSERT INTO projects VALUES ('${project}');
     `);
     const runner = db.createQueryRunner();
-    for (const Migration of [UserActivity1752100000000, ProjectQaProfiles1753400000000, TestLogins1790902147000]) {
+    for (const Migration of [UserActivity1752100000000, ProjectQaProfiles1753400000000, TestLogins1790902147000, LiveErrors1790902156000]) {
       await new Migration().up(runner);
     }
     await runner.release();

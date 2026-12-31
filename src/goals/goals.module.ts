@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { AgentRunsModule } from '../agent-runs/agent-runs.module';
+import { ObserverModule } from '../observer/observer.module';
 import { PushModule } from '../push/push.module';
 import { ProjectsModule } from '../projects/projects.module';
 import { QaQueueModule } from '../qa-queue/qa-queue.module';
@@ -17,13 +18,14 @@ import { GoalLinksService } from './goal-links.service';
 import { GoalsGlobalController } from './goals-global.controller';
 import { GoalsController } from './goals.controller';
 import { GoalsService } from './goals.service';
+import { LiveErrorsScheduler } from './live-errors.scheduler';
 import { GoalImportController } from './import/goal-import.controller';
 import { GoalImportService } from './import/goal-import.service';
 import { NeedsController } from './needs.controller';
 import { NeedsService } from './needs.service';
 
 @Module({
-  imports: [TasksModule, ProjectsModule, QaQueueModule, UserActivityModule, AgentRunsModule, PushModule],
+  imports: [TasksModule, ProjectsModule, QaQueueModule, UserActivityModule, AgentRunsModule, PushModule, ObserverModule],
   controllers: [
     GoalBacklogController,
     GoalBatchesController,
@@ -42,6 +44,7 @@ import { NeedsService } from './needs.service';
     GoalLinksService,
     GoalBatchesService,
     NeedsService,
+    LiveErrorsScheduler,
   ],
   exports: [GoalsService, BacklogService, GoalJobsService, NeedsService],
 })
