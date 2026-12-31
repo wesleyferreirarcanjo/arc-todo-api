@@ -138,6 +138,13 @@ export class GoalJobsService {
         const left = holding ? jobs.filter((job) => job.id !== holding.id) : jobs;
         found = nextJob({ stopped: false, waitsFor }, left, heldTouches, now);
       }
+      // Two goals that touch the same files are never worked on at the same time.
+      if (typeof found !== 'string') {
+        const elsewhere = await this.heldElsewhere(manager, goal);
+        if (meets([...(goal.touches ?? []), ...(found.touches ?? [])], elsewhere.touches)) {
+          return none('touches', { holder: await this.holderOf(manager, elsewhere.jobs) });
+        }
+      }
       if (typeof found === 'string') {
         if (found === 'waits') return none(found, { for: waitsFor });
         if (found === 'all_held' || found === 'touches') return none(found, { holder: await this.holderOf(manager, others) });
@@ -379,7 +386,22 @@ export class GoalJobsService {
     const taken = siblings.some(
       (other) => other.id !== job.id && other.goalStage !== 'done' && isHeld(other, new Date()) && meets(other.touches, job.touches),
     );
-    if (taken) throw appError('JOB_NOT_HELD');
+    if (taken || meets([...(goal.touches ?? []), ...(job.touches ?? [])], (await this.heldElsewhere(manager, goal)).touches)) {
+      throw appError('JOB_NOT_HELD');
+    }
+  }
+
+  /** The held jobs of the project's other goals, and the files they and their goals touch. */
+  private async heldElsewhere(manager: EntityManager, goal: Task): Promise<{ jobs: Task[]; touches: string[] }> {
+    const jobs = await manager
+      .createQueryBuilder(Task, 'task')
+      .where(
+        `task.projectId = :project AND task.parentTaskId <> :goal AND task.heldUntil > now() AND task.goalStage <> 'done'`,
+        { project: goal.projectId, goal: goal.id },
+      )
+      .getMany();
+    const goals = jobs.length ? await manager.findBy(Task, { id: In(jobs.map((job) => job.parentTaskId)) }) : [];
+    return { jobs, touches: [...jobs, ...goals].flatMap((row) => row.touches ?? []) };
   }
 
   /** The check found a false line: it opens again and the last job waits with that note. */

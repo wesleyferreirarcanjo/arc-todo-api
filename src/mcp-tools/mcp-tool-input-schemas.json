@@ -9984,6 +9984,36 @@
     "type": "object",
     "additionalProperties": false
   },
+  "start_goals": {
+    "properties": {
+      "project": {
+        "type": "string"
+      },
+      "batch_id": {
+        "type": "string",
+        "description": "From a pasted text."
+      },
+      "goal_ids": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array",
+        "description": "Numbers."
+      },
+      "system": {
+        "type": "string"
+      },
+      "kind": {
+        "enum": [
+          "goal",
+          "bug"
+        ],
+        "type": "string"
+      }
+    },
+    "type": "object",
+    "additionalProperties": false
+  },
   "take_job": {
     "properties": {
       "goal_id": {

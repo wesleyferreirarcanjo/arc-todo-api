@@ -274,6 +274,21 @@ export const APP_ERRORS = {
     status: HttpStatus.BAD_REQUEST,
     message: 'That finish line is not part of this goal.',
   },
+  GOAL_BATCH_NOT_FOUND: {
+    code: 'ERR-ARC-BATCH-01',
+    status: HttpStatus.NOT_FOUND,
+    message: 'We couldn’t find that batch.',
+  },
+  GOAL_BATCH_NOT_READY: {
+    code: 'ERR-ARC-BATCH-02',
+    status: HttpStatus.CONFLICT,
+    message: 'Only ready goals can start.',
+  },
+  GOAL_BATCH_OTHER_PROJECT: {
+    code: 'ERR-ARC-BATCH-03',
+    status: HttpStatus.BAD_REQUEST,
+    message: 'A batch holds goals of one project only.',
+  },
   GOAL_TOO_MANY: {
     code: 'ERR-ARC-GOAL-04',
     status: HttpStatus.BAD_REQUEST,

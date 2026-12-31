@@ -33,6 +33,8 @@ export type GoalCard = {
   canStart: boolean;
   /** Why a running goal is not done, when the agents cannot show it. */
   reason?: string;
+  /** An agent took it in a batch and no job of it is held yet. */
+  queued?: true;
 };
 
 export type Job = {
