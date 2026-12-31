@@ -12,6 +12,20 @@ const RDAP_BASES: Record<NameTld, string> = {
 };
 export const rdapUrl = (host: string, tld: NameTld) => `${RDAP_BASES[tld]}domain/${host}`;
 
+// Google's registry (.app, .dev) answered 429 on the 11th request within 5s; 40 requests spaced 1s apart passed.
+export const PACE_LIMIT = 10;
+export const PACE_WINDOW_MS = 10_500;
+
+/** Books the next request start, at most PACE_LIMIT per window. Null when it would be after the deadline. */
+export function reserveSlot(starts: number[], now: number, deadline: number): number | null {
+  const at =
+    starts.length < PACE_LIMIT ? now : Math.max(now, starts[starts.length - PACE_LIMIT] + PACE_WINDOW_MS);
+  if (at > deadline) return null;
+  starts.push(at);
+  if (starts.length > PACE_LIMIT) starts.shift();
+  return at;
+}
+
 export type Availability = 'available' | 'taken' | 'unknown';
 export type IncumbencyGrade =
   | 'dormant'
@@ -320,13 +334,52 @@ if (require.main === module) {
         'Helios,Nova,Lumina',
     ],
   ];
-  const failed = checks.filter(([, ok]) => !ok);
-  if (failed.length) {
-    console.error(
-      'name-check.util failed:',
-      failed.map(([name]) => name).join(', '),
-    );
-    process.exit(1);
-  }
-  console.log(`name-check.util ok (${checks.length})`);
+  const paced: number[] = [];
+  const slots = Array.from({ length: PACE_LIMIT * 2 + 1 }, () => reserveSlot(paced, 0, 20_000));
+  checks.push(
+    ['pace burst', slots[PACE_LIMIT - 1] === 0],
+    ['pace next window', slots[PACE_LIMIT] === PACE_WINDOW_MS],
+    ['pace queued past cap', slots[PACE_LIMIT * 2] === null],
+  );
+
+  // Service behavior with DNS and the registries stubbed; nothing leaves the machine.
+  void (async () => {
+    const { NameCheckService } = await import('./name-check.service');
+    const service = new NameCheckService();
+    Object.assign(service, { lookupDns: async () => 'available' });
+    const asked: string[] = [];
+    let hang = true;
+    globalThis.fetch = (async (url: string) => {
+      asked.push(url);
+      if (hang && url.includes('verisign')) return new Promise(() => undefined);
+      return { status: 404 };
+    }) as unknown as typeof fetch;
+
+    void service.checkName('slow');
+    // Long enough for the zero-delay pacing timers to fire.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    checks.push(['slow host does not delay other endings', asked.length === NAME_TLDS.length]);
+
+    hang = false;
+    for (let i = 0; i < PACE_LIMIT * 2; i++) void service.checkName(`fill${i}`);
+    const late = await service.checkName('late');
+    checks.push([
+      'queued past the cap is unknown',
+      late.every((check) =>
+        check.availability === (check.tld === 'app' || check.tld === 'dev' ? 'unknown' : 'available'),
+      ) && !asked.some((url) => url.endsWith('late.app') || url.endsWith('late.dev')),
+    ]);
+
+    const failed = checks.filter(([, ok]) => !ok);
+    if (failed.length) {
+      console.error(
+        'name-check.util failed:',
+        failed.map(([name]) => name).join(', '),
+      );
+      process.exit(1);
+    }
+    console.log(`name-check.util ok (${checks.length})`);
+    // Queued and hanging stub requests would keep the process alive.
+    process.exit(0);
+  })();
 }

@@ -168,6 +168,17 @@ export function isKeptByUser(
   );
 }
 
+/** Candidate as this user may see it: handle results only for names they keep. */
+export function withVisibleHandles<T extends { id: string; userRatings?: unknown }>(
+  shortlistIds: string[] | undefined,
+  candidate: T,
+  userId: string,
+): T {
+  return isKeptByUser(shortlistIds, candidate, userId)
+    ? candidate
+    : withoutWaveHandles(shortlistIds, candidate);
+}
+
 export function handleSlug(name: string): string {
   return slugifyName(name).replace(/-/g, '').slice(0, 30);
 }
@@ -360,6 +371,20 @@ if (require.main === module) {
       ) === true,
     ],
     ['team finalist is kept', isKeptByUser(['n'], { id: 'n' }, 'me') === true],
+    [
+      'handles of my heart stay mine',
+      (() => {
+        const candidate = {
+          id: 'n',
+          userRatings: { me: { favorited: true } },
+          handleChecks: [{ platform: 'x' }],
+        };
+        return (
+          withVisibleHandles([], candidate, 'me').handleChecks.length === 1 &&
+          withVisibleHandles([], candidate, 'other').handleChecks.length === 0
+        );
+      })(),
+    ],
     [
       'no clear/available organic status',
       !(['clear', 'available'] as string[]).includes(

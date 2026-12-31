@@ -70,7 +70,7 @@ import { NameHistoryService } from './name-history.service';
 import { NameOrganicService } from './name-organic.service';
 import {
   existingAutocomplete,
-  withoutWaveHandles,
+  withVisibleHandles,
   isKeptByUser,
 } from './name-organic.util';
 import {
@@ -355,9 +355,7 @@ export class NameSessionsService {
           googleQueryUrl: googleQueryUrl(name),
         });
         return this.exposeCandidate(
-          isKeptByUser(session.shortlistIds, candidate, userId)
-            ? candidate
-            : withoutWaveHandles(session.shortlistIds, candidate),
+          withVisibleHandles(session.shortlistIds, candidate, userId),
           userId,
         );
       },
@@ -404,9 +402,7 @@ export class NameSessionsService {
         return {
           candidates: candidates.map((candidate) =>
             this.exposeCandidate(
-              isKeptByUser(session.shortlistIds, candidate, userId)
-                ? candidate
-                : withoutWaveHandles(session.shortlistIds, candidate),
+              withVisibleHandles(session.shortlistIds, candidate, userId),
               userId,
             ),
           ),
@@ -476,7 +472,7 @@ export class NameSessionsService {
         );
         session.candidates = storedCandidates;
         return this.exposeCandidate(
-          withoutWaveHandles(session.shortlistIds, target),
+          withVisibleHandles(session.shortlistIds, target, userId),
           userId,
         );
       },
@@ -546,7 +542,10 @@ export class NameSessionsService {
         }
         return {
           candidates: added.map((candidate) =>
-            this.exposeCandidate(candidate, userId),
+            this.exposeCandidate(
+              withVisibleHandles(session.shortlistIds, candidate, userId),
+              userId,
+            ),
           ),
         };
       },
@@ -1121,7 +1120,7 @@ export class NameSessionsService {
     }
     candidates = candidates.map((candidate) =>
       this.exposeCandidate(
-        withoutWaveHandles(session.shortlistIds, candidate),
+        withVisibleHandles(session.shortlistIds, candidate, userId),
         userId,
       ),
     );
