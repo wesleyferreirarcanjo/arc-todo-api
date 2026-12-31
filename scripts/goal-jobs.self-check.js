@@ -10,6 +10,7 @@ const { AgentRunsEventsService } = require('../dist/agent-runs/agent-runs-events
 const { AgentRunsService } = require('../dist/agent-runs/agent-runs.service');
 const { GoalJobs1790902148000 } = require('../dist/migrations/1790902148000-GoalJobs');
 const { ReportJobDto, TakeJobDto } = require('../dist/goals/dto/goal-job.dto');
+const { NeedsService } = require('../dist/goals/needs.service');
 const { GoalJobsService } = require('../dist/goals/goal-jobs.service');
 const { GoalsEventsService } = require('../dist/goals/goals-events.service');
 const { GoalsService } = require('../dist/goals/goals.service');
@@ -48,7 +49,8 @@ withCluster(async (options) => {
     const goalsEvents = new GoalsEventsService();
     const runEvents = new AgentRunsEventsService();
     const goals = new GoalsService(db, projects, access, tasks, quiet, quiet, goalsEvents);
-    const jobs = new GoalJobsService(db, projects, access, goals, goalsEvents, runEvents);
+    const needs = new NeedsService(db, access, tasks, { async notifyUser() {} }, goals, goalsEvents);
+    const jobs = new GoalJobsService(db, projects, access, goals, goalsEvents, runEvents, needs);
     const runs = new AgentRunsService(repo('AgentRun'), repo('Task'), repo('Project'), repo('ProjectDesignPage'),
       repo('ProjectDesign'), repo('User'), access, projects, db, runEvents, goalsEvents);
 

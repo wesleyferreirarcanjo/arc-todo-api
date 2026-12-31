@@ -5,6 +5,7 @@ const { Reflector } = require('@nestjs/core');
 const { withCluster } = require('./pg-cluster');
 const { entities } = require('../dist/database/database.config');
 const { GoalPlanController } = require('../dist/goals/goal-plan.controller');
+const { GoalsEventsService } = require('../dist/goals/goals-events.service');
 const { GoalsService } = require('../dist/goals/goals.service');
 const { PersonOnlyGuard } = require('../dist/goals/needs.controller');
 const { NeedsService } = require('../dist/goals/needs.service');
@@ -33,8 +34,9 @@ withCluster(async (options) => {
     const quiet = { record() {}, async notifyUser() {}, async emitTaskIfQueued() {}, async removeTaskFromAllQueues() {} };
     const tasks = new TasksService(repo('Task'), repo('TaskHistoryEntry'), repo('TaskEvidence'),
       projects, access, db, {}, quiet, quiet, quiet, quiet, { attach: async () => {} }, { get: () => undefined });
-    const goals = new GoalsService(db, projects, access, tasks, quiet, quiet);
-    const needs = new NeedsService(db, access, tasks, quiet, quiet, quiet);
+    const events = new GoalsEventsService();
+    const goals = new GoalsService(db, projects, access, tasks, quiet, quiet, events);
+    const needs = new NeedsService(db, access, tasks, quiet, goals, events);
     const scope = [user.id, org.id, project.id];
 
     const system = await goals.createSystem(...scope, { name: 'Calendar' });

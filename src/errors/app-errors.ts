@@ -285,33 +285,28 @@ export const APP_ERRORS = {
     message: 'This changed in the meantime, so nothing was done. Look at it again.',
   },
 
-  NEED_NOT_FOUND: {
-    code: 'ERR-ARC-NEED-01',
-    status: HttpStatus.NOT_FOUND,
-    message: 'We couldn’t find that question.',
-  },
   NEED_INVALID: {
-    code: 'ERR-ARC-NEED-02',
+    code: 'ERR-ARC-GOAL-10',
     status: HttpStatus.BAD_REQUEST,
     message: 'That question or answer is not complete.',
   },
   NEED_NEW_BUILD: {
-    code: 'ERR-ARC-NEED-03',
+    code: 'ERR-ARC-GOAL-11',
     status: HttpStatus.CONFLICT,
     message: 'The screen changed. Look again.',
   },
   NEED_CLOSED: {
-    code: 'ERR-ARC-NEED-04',
+    code: 'ERR-ARC-GOAL-12',
     status: HttpStatus.CONFLICT,
     message: 'Someone already answered this question.',
   },
   NEED_READ: {
-    code: 'ERR-ARC-NEED-05',
+    code: 'ERR-ARC-GOAL-13',
     status: HttpStatus.CONFLICT,
     message: 'An agent already works with this answer. Change the rule instead.',
   },
   NEED_PERSON_ONLY: {
-    code: 'ERR-ARC-NEED-06',
+    code: 'ERR-ARC-GOAL-14',
     status: HttpStatus.FORBIDDEN,
     message: 'Only a person can do this, in Arc Todo.',
   },
