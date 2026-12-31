@@ -61,15 +61,13 @@ const DNS_AVAILABLE_CODES = new Set([
   'NODATA',
 ]);
 
+/** Domain spelling of a name: words are joined, never hyphenated. */
 export function slugifyName(name: string): string {
-  const trimmed = name.trim().toLowerCase();
-  const ascii = trimmed.normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
-  const slug = ascii
-    .replace(/['’]/g, '')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .replace(/-{2,}/g, '-');
-  return slug.slice(0, 63);
+  return name
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[^a-z0-9]+/g, '')
+    .slice(0, 63);
 }
 
 export function normalizeNameKey(name: string): string {
@@ -241,7 +239,8 @@ export function parseNameList(text: string, cap = 8): string[] {
 
 if (require.main === module) {
   const checks: Array<[string, boolean]> = [
-    ['slug', slugifyName('Nova Pulse') === 'nova-pulse'],
+    ['slug joins words', slugifyName('Nova Pulse') === 'novapulse'],
+    ['slug accents', slugifyName('Pão de Roda') === 'paoderoda'],
     ['slug strip', slugifyName("O'Reilly") === 'oreilly'],
     ['key case', normalizeNameKey('ArcTodo') === normalizeNameKey('arctodo')],
     [

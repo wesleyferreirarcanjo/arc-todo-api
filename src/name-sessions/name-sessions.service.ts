@@ -32,10 +32,8 @@ import {
   validateNewBatch,
 } from './name-batch.util';
 import { NameCandidateFeedback } from './name-candidate-feedback.entity';
-import { NameCheckService } from './name-check.service';
+import { DomainCheck, NameCheckService } from './name-check.service';
 import {
-  NameTld,
-  NAME_TLDS,
   mergeDomainPass,
   CandidateSource,
   DEFAULT_NAMING_GOAL,
@@ -344,11 +342,10 @@ export class NameSessionsService {
     if (!name) {
       throw appError('NAME_REQUIRED');
     }
-    const endings = dto.endings ?? NAME_TLDS;
-    // Without .com there is no history, parking or autocomplete to refresh; the stored ones stay.
-    const evidence = endings.includes('com')
-      ? await this.collectCheckEvidence(name, endings)
-      : { domainChecks: await this.nameCheckService.checkName(name, endings) };
+    // Chosen endings answer with domains only: site history takes seconds (see checkCompetition).
+    const evidence = dto.endings
+      ? { domainChecks: await this.nameCheckService.checkName(name, dto.endings) }
+      : await this.collectCheckEvidence(this.collectDomainEvidence(name), name);
     return this.withSessionLock(
       sessionId,
       (session) => {
@@ -390,7 +387,10 @@ export class NameSessionsService {
     const evidenceByName = await this.mapPool(
       names,
       CHECK_BATCH_CONCURRENCY,
-      async (name) => ({ name, evidence: await this.collectCheckEvidence(name) }),
+      async (name) => ({
+        name,
+        evidence: await this.collectCheckEvidence(this.collectDomainEvidence(name), name),
+      }),
     );
     return this.withSessionLock(
       sessionId,
@@ -417,6 +417,37 @@ export class NameSessionsService {
         };
       },
     );
+  }
+
+  /** Search competition and .com owner activity for a name whose domains are already checked. */
+  async checkCompetition(userId: string, sessionId: string, dto: CheckNameDto) {
+    const key = normalizeNameKey(dto.name);
+    const find = (session: ProjectNameSession) => {
+      const candidate = this.asCandidates(session.candidates).find(
+        (item) => normalizeNameKey(item.name) === key,
+      );
+      if (!candidate) throw appError('NAME_CHECK_FIRST');
+      return candidate;
+    };
+    const { name, domainChecks } = find(await this.findOne(sessionId));
+    const checks = (domainChecks ?? []) as DomainCheck[];
+    if (!checks.some((check) => check.tld === 'com')) {
+      throw appError('NAME_CHECK_FIRST');
+    }
+    const evidence = await this.collectCheckEvidence(this.collectComEvidence(checks), name);
+    return this.withSessionLock(sessionId, (session) => {
+      const candidate = this.upsertCandidate(session, {
+        name: find(session).name,
+        source: 'human',
+        domainHistory: evidence.domainHistory,
+        comIncumbency: evidence.comIncumbency,
+        organicCompetition: evidence.organicCompetition,
+      });
+      return this.exposeCandidate(
+        withVisibleHandles(session.shortlistIds, candidate, userId),
+        userId,
+      );
+    });
   }
 
   async checkHistory(
@@ -938,8 +969,11 @@ export class NameSessionsService {
     return projectMyRating(candidate, userId);
   }
 
-  private async collectDomainEvidence(name: string, endings?: readonly NameTld[]) {
-    const domainChecks = await this.nameCheckService.checkName(name, endings);
+  private async collectDomainEvidence(name: string) {
+    return this.collectComEvidence(await this.nameCheckService.checkName(name));
+  }
+
+  private async collectComEvidence(domainChecks: DomainCheck[]) {
     const comCheck = domainChecks.find((check) => check.tld === 'com');
     if (!comCheck || comCheck.availability !== 'taken') {
       return shapeDomainEvidence({ domainChecks });
@@ -951,9 +985,12 @@ export class NameSessionsService {
     return shapeDomainEvidence({ domainChecks, domainHistory, parking });
   }
 
-  private async collectCheckEvidence(name: string, endings?: readonly NameTld[]) {
+  private async collectCheckEvidence(
+    domainEvidence: ReturnType<NameSessionsService['collectDomainEvidence']>,
+    name: string,
+  ) {
     const [domain, autocomplete] = await Promise.all([
-      this.collectDomainEvidence(name, endings),
+      domainEvidence,
       this.nameOrganicService.lookupAutocomplete(name),
     ]);
     return shapeCheckEvidence(domain, autocomplete);

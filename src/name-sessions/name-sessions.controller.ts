@@ -122,6 +122,15 @@ export class NameSessionsController {
     );
   }
 
+  @Post(':sessionId/check-competition')
+  checkCompetition(
+    @Param('sessionId') sessionId: string,
+    @Body() dto: CheckNameDto,
+    @Req() req: AuthRequest,
+  ) {
+    return this.nameSessionsService.checkCompetition(req.user.id, sessionId, dto);
+  }
+
   @Post(':sessionId/check-history')
   checkHistory(
     @Param('sessionId') sessionId: string,

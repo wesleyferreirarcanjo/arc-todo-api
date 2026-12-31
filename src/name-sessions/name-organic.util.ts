@@ -180,7 +180,7 @@ export function withVisibleHandles<T extends { id: string; userRatings?: unknown
 }
 
 export function handleSlug(name: string): string {
-  return slugifyName(name).replace(/-/g, '').slice(0, 30);
+  return slugifyName(name).slice(0, 30);
 }
 
 export function handleProfileUrl(platform: HandlePlatform, handle: string): string {
