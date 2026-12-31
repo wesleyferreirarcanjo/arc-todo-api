@@ -9983,5 +9983,144 @@
     ],
     "type": "object",
     "additionalProperties": false
+  },
+  "take_job": {
+    "properties": {
+      "goal_id": {
+        "description": "Goal number like #arc-12, or UUID.",
+        "type": "string"
+      },
+      "job_id": {
+        "type": "string",
+        "description": "Omit for the next free job."
+      },
+      "agent_label": {
+        "maxLength": 60,
+        "type": "string",
+        "description": "Name each parallel helper."
+      },
+      "check": {
+        "type": "boolean",
+        "description": "Take the second check."
+      }
+    },
+    "required": [
+      "goal_id"
+    ],
+    "type": "object",
+    "additionalProperties": false
+  },
+  "report_job": {
+    "$defs": {
+      "GoalProofItem": {
+        "properties": {
+          "line_id": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "evidenceId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "line_id",
+          "text"
+        ],
+        "type": "object"
+      },
+      "HandoffNoteItem": {
+        "properties": {
+          "done": {
+            "maxLength": 1000,
+            "type": "string"
+          },
+          "next": {
+            "maxLength": 1000,
+            "type": "string"
+          },
+          "decided": {
+            "maxLength": 1000,
+            "type": "string"
+          },
+          "avoid": {
+            "maxLength": 1000,
+            "type": "string"
+          },
+          "code": {
+            "maxLength": 1000,
+            "type": "string"
+          }
+        },
+        "required": [
+          "done",
+          "next"
+        ],
+        "type": "object"
+      }
+    },
+    "properties": {
+      "goal_id": {
+        "description": "Goal number like #arc-12, or UUID.",
+        "type": "string"
+      },
+      "job_id": {
+        "description": "From take_job.",
+        "type": "string"
+      },
+      "run_id": {
+        "description": "From take_job.",
+        "type": "string"
+      },
+      "state": {
+        "enum": [
+          "working",
+          "waiting",
+          "needs_you",
+          "stuck",
+          "done"
+        ],
+        "type": "string"
+      },
+      "step": {
+        "type": "string"
+      },
+      "step_at": {
+        "minimum": 0,
+        "type": "integer",
+        "description": "Current step, from 0."
+      },
+      "steps": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "reason": {
+        "type": "string"
+      },
+      "proof": {
+        "$ref": "#/$defs/GoalProofItem"
+      },
+      "note": {
+        "$ref": "#/$defs/HandoffNoteItem"
+      },
+      "commit": {
+        "type": "string",
+        "description": "Needed to finish a coding job."
+      }
+    },
+    "required": [
+      "goal_id",
+      "job_id",
+      "run_id",
+      "state"
+    ],
+    "type": "object",
+    "additionalProperties": false
   }
 }

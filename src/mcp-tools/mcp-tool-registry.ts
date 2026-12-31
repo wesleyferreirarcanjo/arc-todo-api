@@ -1742,6 +1742,22 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     defaultEnabled: true,
     sortOrder: 38,
   },
+  {
+    key: 'take_job',
+    group: 'goals',
+    displayName: 'Take job',
+    description: 'Call before working on a goal: holds one job (or the second check) for you.',
+    defaultEnabled: true,
+    sortOrder: 39,
+  },
+  {
+    key: 'report_job',
+    group: 'goals',
+    displayName: 'Report job',
+    description: 'Call after each step (not each command), and when waiting, stuck or done.',
+    defaultEnabled: true,
+    sortOrder: 40,
+  },
 ];
 
 export const MCP_TOOL_GROUPS = [
