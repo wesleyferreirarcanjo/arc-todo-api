@@ -10122,5 +10122,188 @@
     ],
     "type": "object",
     "additionalProperties": false
+  },
+  "save_discussion": {
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Arc Todo JWT, only when the client cannot send an Authorization header",
+        "title": "Arc Todo Token"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Organization UUID or slug. Optional when project is an acronym/slug.",
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Project UUID, acronym, slug, or name.",
+        "title": "Project Id"
+      },
+      "project": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Project acronym, slug, or name (e.g. arc).",
+        "title": "Project"
+      },
+      "title": {
+        "description": "Page title.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Title",
+        "type": "string"
+      },
+      "blocks": {
+        "description": "The whole page, top to bottom; replaces the old blocks.",
+        "items": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "maxItems": 60,
+        "minItems": 1,
+        "title": "Blocks",
+        "type": "array"
+      },
+      "discussion_id": {
+        "anyOf": [
+          {
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Change this page instead of making a new one.",
+        "title": "Discussion Id"
+      },
+      "base_revision": {
+        "anyOf": [
+          {
+            "minimum": 1,
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "revision from your last read. Required with discussion_id.",
+        "title": "Base Revision"
+      },
+      "goal_ids": {
+        "anyOf": [
+          {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Goals the page plans (friendly ids like arc-1, or UUIDs).",
+        "title": "Goal Ids"
+      },
+      "system": {
+        "anyOf": [
+          {
+            "maxLength": 200,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "System name or id the page plans.",
+        "title": "System"
+      }
+    },
+    "required": [
+      "title",
+      "blocks"
+    ],
+    "title": "SaveDiscussionInput",
+    "type": "object",
+    "additionalProperties": false
+  },
+  "get_discussion": {
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Arc Todo JWT, only when the client cannot send an Authorization header",
+        "title": "Arc Todo Token"
+      },
+      "discussion_id": {
+        "description": "Discussion id.",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "title": "Discussion Id",
+        "type": "string"
+      },
+      "include": {
+        "anyOf": [
+          {
+            "const": "blocks",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "\"blocks\" also returns the page blocks.",
+        "title": "Include"
+      }
+    },
+    "required": [
+      "discussion_id"
+    ],
+    "title": "GetDiscussionInput",
+    "type": "object",
+    "additionalProperties": false
   }
 }
