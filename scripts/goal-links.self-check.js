@@ -157,6 +157,20 @@ withCluster(async (options) => {
     assert.ok((await links()).every((l) => l.label !== 'Gone'));
     assert.equal(await repo('GoalLinkRow').count(), 1);
 
+    // A card that becomes a step brings everything made for it to its module, once each.
+    const module = await goalOf(10, 'Module');
+    const card = await goalOf(11, 'Card');
+    await service.add(...scope, card.id, 'wireframe', mine.id);
+    await service.add(...scope, module.id, 'wireframe', mine.id);
+    await service.add(...scope, card.id, 'design', page.id);
+    await repo('ProjectDiscussion').save({ ...talk, taskIds: [card.id], title: 'About the card' });
+    await repo('Task').update(card.id, { parentTaskId: module.id });
+    const moved = (await service.add(...scope, module.id, 'wireframe', mine.id)).items;
+    assert.deepEqual(moved.map((l) => l.label), ['Sketch', 'About the card', 'Board']);
+    assert.ok((await service.goalsOf(...scope, 'design', page.id)).items.some((g) => g.title === 'Module'));
+    for (const { kind, refId } of moved.slice(0, 2)) await service.remove(...scope, module.id, kind, refId);
+    assert.deepEqual((await service.add(...scope, module.id, 'design', page.id)).items.map((l) => l.label), ['Board']);
+
     // A run started for a line proves it only when every run of the start passed.
     const line = await repo('GoalLine').save({ taskId: goal.id, position: 0, text: 'It works' });
     const workflowId = uuid();

@@ -264,6 +264,7 @@ withCluster(async (options) => {
     const { card } = steps.find((job) => job.id === p);
     assert.deepEqual([card.objective, card.hasComments, card.hasEvidence], ['What P is for', true, false]);
     assert.equal(steps.find((job) => job.id === pApi).card, undefined);
+    assert.equal((await goals.findOne(...scope, m)).notes.length, 1, 'the notes of a grouped card are read on the module');
     assert.equal((await tips()).filter((t) => t.kind === 'group').length, 0);
 
     // Rows the browser sends back are checked.

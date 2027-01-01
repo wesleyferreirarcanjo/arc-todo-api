@@ -17,6 +17,7 @@ import type { ReportJobDto, TakeJobDto } from './dto/goal-job.dto';
 import { applyStop, releaseHolds } from './goal-hold';
 import { assertOnGoals } from './on-goals';
 import { HOLD_MS, isHeld, meets, nextJob, STOPPED_REASON } from './goal-jobs.util';
+import { goalAndSteps } from './goal-links.service';
 import { GoalLine } from './goal-line.entity';
 import { GoalNeed } from './goal-need.entity';
 import { GoalNote } from './goal-note.entity';
@@ -495,9 +496,10 @@ export class GoalJobsService {
   /** What an agent reads with its job, in the shapes of the goal routes. */
   private async context(manager: EntityManager, project: Project, goal: Task) {
     const where = { taskId: goal.id };
+    const all = { taskId: In(await goalAndSteps(manager, goal.id)) };
     const [lines, notes, rules] = await Promise.all([
       manager.find(GoalLine, { where, order: { position: 'ASC' } }),
-      manager.find(GoalNote, { where, order: { createdAt: 'ASC' } }),
+      manager.find(GoalNote, { where: all, order: { createdAt: 'ASC' } }),
       manager.find(SystemRule, {
         where: [
           { projectId: project.id, systemId: IsNull(), active: true },

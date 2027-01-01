@@ -118,18 +118,27 @@ export async function designsOf(db: EntityManager, userId: string, goalIds: stri
   return [...links.filter((link) => link.review === 'waiting'), ...links.filter((link) => link.review !== 'waiting')];
 }
 
-/** Everything made for a goal. A link whose target was deleted is left out and removed. */
+/** A goal and its steps: a step that was a card keeps its own links, notes and answers. */
+export async function goalAndSteps(db: EntityManager, goalId: string): Promise<string[]> {
+  const steps = await db.find(Task, { where: { parentTaskId: goalId }, select: { id: true } });
+  return [goalId, ...steps.map((step) => step.id)];
+}
+
+/** Everything made for a goal and its steps. A link whose target was deleted is left out and removed. */
 export async function linksOf(db: EntityManager, goal: Task, orgId: string, userId: string): Promise<GoalLink[]> {
-  const { id, projectId } = goal;
-  const rows: { kind: Exclude<LinkKind, 'design'>; refId: string; label: string }[] =
-    await db.find(GoalLinkRow, { where: { taskId: id }, order: { createdAt: 'ASC' } });
+  const { projectId } = goal;
+  const ids = await goalAndSteps(db, goal.id);
+  const rows: { kind: Exclude<LinkKind, 'design'>; refId: string; label: string }[] = [];
+  for (const row of await db.find(GoalLinkRow, { where: { taskId: In(ids) }, order: { createdAt: 'ASC' } })) {
+    if (!rows.some((r) => r.kind === row.kind && r.refId === row.refId)) rows.push(row);
+  }
   // A discussion page names its goals itself. Of a discussion with several pages, the newest leads to the others.
   const pages: { id: string }[] = await db.query(
     `SELECT id FROM (
        SELECT DISTINCT ON (COALESCE(thread_id, id)) id, created_at FROM project_discussions
-       WHERE project_id=$1 AND $2::uuid = ANY(task_ids) ORDER BY COALESCE(thread_id, id), created_at DESC
+       WHERE project_id=$1 AND task_ids && $2::uuid[] ORDER BY COALESCE(thread_id, id), created_at DESC
      ) newest ORDER BY created_at`,
-    [projectId, id],
+    [projectId, ids],
   );
   for (const page of pages) {
     if (!rows.some((r) => r.kind === 'discussion' && r.refId === page.id)) {
@@ -142,7 +151,7 @@ export async function linksOf(db: EntityManager, goal: Task, orgId: string, user
   for (const { kind, refId, label } of rows) {
     const target = await targetOf(db, projectId, kind, refId);
     if (!target) {
-      await db.delete(GoalLinkRow, { taskId: id, kind, refId });
+      await db.delete(GoalLinkRow, { taskId: In(ids), kind, refId });
       continue;
     }
     const result = kind === 'workflow' ? await lastResult(db, projectId, refId) : undefined;
@@ -155,7 +164,9 @@ export async function linksOf(db: EntityManager, goal: Task, orgId: string, user
     });
   }
 
-  for (const { goalId: _goal, ...link } of await designsOf(db, userId, [id])) links.push(link);
+  for (const { goalId: _goal, ...link } of await designsOf(db, userId, ids)) {
+    if (!links.some((made) => made.kind === 'design' && made.refId === link.refId)) links.push(link);
+  }
   return links;
 }
 
@@ -242,16 +253,17 @@ export class GoalLinksService {
 
   async remove(userId: string, orgId: string, projectId: string, goalId: string, kind: LinkKind, refId: string): Promise<void> {
     const goal = await this.goal(userId, orgId, projectId, goalId);
+    const ids = await goalAndSteps(this.dataSource.manager, goal.id);
     if (kind === 'design') {
-      if (isUUID(refId)) await this.dataSource.manager.delete(DesignPageTask, { pageId: refId, taskId: goal.id });
+      if (isUUID(refId)) await this.dataSource.manager.delete(DesignPageTask, { pageId: refId, taskId: In(ids) });
       return;
     }
-    await this.dataSource.manager.delete(GoalLinkRow, { taskId: goal.id, kind, refId });
+    await this.dataSource.manager.delete(GoalLinkRow, { taskId: In(ids), kind, refId });
     if (kind === 'discussion') {
       await this.dataSource.query(
-        `UPDATE project_discussions SET task_ids=array_remove(task_ids, $1::uuid) WHERE project_id=$2
+        `UPDATE project_discussions SET task_ids=ARRAY(SELECT unnest(task_ids) EXCEPT SELECT unnest($1::uuid[])) WHERE project_id=$2
          AND COALESCE(thread_id, id) = (SELECT COALESCE(thread_id, id) FROM project_discussions WHERE project_id=$2 AND id::text=$3)`,
-        [goal.id, projectId, refId],
+        [ids, projectId, refId],
       );
     }
   }
@@ -271,9 +283,11 @@ export class GoalLinksService {
           [projectId, refId])));
       }
     }
-    const goals = rows.length
+    // What a step was made for, its module shows.
+    const named = rows.length ? await this.dataSource.manager.findBy(Task, { id: In(rows.map((r) => r.id)), projectId }) : [];
+    const goals = named.length
       ? await this.dataSource.manager.find(Task, {
-          where: { id: In(rows.map((r) => r.id)), projectId, parentTaskId: IsNull() },
+          where: { id: In(named.map((task) => task.parentTaskId ?? task.id)), projectId, parentTaskId: IsNull() },
           order: { taskNumber: 'ASC' },
         })
       : [];

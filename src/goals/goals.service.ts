@@ -24,7 +24,7 @@ import { CreateSystemDto, ListGoalsQueryDto, SaveGoalDto, UpdateLineDto, UpdateS
 import { GoalBatch } from './goal-batch.entity';
 import { isHeld } from './goal-jobs.util';
 import { GoalLine } from './goal-line.entity';
-import { designsOf, linksOf } from './goal-links.service';
+import { designsOf, goalAndSteps, linksOf } from './goal-links.service';
 import { waitsForDecision } from './waits-for-decision';
 import { GoalNeed } from './goal-need.entity';
 import { GoalNote } from './goal-note.entity';
@@ -203,11 +203,13 @@ export class GoalsService {
     const manager = this.dataSource.manager;
     const task = await this.goalRow(manager, projectId, goalId);
     const where = { taskId: task.id };
+    const all = { taskId: In(await goalAndSteps(manager, task.id)) };
     const [jobs, lines, needs, notes, rules, comments, evidence, waits, links] = await Promise.all([
       manager.find(Task, { where: { parentTaskId: task.id }, order: { createdAt: 'ASC', taskNumber: 'ASC' } }),
       manager.find(GoalLine, { where, order: { position: 'ASC' } }),
-      manager.find(GoalNeed, { where, order: { createdAt: 'ASC' } }),
-      manager.find(GoalNote, { where, order: { createdAt: 'ASC' } }),
+      // Of a step that was a card only the decisions count: its approval was for the card alone.
+      manager.find(GoalNeed, { where: [where, { ...all, kind: 'decide' }], order: { createdAt: 'ASC' } }),
+      manager.find(GoalNote, { where: all, order: { createdAt: 'ASC' } }),
       manager.find(SystemRule, {
         where: [
           { projectId, systemId: IsNull(), active: true },
@@ -600,8 +602,11 @@ export class GoalsService {
     if (goals.length === 0) return [];
     const ids = goals.map((goal) => goal.id);
     const manager = this.dataSource.manager;
-    const [jobs, lines, needs, waits, batches, pages, designs] = await Promise.all([
-      manager.findBy(Task, { parentTaskId: In(ids) }),
+    const jobs = await manager.findBy(Task, { parentTaskId: In(ids) });
+    // A step that was a card keeps its pages and designs; the card of its module shows them.
+    const goalOf = new Map([...ids.map((id) => [id, id] as const), ...jobs.map((job) => [job.id, job.parentTaskId!] as const)]);
+    const all = [...goalOf.keys()];
+    const [lines, needs, waits, batches, pages, designs] = await Promise.all([
       manager.find(GoalLine, { where: { taskId: In(ids) }, select: { taskId: true, done: true } }),
       manager.find(GoalNeed, { where: { taskId: In(ids), state: 'open' }, order: { createdAt: 'ASC' } }),
       this.waitsFor(goals, projects),
@@ -610,15 +615,15 @@ export class GoalsService {
         .where(`batch.taskIds && :ids::uuid[] AND batch.takenAt > now() - interval '1 day'`, { ids })
         .getMany(),
       manager.find(ProjectDiscussion, {
-        where: { taskIds: ArrayOverlap(ids), state: Not('closed') },
+        where: { taskIds: ArrayOverlap(all), state: Not('closed') },
         select: { id: true, taskIds: true },
         order: { createdAt: 'ASC' },
       }),
-      userId ? designsOf(manager, userId, ids) : [],
+      userId ? designsOf(manager, userId, all) : [],
     ]);
-    const designOf = groupBy(designs, (design) => design.goalId);
+    const designOf = groupBy(designs, (design) => goalOf.get(design.goalId)!);
     // Oldest first, so the newest page of a goal is the one that stays.
-    const pageOf = new Map(pages.flatMap((page) => page.taskIds.map((id) => [id, page.id] as const)));
+    const pageOf = new Map(pages.flatMap((page) => page.taskIds.map((id) => [goalOf.get(id) ?? id, page.id] as const)));
     const queued = new Set(batches.flatMap((batch) => batch.taskIds));
     const jobsOf = groupBy(jobs, (job) => job.parentTaskId!);
     const linesOf = groupBy(lines, (line) => line.taskId);
