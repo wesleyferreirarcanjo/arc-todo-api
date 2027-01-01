@@ -5,6 +5,7 @@ import type { GoalLine, LineProof } from './goal-line.entity';
 import type { GoalLink } from './goal-links.service';
 import type { GoalNeed } from './goal-need.entity';
 import type { GoalNote } from './goal-note.entity';
+import { HOLD_MS } from './goal-jobs.util';
 import type { GoalStage, Place, Size } from './goal-stage.util';
 import type { SystemRule } from './system-rule.entity';
 
@@ -28,6 +29,8 @@ export type GoalCard = {
   stopped: boolean;
   need: { id: string; kind: NeedKind; question: string } | null;
   jobs: { done: number; total: number };
+  /** Only while it runs: the steps of the job at work, and when its agent was last heard. */
+  work?: { steps: { done: number; total: number } | null; heardAt: string | null };
   lines: { done: number; total: number };
   /** Display ids not done yet. */
   waitsFor: string[];
@@ -122,6 +125,19 @@ export type CardContext = {
   waitsFor: string[];
 };
 
+function toWork(jobs: Task[]): GoalCard['work'] {
+  const held = (job: Task) => job.heldUntil?.getTime() ?? 0;
+  const left = jobs.filter((job) => job.goalStage !== 'done');
+  const working = left.filter((job) => job.goalStage === 'running').sort((a, b) => held(b) - held(a));
+  // Between two jobs the next one is shown.
+  const job = working[0] ?? left.sort((a, b) => a.taskNumber - b.taskNumber)[0];
+  return {
+    steps: job?.jobSteps?.length ? { done: job.jobStepAt ?? 0, total: job.jobSteps.length } : null,
+    // Each report and heartbeat moves the hold, so its end tells when that was.
+    heardAt: job && held(job) ? new Date(held(job) - HOLD_MS).toISOString() : null,
+  };
+}
+
 export function toGoalCard(task: Task, context: CardContext): GoalCard {
   const open = context.needs.find((need) => need.state === 'open');
   return {
@@ -144,6 +160,7 @@ export function toGoalCard(task: Task, context: CardContext): GoalCard {
       ? { id: open.id, kind: open.kind, question: String(open.body[open.kind === 'decide' ? 'question' : 'ask'] ?? '') }
       : null,
     jobs: { done: context.jobs.filter((job) => job.goalStage === 'done').length, total: context.jobs.length },
+    ...(task.goalStage === 'running' && { work: toWork(context.jobs) }),
     lines: { done: context.lines.filter((line) => line.done).length, total: context.lines.length },
     waitsFor: context.waitsFor,
     ...(task.goalStage === 'running' && !open && context.jobs.length > 0 &&
@@ -240,5 +257,14 @@ if (require.main === module) {
     (['backlog', 'discuss', 'ready', 'running', 'done'] as GoalStage[]).map((goalStage) => toJob(task({ goalStage }), 'arc').state),
     ['waiting', 'waiting', 'waiting', 'working', 'done'],
   );
+  const job = (over: Partial<Task>) => task({ goalStage: 'backlog', jobSteps: ['a', 'b', 'c'], jobStepAt: null, ...over });
+  const work = (...jobs: Task[]) => toGoalCard(task({ goalStage: 'running' }), { ...context, jobs }).work;
+  const heldUntil = new Date('2027-01-01T10:10:00Z');
+  assert.deepEqual(work(job({ goalStage: 'done' }), job({ taskNumber: 9 }), job({ goalStage: 'running', jobStepAt: 2, heldUntil })), {
+    steps: { done: 2, total: 3 }, heardAt: '2027-01-01T10:00:00.000Z',
+  });
+  assert.deepEqual(work(job({ taskNumber: 9, jobSteps: [] }), job({ taskNumber: 8 })), { steps: { done: 0, total: 3 }, heardAt: null });
+  assert.deepEqual(work(job({ goalStage: 'done' })), { steps: null, heardAt: null });
+  assert.equal(toGoalCard(task({}), { ...context, jobs: [job({})] }).work, undefined);
   console.log('goal view: ok');
 }
