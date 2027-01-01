@@ -5,8 +5,76 @@ const { DataSource } = require('typeorm');
 const { withCluster } = require('./pg-cluster');
 const { entities } = require('../dist/database/database.config');
 const { News1790902160000 } = require('../dist/migrations/1790902160000-News');
+const { AgentRunsEventsService } = require('../dist/agent-runs/agent-runs-events.service');
+const { GoalJobsService } = require('../dist/goals/goal-jobs.service');
+const { GoalsEventsService } = require('../dist/goals/goals-events.service');
+const { GoalsService } = require('../dist/goals/goals.service');
+const { NeedsService } = require('../dist/goals/needs.service');
+const { ProjectsService } = require('../dist/projects/projects.service');
+const { TasksService } = require('../dist/tasks/tasks.service');
 const { NewsService } = require('../dist/news/news.service');
 const { ProjectAccessService } = require('../dist/projects/project-access.service');
+
+/** A finished goal is a change, whichever way it was finished, and only once. */
+async function changes({ db, repo, org, access, news, titles, admin, ana, cai, project }) {
+  const quiet = { record() {}, async emitTaskIfQueued() {}, async removeTaskFromAllQueues() {} };
+  const push = { async notifyUser() {} };
+  const projects = new ProjectsService(repo('Project'), access, db, {});
+  const tasks = new TasksService(repo('Task'), repo('TaskHistoryEntry'), repo('TaskEvidence'),
+    projects, access, db, {}, quiet, push, quiet, quiet, { attach: async () => {} }, { get: () => undefined });
+  const events = new GoalsEventsService();
+  const goals = new GoalsService(db, projects, access, tasks, quiet, quiet, events, push);
+  const needs = new NeedsService(db, access, tasks, push, goals, events);
+  const jobs = new GoalJobsService(db, projects, access, goals, events, new AgentRunsEventsService(), needs);
+  const c = await project('ccc', [ana, cai]);
+  const scope = [org.id, c.id];
+  const save = async (item) => (await goals.save(ana.id, ...scope, [item]))[0];
+  const list = async (who = cai) => (await news.list(who.id, { projectId: c.id })).entries;
+
+  const goal = await save({ title: 'Pix works', objective: 'People pay with Pix.', stage: 'backlog', jobs: [{ title: 'Build' }] });
+  for (const stage of ['discuss', 'ready', 'running']) await save({ id: goal.id, stage });
+  const [job] = await repo('Task').find({ where: { parentTaskId: goal.id } });
+  await tasks.update(ana.id, ...scope, job.id, { status: 'done' });
+  assert.deepEqual(await list(), [], 'stages and jobs make no entry');
+
+  await save({ id: goal.id, stage: 'done' });
+  const [made] = await list();
+  assert.deepEqual([made.kind, made.title, made.body, made.goalUrl, made.isNew, made.important, made.canEdit],
+    ['change', 'Pix works', 'People pay with Pix.', '/goals?goal=ccc-1', true, false, false]);
+  assert.ok((await list(ana))[0].canEdit, 'the creator of the goal may change it');
+
+  await news.update(ana.id, made.id, { title: 'Pay with Pix', body: '' });
+  await save({ id: goal.id, stage: 'running' });
+  assert.deepEqual(await list(), [], 'a reopened goal is not in News');
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  await save({ id: goal.id, stage: 'done' });
+  const [again, ...rest] = await list();
+  assert.deepEqual([again.id, again.title, again.body, rest.length], [made.id, 'Pay with Pix', '', 0]);
+  assert.ok(again.publishedAt > made.publishedAt);
+
+  await news.takeDown(admin.id, made.id);
+  await save({ id: goal.id, stage: 'running' });
+  await save({ id: goal.id, stage: 'done' });
+  assert.deepEqual(await list(), [], 'taken down stays down');
+
+  // The old status, and an agent's last job.
+  const card = await save({ title: 'By status', stage: 'ready' });
+  await tasks.update(cai.id, ...scope, card.id, { status: 'done' });
+  const small = await save({ title: 'By agent', stage: 'ready', size: 'small', lines: ['Works'], jobs: [{ title: 'Do' }] });
+  const run = await jobs.take({ id: ana.id, username: 'ana' }, ...scope, small.id, { mcp_session_id: 's', agent_name: 'Claude' });
+  await jobs.report({ id: ana.id, username: 'ana' }, ...scope, small.id, {
+    run_id: run.run_id, job_id: run.job.id, state: 'done', proof: { line_id: run.lines[0].id, text: 'Saw it' },
+  });
+  assert.deepEqual(await titles(cai, { projectId: c.id }), ['By agent', 'By status']);
+  assert.deepEqual(await titles(cai, { projectId: c.id, kind: 'notice' }), []);
+
+  // News broken: the goal is still finished.
+  const last = await save({ title: 'Without News', stage: 'ready' });
+  await db.query('ALTER TABLE news_entries RENAME TO news_entries_away');
+  await save({ id: last.id, stage: 'done' });
+  await db.query('ALTER TABLE news_entries_away RENAME TO news_entries');
+  assert.equal((await repo('Task').findOneByOrFail({ id: last.id })).goalStage, 'done');
+}
 
 withCluster(async (options) => {
   const db = await new DataSource({ ...options, entities, synchronize: true }).initialize();
@@ -114,6 +182,8 @@ withCluster(async (options) => {
     assert.equal((await write(ana, a, 'Once', { id })).id, once.id);
     assert.equal((await titles(ana)).filter((title) => title === 'Once').length, 1);
     await refused(write(cai, a, 'Stolen', { id }), 'ERR-ARC-NEWS-01');
+
+    await changes({ db, repo, org, access, news, titles, admin, ana, cai, project });
 
     await migration.down(runner);
     const left = await db.query(`SELECT 1 FROM information_schema.tables WHERE table_name LIKE 'news_%'`);

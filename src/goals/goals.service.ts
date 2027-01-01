@@ -4,6 +4,7 @@ import { ArrayOverlap, DataSource, EntityManager, In, IsNull, Not } from 'typeor
 import { formatTaskDisplayId, parseTaskDisplayId } from '../common/utils/acronym.util';
 import { appError } from '../errors/app-errors';
 import { ProjectDiscussion } from '../discussions/discussion.entity';
+import { publishChange } from '../news/goal-change';
 import { Project } from '../projects/project.entity';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { ProjectsService } from '../projects/projects.service';
@@ -298,8 +299,9 @@ export class GoalsService {
         summary: `Moved task "${task.title}" (${displayId}) from ${previous} to ${task.status}`,
         metadata: { displayId, previousStatus: previous, status: task.status, projectId: project.id },
       });
-      if (this.push && project.goalsSince && !task.parentTaskId && task.status === TaskStatus.DONE && previous !== TaskStatus.DONE) {
-        void notifyFinished(this.dataSource.manager, this.push, task, project.name, displayId, finishedBy);
+      if (project.goalsSince && !task.parentTaskId && task.status === TaskStatus.DONE && previous !== TaskStatus.DONE) {
+        await publishChange(this.dataSource.manager, task);
+        if (this.push) void notifyFinished(this.dataSource.manager, this.push, task, project.name, displayId, finishedBy);
       }
     }
   }
