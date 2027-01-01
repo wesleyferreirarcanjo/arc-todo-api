@@ -146,7 +146,7 @@ withCluster(async (options) => {
     assert.ok(single.text.includes(`take_job(goal_id="${first.displayId}", check=true)`));
     const check = await batches.start(me, ...scope, { ...who('Codex', 's4'), goal_ids: [first.id] });
     assert.equal(check.goals[0].check, true);
-    assert.ok(check.goals[0].check_text.startsWith('/arc-todo-goals check #'));
+    assert.ok(check.goals[0].check_text.startsWith('$arc-todo-goals check #'));
     assert.deepEqual(check.now, [[first.displayId]]);
 
     // A PC that works on goals by itself: only its owner's allowed projects, and asking changes nothing.
@@ -166,7 +166,7 @@ withCluster(async (options) => {
     const nothing = { none: 'nothing_ready' };
     const found = await ask({ projects: ['nope', 'POS'] });
     assert.deepEqual(found.goal, { id: elsewhere.id, number: elsewhere.displayId, title: 'Other project', project: 'pos' });
-    assert.ok(found.text.startsWith('/arc-todo-goals execute #') && found.text.includes(`get_goal(goal_id="${elsewhere.displayId}")`));
+    assert.ok(found.text.startsWith('$arc-todo-goals execute #') && found.text.includes(`get_goal(goal_id="${elsewhere.displayId}")`));
     assert.deepEqual(await ask({ projects: ['pos'] }), found);
     assert.deepEqual(await pc.state('Bearer amt_pc', { goal_id: elsewhere.id }), { stage: 'ready', stopped: false, needsYou: false, check: false });
     assert.deepEqual(await ask({ projects: ['arc'], goal_id: elsewhere.id }), nothing);
