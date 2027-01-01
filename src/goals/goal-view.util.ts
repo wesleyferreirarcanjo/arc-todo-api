@@ -58,6 +58,16 @@ export type Job = {
   waitsFor: string[];
   /** Set while an agent run holds the job. */
   runId?: string;
+  /** The texts of a step that was a card of its own before. */
+  card?: {
+    objective: string;
+    limits: string[];
+    overview: string | null;
+    plan: string | null;
+    testSteps: string | null;
+    hasComments: boolean;
+    hasEvidence: boolean;
+  };
 };
 
 export type Line = {
@@ -178,7 +188,26 @@ export function toGoalCard(task: Task, context: CardContext): GoalCard {
 }
 
 /** `siblings` are the goal's jobs, among them the ones this job waits for. */
-export function toJob(task: Task, acronym: string, siblings: Task[] = [], now = new Date()): Job {
+/** Ids of the rows that have comments and pictures. */
+export type Attachments = { comments: Set<string>; evidence: Set<string> };
+
+/** What a step kept from the time it was a card of its own. Undefined when there is nothing. */
+function cardOf(task: Task, attached?: Attachments): Job['card'] {
+  const card = {
+    objective: task.goalObjective ?? '',
+    limits: task.goalLimits ?? [],
+    overview: task.businessDescription ?? task.description ?? null,
+    plan: task.planCodeDescription ?? null,
+    testSteps: task.testDescription ?? null,
+    hasComments: !!attached?.comments.has(task.id),
+    hasEvidence: !!attached?.evidence.has(task.id),
+  };
+  const any = card.objective || card.limits.length || card.overview || card.plan || card.testSteps || card.hasComments || card.hasEvidence;
+  return any ? card : undefined;
+}
+
+export function toJob(task: Task, acronym: string, siblings: Task[] = [], attached?: Attachments, now = new Date()): Job {
+  const card = cardOf(task, attached);
   return {
     id: task.id,
     displayId: formatTaskDisplayId(acronym, task.taskNumber),
@@ -191,6 +220,7 @@ export function toJob(task: Task, acronym: string, siblings: Task[] = [], now = 
       .filter((other) => other.goalStage !== 'done' && task.afterIds?.includes(other.id))
       .map((other) => formatTaskDisplayId(acronym, other.taskNumber)),
     ...(task.heldByRunId && task.heldUntil && task.heldUntil > now && { runId: task.heldByRunId }),
+    ...(card && { card }),
   };
 }
 
@@ -201,6 +231,7 @@ export function toGoal(
     notes: GoalNote[];
     rules: SystemRule[];
     links: GoalLink[];
+    attached?: Attachments;
     hasComments: boolean;
     hasEvidence: boolean;
   },
@@ -212,7 +243,7 @@ export function toGoal(
     limits: task.goalLimits,
     agents: task.goalAgents ?? null,
     lines: context.lines.map(({ id, position, text, done, proof, source }) => ({ id, position, text, done, proof, source })),
-    jobs: context.jobs.map((job) => toJob(job, context.acronym, context.jobs)),
+    jobs: context.jobs.map((job) => toJob(job, context.acronym, context.jobs, context.attached)),
     needs: context.needs.map((need) => ({
       id: need.id,
       kind: need.kind,
@@ -283,5 +314,10 @@ if (require.main === module) {
   const steps = [job({ id: 'x', goalStage: 'done' }), job({ id: 'y', taskNumber: 9 })];
   const waiting = toJob(job({ afterIds: ['x', 'y', 'gone'], touches: ['api'] }), 'arc', steps);
   assert.deepEqual([waiting.touches, waiting.waitsFor], [['api'], ['#arc-9']]);
+  assert.equal(toJob(task({}), 'arc').card, undefined);
+  const grouped = toJob(task({ goalObjective: 'Read news', goalLimits: ['No new menu'] }), 'arc', [], {
+    comments: new Set(['a']), evidence: new Set(),
+  }).card;
+  assert.deepEqual([grouped?.objective, grouped?.limits, grouped?.hasComments, grouped?.hasEvidence], ['Read news', ['No new menu'], true, false]);
   console.log('goal view: ok');
 }

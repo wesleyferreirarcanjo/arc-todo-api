@@ -213,6 +213,12 @@ withCluster(async (options) => {
     await report(module_, both.find((r) => r.job.title === 'Base'), { state: 'done' });
     const screen = await take(module_, 'p3');
     assert.deepEqual([screen.job.title, screen.job.waitsFor], ['Screen', []]);
+    // A step that meets another goal's held step is passed over, not the whole goal.
+    const beside = await save({ title: 'Beside', stage: 'ready', jobs: [
+      { title: 'Meets', touches: ['web'] }, { title: 'Free', touches: ['mail'] },
+    ] });
+    assert.equal((await take(beside, 'b1')).job.title, 'Free');
+    assert.deepEqual([(await take(beside, 'b2')).none, (await steps())[1].card], ['touches', undefined]);
 
     // Steps are named by title, number or id, also ones saved in the same call. A circle or a stranger saves nothing.
     const chain = await save({ title: 'Chain', stage: 'ready', jobs: [{ title: 'Last', after: ['First'] }, { title: 'First' }] });

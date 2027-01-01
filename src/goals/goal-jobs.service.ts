@@ -22,7 +22,7 @@ import { GoalNeed } from './goal-need.entity';
 import { GoalNote } from './goal-note.entity';
 import { Job, Line, Note, Rule, toGoal, toJob } from './goal-view.util';
 import { GoalsEventsService, type GoalsEvent } from './goals-events.service';
-import { GoalsService, type Moved } from './goals.service';
+import { attachmentsOf, GoalsService, type Moved } from './goals.service';
 import { NeedsService, type Asked } from './needs.service';
 import { SystemRule } from './system-rule.entity';
 
@@ -123,7 +123,9 @@ export class GoalJobsService {
 
       const waitsFor = await this.waitsFor(manager, project, goal);
       const others = jobs.filter((job) => job.goalStage !== 'done' && isHeld(job, now) && job.heldByRunId !== run.id);
-      const heldTouches = others.flatMap((job) => job.touches);
+      const elsewhere = await this.heldElsewhere(manager, goal);
+      // Two goals that touch the same files are never worked on at the same time: such a step is passed over.
+      const heldTouches = [...others.flatMap((job) => job.touches), ...elsewhere.touches];
       let found: Task | string;
       if (dto.job_id) {
         const job = jobs.find((row) => row.id === dto.job_id);
@@ -138,13 +140,8 @@ export class GoalJobsService {
         const left = holding ? jobs.filter((job) => job.id !== holding.id) : jobs;
         found = nextJob({ stopped: false, waitsFor }, left, heldTouches, now, jobs);
       }
-      // Two goals that touch the same files are never worked on at the same time.
-      if (typeof found !== 'string') {
-        const elsewhere = await this.heldElsewhere(manager, goal);
-        if (meets([...(goal.touches ?? []), ...(found.touches ?? [])], elsewhere.touches)) {
-          return none('touches', { holder: await this.holderOf(manager, elsewhere.jobs) });
-        }
-      }
+      // What the goal itself touches counts for each of its steps.
+      if (typeof found !== 'string' && meets(goal.touches ?? [], elsewhere.touches)) found = 'touches';
       if (typeof found === 'string') {
         if (found === 'waits') return none(found, { for: waitsFor });
         if (found === 'step_waits') {
@@ -153,7 +150,12 @@ export class GoalJobsService {
           );
           return none(found, { for: [...new Set(waiting.flatMap((job) => toJob(job, project.acronym, jobs).waitsFor))] });
         }
-        if (found === 'all_held' || found === 'touches') return none(found, { holder: await this.holderOf(manager, others) });
+        if (found === 'all_held') return none(found, { holder: await this.holderOf(manager, others) });
+        if (found === 'touches') {
+          const mine = jobs.filter((job) => job.goalStage !== 'done' && !others.includes(job)).flatMap((job) => job.touches ?? []);
+          const near = [...others, ...elsewhere.jobs].filter((job) => meets(job.touches ?? [], [...(goal.touches ?? []), ...mine]));
+          return none(found, { holder: await this.holderOf(manager, near.length ? near : elsewhere.jobs) });
+        }
         return none(found);
       }
 
@@ -171,7 +173,7 @@ export class GoalJobsService {
       }
       const job = await manager.findOneByOrFail(Task, { id: found.id });
       return {
-        result: { job: toJob(job, project.acronym, jobs), run_id: run.id, ...(await this.context(manager, project, goal)) },
+        result: { job: toJob(job, project.acronym, jobs, await attachmentsOf(manager, [job.id])), run_id: run.id, ...(await this.context(manager, project, goal)) },
         changed,
       };
     });

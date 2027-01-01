@@ -30,7 +30,7 @@ import { GoalNeed } from './goal-need.entity';
 import { GoalNote } from './goal-note.entity';
 import { GoalStage, statusOfStage } from './goal-stage.util';
 import { GoalsEventsService } from './goals-events.service';
-import { Goal, GoalCard, NeedKind, toGoal, toGoalCard } from './goal-view.util';
+import { Attachments, Goal, GoalCard, NeedKind, toGoal, toGoalCard } from './goal-view.util';
 import { assertOnGoals } from './on-goals';
 import { ProjectSystem } from './project-system.entity';
 import { SystemRule } from './system-rule.entity';
@@ -59,6 +59,17 @@ function groupBy<T>(rows: T[], key: (row: T) => string): Map<string, T[]> {
     else groups.set(key(row), [row]);
   }
   return groups;
+}
+
+/** Which of these rows have comments and pictures. */
+export async function attachmentsOf(manager: EntityManager, ids: string[]): Promise<Attachments> {
+  if (!ids.length) return { comments: new Set(), evidence: new Set() };
+  const where = { taskId: In(ids) };
+  const [comments, evidence] = await Promise.all([
+    manager.find(TaskComment, { where, select: { id: true, taskId: true } }),
+    manager.find(TaskEvidence, { where, select: { id: true, taskId: true } }),
+  ]);
+  return { comments: new Set(comments.map((row) => row.taskId)), evidence: new Set(evidence.map((row) => row.taskId)) };
 }
 
 @Injectable()
@@ -218,6 +229,7 @@ export class GoalsService {
         notes,
         rules,
         links,
+        attached: await attachmentsOf(manager, jobs.map((job) => job.id)),
         waitsFor: waits.get(task.id) ?? [],
         hasComments: comments > 0,
         hasEvidence: evidence > 0,

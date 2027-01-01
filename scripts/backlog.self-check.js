@@ -220,7 +220,7 @@ withCluster(async (options) => {
     };
 
     const m = await add('Module', { lines: ['M works'] });
-    const p = await add('Part P', { lines: ['P works', 'P is fast'], jobs: [{ title: 'P api' }, { title: 'P web' }] });
+    const p = await add('Part P', { objective: 'What P is for', lines: ['P works', 'P is fast'], jobs: [{ title: 'P api' }, { title: 'P web' }] });
     const q = await add('Part Q', { lines: ['Q works'], after: [p], size: 'small' });
     await save({ id: q, stage: 'ready' });
     // x waits for Q and the module waits for x: a circle once Q is a step of the module.
@@ -259,6 +259,11 @@ withCluster(async (options) => {
     assert.deepEqual(await linesOf(m), ['M works', 'P works', 'P is fast', 'Q works']);
     assert.deepEqual([await repo('TaskComment').countBy({ taskId: p }), await repo('GoalNote').countBy({ taskId: p })], [1, 1]);
     assert.deepEqual([...sent].sort(), sorted(m, x, waiter), 'steps are not announced');
+    // The card's own texts are read on its step.
+    const steps = (await goals.findOne(...scope, m)).jobs;
+    const { card } = steps.find((job) => job.id === p);
+    assert.deepEqual([card.objective, card.hasComments, card.hasEvidence], ['What P is for', true, false]);
+    assert.equal(steps.find((job) => job.id === pApi).card, undefined);
     assert.equal((await tips()).filter((t) => t.kind === 'group').length, 0);
 
     // Rows the browser sends back are checked.
