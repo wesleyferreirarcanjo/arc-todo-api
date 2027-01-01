@@ -2,10 +2,10 @@ import { Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, Primary
 import { ProjectDesignPage } from '../design/project-design-page.entity';
 import { Task } from '../tasks/task.entity';
 
-export const LINK_KINDS = ['workflow', 'wireframe', 'diagram', 'video', 'document', 'discussion'] as const;
+export const LINK_KINDS = ['workflow', 'wireframe', 'diagram', 'video', 'document', 'discussion', 'design'] as const;
 export type LinkKind = (typeof LINK_KINDS)[number];
 
-/** Something made for a goal. */
+/** Something made for a goal. `design` pages are kept in `DesignPageTask` instead. */
 @Entity('goal_links')
 @Index('goal_links_target', ['kind', 'refId'])
 export class GoalLinkRow {

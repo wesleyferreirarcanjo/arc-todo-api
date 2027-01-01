@@ -13,6 +13,6 @@ export class GoalLinkQueryDto {
 }
 
 export class GoalsOfQueryDto {
-  @IsIn([...LINK_KINDS, 'design']) kind: LinkKind | 'design';
+  @IsIn(LINK_KINDS) kind: LinkKind;
   @IsString() @IsNotEmpty() @MaxLength(200) ref_id: string;
 }

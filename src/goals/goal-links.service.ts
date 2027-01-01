@@ -8,12 +8,12 @@ import { ProjectsService } from '../projects/projects.service';
 import { QaRun } from '../qa-runs/qa-run.entity';
 import { Task } from '../tasks/task.entity';
 import { GoalLine } from './goal-line.entity';
-import { GoalLinkRow, LinkKind } from './goal-link.entity';
+import { DesignPageTask, GoalLinkRow, LinkKind } from './goal-link.entity';
 
 export type RunResult = 'running' | 'failed' | 'passed' | 'blocked';
 
 export type GoalLink = {
-  kind: LinkKind | 'design';
+  kind: LinkKind;
   refId: string;
   label: string;
   url: string;
@@ -66,6 +66,10 @@ async function targetOf(db: EntityManager, projectId: string, kind: LinkKind, re
   const tutorial = kind === 'video' && refId.startsWith(TUTORIAL);
   const id = tutorial ? refId.slice(TUTORIAL.length) : refId;
   if (!isUUID(id)) return null;
+  if (kind === 'design') {
+    return one(`SELECT p.name AS title FROM project_design_pages p JOIN project_designs d ON d.id=p.design_id
+      WHERE d.project_id=$1 AND p.id=$2 AND p.kind<>'components'`, id);
+  }
   if (tutorial) {
     return one(`SELECT r.title, r.revision, t.owner_id AS "ownerId" FROM tutorials t
       JOIN tutorial_revisions r ON r.tutorial_id=t.id WHERE t.project_id=$1 AND t.id=$2
@@ -129,7 +133,7 @@ export async function linksOf(db: EntityManager, goal: Task, orgId: string): Pro
   const designs: { id: string; name: string }[] = await db.query(
     `SELECT p.id, p.name FROM project_design_page_tasks t
      JOIN project_design_pages p ON p.id=t.page_id JOIN project_designs d ON d.id=p.design_id
-     WHERE t.task_id=$1 AND d.project_id=$2 ORDER BY p.name, p.id`,
+     WHERE t.task_id=$1 AND d.project_id=$2 ORDER BY p.updated_at DESC, p.id`,
     [id, projectId],
   );
   for (const page of designs) {
@@ -210,12 +214,17 @@ export class GoalLinksService {
     const target = await targetOf(manager, projectId, kind, refId);
     // Lesson videos and manuals are private to their author.
     if (!target || (target.ownerId && target.ownerId !== userId)) throw appError('GOAL_LINK_OTHER_PROJECT');
-    await manager.upsert(GoalLinkRow, { taskId: goal.id, kind, refId, label }, ['taskId', 'kind', 'refId']);
+    if (kind === 'design') await manager.upsert(DesignPageTask, { pageId: refId, taskId: goal.id }, ['pageId', 'taskId']);
+    else await manager.upsert(GoalLinkRow, { taskId: goal.id, kind, refId, label }, ['taskId', 'kind', 'refId']);
     return { items: await linksOf(manager, goal, orgId) };
   }
 
   async remove(userId: string, orgId: string, projectId: string, goalId: string, kind: LinkKind, refId: string): Promise<void> {
     const goal = await this.goal(userId, orgId, projectId, goalId);
+    if (kind === 'design') {
+      if (isUUID(refId)) await this.dataSource.manager.delete(DesignPageTask, { pageId: refId, taskId: goal.id });
+      return;
+    }
     await this.dataSource.manager.delete(GoalLinkRow, { taskId: goal.id, kind, refId });
     if (kind === 'discussion') {
       await this.dataSource.query(
@@ -227,7 +236,7 @@ export class GoalLinksService {
   }
 
   /** The goals one drawing, page or video works for. */
-  async goalsOf(userId: string, orgId: string, projectId: string, kind: LinkKind | 'design', refId: string) {
+  async goalsOf(userId: string, orgId: string, projectId: string, kind: LinkKind, refId: string) {
     const project = await this.projects.findOne(userId, orgId, projectId);
     let rows: { id: string }[];
     if (kind === 'design') {

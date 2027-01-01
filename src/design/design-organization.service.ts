@@ -4,6 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
+import { parseTaskDisplayId } from '../common/utils/acronym.util';
 import {
   Folder,
   moveOrder,
@@ -193,6 +194,26 @@ export class DesignOrganizationService {
         [pages, add],
       );
     }
+  }
+
+  /**
+   * BR-GOAL-64: a page drawn for a goal is linked to it. A subtask counts as its goal; the shared
+   * Components page and a number of another project link nothing.
+   */
+  async attachGoal(
+    manager: EntityManager,
+    design: ProjectDesign,
+    page: { id: string; kind: string },
+    ref?: string,
+  ) {
+    const named = ref && page.kind !== 'components' ? parseTaskDisplayId(ref) : null;
+    if (!named) return;
+    await manager.query(
+      `INSERT INTO project_design_page_tasks(page_id, task_id)
+       SELECT $1, COALESCE(t.parent_task_id, t.id) FROM tasks t JOIN projects p ON p.id=t.project_id
+       WHERE p.id=$2 AND lower(p.acronym)=$3 AND t.task_number::text=$4 ON CONFLICT DO NOTHING`,
+      [page.id, design.projectId, named.acronym, String(named.taskNumber)],
+    );
   }
 
   async change(design: ProjectDesign, dto: DesignOrganizationDto, userId?: string) {

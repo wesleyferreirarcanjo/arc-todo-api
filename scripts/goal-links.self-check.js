@@ -5,6 +5,8 @@ const { DataSource } = require('typeorm');
 const { withCluster } = require('./pg-cluster');
 const { entities } = require('../dist/database/database.config');
 const { GoalLinksService, linkRuns, writeRunProof } = require('../dist/goals/goal-links.service');
+const { DesignOrganizationService } = require('../dist/design/design-organization.service');
+const { DesignPagesOfGoals1790902158000 } = require('../dist/migrations/1790902158000-DesignPagesOfGoals');
 const { GoalLinks1790902153000 } = require('../dist/migrations/1790902153000-GoalLinks');
 
 withCluster(async (options) => {
@@ -43,6 +45,36 @@ withCluster(async (options) => {
     assert.deepEqual(items.map((l) => [l.kind, l.label]), [['wireframe', 'Sketch'], ['design', 'Board']]);
     assert.equal(items[0].url, `/organizations/${org.id}/projects/${project.id}/wireframes/${mine.id}`);
     assert.equal(await repo('GoalLinkRow').count(), 1);
+
+    // A page drawn for a goal is linked by the number the agent names, and can be removed and added.
+    const organization = new DesignOrganizationService(db);
+    const drawn = await repo('ProjectDesignPage').save({ designId: design.id, name: 'Drawn', kind: 'screen' });
+    const shared = await repo('ProjectDesignPage').save({ designId: design.id, name: 'Components', kind: 'components' });
+    const attached = (pageId) => repo('DesignPageTask').countBy({ pageId });
+    const subtask = await repo('Task').save({
+      projectId: project.id, taskNumber: 3, title: 'Part', createdById: user.id, parentTaskId: goal.id });
+    for (const ref of [undefined, 'nonsense', '#ide-1', '#arc-99', '#arc-99999999999999999999999']) {
+      await organization.attachGoal(db.manager, design, drawn, ref);
+    }
+    await organization.attachGoal(db.manager, design, shared, '#arc-1');
+    assert.deepEqual([await attached(drawn.id), await attached(shared.id)], [0, 0]);
+    for (const ref of ['#arc-3', '#Arc-1']) await organization.attachGoal(db.manager, design, drawn, ref);
+    const of = (kind, refId) => service.goalsOf(...scope, kind, refId).then((r) => r.items.map((g) => g.displayId));
+    assert.deepEqual(await of('design', drawn.id), ['#arc-1']);
+    await service.remove(...scope, goal.id, 'design', drawn.id);
+    assert.equal(await attached(drawn.id), 0);
+    await service.add(...scope, goal.id, 'design', drawn.id);
+    assert.deepEqual(await of('design', drawn.id), ['#arc-1']);
+    await service.remove(...scope, goal.id, 'design', drawn.id);
+    await assert.rejects(service.add(...scope, goal.id, 'design', shared.id), code('ERR-ARC-LINK-01'));
+
+    // Pages drawn before this existed are linked once by the migration.
+    await repo('ProjectDesignPage').update(drawn.id, { updatedTaskRef: '#arc-1' });
+    await repo('ProjectDesignPage').update(shared.id, { updatedTaskRef: '#arc-1' });
+    for (let i = 0; i < 2; i++) await new DesignPagesOfGoals1790902158000().up(runner);
+    assert.deepEqual([await attached(drawn.id), await attached(shared.id)], [1, 0]);
+    await repo('ProjectDesignPage').delete(drawn.id);
+    await repo('Task').delete(subtask.id);
 
     // A discussion page that names the goal is linked without a row, and can be removed.
     await db.query(`INSERT INTO project_discussions(id, project_id, task_ids, title, blocks) VALUES ($1,$2,$3,'Plan','[]')`,
