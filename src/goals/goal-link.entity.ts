@@ -10,7 +10,7 @@ export type LinkKind = (typeof LINK_KINDS)[number];
 @Index('goal_links_target', ['kind', 'refId'])
 export class GoalLinkRow {
   @PrimaryColumn({ name: 'task_id', type: 'uuid' }) taskId: string;
-  @PrimaryColumn({ type: 'text' }) kind: LinkKind;
+  @PrimaryColumn({ type: 'text' }) kind: Exclude<LinkKind, 'design'>;
   @PrimaryColumn({ name: 'ref_id', type: 'text' }) refId: string;
   /** Empty shows the target's own title. */
   @Column({ type: 'text', default: '' }) label: string;

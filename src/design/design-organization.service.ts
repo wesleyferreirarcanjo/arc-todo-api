@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 import { parseTaskDisplayId } from '../common/utils/acronym.util';
+import { canReadProject } from '../projects/project-access.service';
 import {
   Folder,
   moveOrder,
@@ -197,13 +198,15 @@ export class DesignOrganizationService {
   }
 
   /**
-   * BR-GOAL-64: a page drawn for a goal is linked to it. A subtask counts as its goal; the shared
-   * Components page and a number of another project link nothing.
+   * BR-GOAL-64: a page drawn for a goal is linked to it. A subtask counts as its goal. The goal
+   * can be in another project of the organization that the writer can open. The shared Components
+   * page links nothing.
    */
   async attachGoal(
     manager: EntityManager,
     design: ProjectDesign,
     page: { id: string; kind: string },
+    userId: string,
     ref?: string,
   ) {
     const named = ref && page.kind !== 'components' ? parseTaskDisplayId(ref) : null;
@@ -211,8 +214,10 @@ export class DesignOrganizationService {
     await manager.query(
       `INSERT INTO project_design_page_tasks(page_id, task_id)
        SELECT $1, COALESCE(t.parent_task_id, t.id) FROM tasks t JOIN projects p ON p.id=t.project_id
-       WHERE p.id=$2 AND lower(p.acronym)=$3 AND t.task_number::text=$4 ON CONFLICT DO NOTHING`,
-      [page.id, design.projectId, named.acronym, String(named.taskNumber)],
+       JOIN projects home ON home.id=$2 AND home.organization_id=p.organization_id
+       WHERE lower(p.acronym)=$3 AND t.task_number::text=$4 AND ${canReadProject('p.id', '$5')}
+       ON CONFLICT DO NOTHING`,
+      [page.id, design.projectId, named.acronym, String(named.taskNumber), userId],
     );
   }
 

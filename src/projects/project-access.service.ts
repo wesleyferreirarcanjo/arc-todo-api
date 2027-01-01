@@ -7,6 +7,11 @@ import { User } from '../users/user.entity';
 import { ProjectMember } from './project-member.entity';
 import { Project } from './project.entity';
 
+/** `assertProjectAccess` as a condition for raw SQL. Both arguments are SQL, never input. */
+export const canReadProject = (projectId: string, userId: string) =>
+  `(EXISTS (SELECT 1 FROM users WHERE id=${userId} AND is_admin)
+    OR EXISTS (SELECT 1 FROM project_members WHERE user_id=${userId} AND project_id=${projectId}))`;
+
 @Injectable()
 export class ProjectAccessService {
   constructor(

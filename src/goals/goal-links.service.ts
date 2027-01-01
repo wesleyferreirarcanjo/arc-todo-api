@@ -4,6 +4,7 @@ import { DataSource, EntityManager, In, IsNull } from 'typeorm';
 import { formatTaskDisplayId } from '../common/utils/acronym.util';
 import { appError } from '../errors/app-errors';
 import { Project } from '../projects/project.entity';
+import { canReadProject } from '../projects/project-access.service';
 import { ProjectsService } from '../projects/projects.service';
 import { QaRun } from '../qa-runs/qa-run.entity';
 import { Task } from '../tasks/task.entity';
@@ -12,6 +13,9 @@ import { DesignPageTask, GoalLinkRow, LinkKind } from './goal-link.entity';
 
 export type RunResult = 'running' | 'failed' | 'passed' | 'blocked';
 
+/** `waiting`: no person decided on the page as it is now. */
+export type DesignReview = 'waiting' | 'approved' | 'changes';
+
 export type GoalLink = {
   kind: LinkKind;
   refId: string;
@@ -19,6 +23,8 @@ export type GoalLink = {
   url: string;
   /** Workflows only, once one has run. */
   result?: RunResult;
+  /** Design pages only. */
+  review?: DesignReview;
 };
 
 type Target = { title: string; ownerId?: string; revision?: number };
@@ -57,7 +63,7 @@ const TITLES = {
 };
 
 /** The linked thing inside the project, or null when it is gone. */
-async function targetOf(db: EntityManager, projectId: string, kind: LinkKind, refId: string): Promise<Target | null> {
+async function targetOf(db: EntityManager, projectId: string, kind: Exclude<LinkKind, 'design'>, refId: string): Promise<Target | null> {
   const one = async (sql: string, id: string): Promise<Target | null> => (await db.query(sql, [projectId, id]))[0] ?? null;
   if (kind === 'document') {
     return one(`SELECT product AS title, owner_id AS "ownerId" FROM documentation_editions
@@ -66,10 +72,6 @@ async function targetOf(db: EntityManager, projectId: string, kind: LinkKind, re
   const tutorial = kind === 'video' && refId.startsWith(TUTORIAL);
   const id = tutorial ? refId.slice(TUTORIAL.length) : refId;
   if (!isUUID(id)) return null;
-  if (kind === 'design') {
-    return one(`SELECT p.name AS title FROM project_design_pages p JOIN project_designs d ON d.id=p.design_id
-      WHERE d.project_id=$1 AND p.id=$2 AND p.kind<>'components'`, id);
-  }
   if (tutorial) {
     return one(`SELECT r.title, r.revision, t.owner_id AS "ownerId" FROM tutorials t
       JOIN tutorial_revisions r ON r.tutorial_id=t.id WHERE t.project_id=$1 AND t.id=$2
@@ -93,10 +95,33 @@ async function lastResult(db: EntityManager, projectId: string, workflowId: stri
   return run && runResult(run.active, run.branches);
 }
 
+/**
+ * The design pages of some goals, those to review first. A page can be in another project of the
+ * organization; it is left out for a person who cannot open that project.
+ */
+export async function designsOf(db: EntityManager, userId: string, goalIds: string[]): Promise<(GoalLink & { goalId: string })[]> {
+  const rows: { goalId: string; id: string; name: string; orgId: string; projectId: string; review: DesignReview }[] = await db.query(
+    `SELECT t.task_id AS "goalId", p.id, p.name, home.organization_id AS "orgId", home.id AS "projectId",
+       CASE WHEN p.review_status='none' OR p.version > COALESCE(p.reviewed_version, 0) THEN 'waiting'
+            WHEN p.review_status='approved' THEN 'approved' ELSE 'changes' END AS review
+     FROM project_design_page_tasks t
+     JOIN tasks g ON g.id=t.task_id JOIN projects gp ON gp.id=g.project_id
+     JOIN project_design_pages p ON p.id=t.page_id JOIN project_designs d ON d.id=p.design_id
+     JOIN projects home ON home.id=d.project_id AND home.organization_id=gp.organization_id
+     WHERE t.task_id=ANY($1::uuid[]) AND ${canReadProject('home.id', '$2')}
+     ORDER BY p.updated_at DESC, p.id`,
+    [goalIds, userId],
+  );
+  const links = rows.map(({ goalId, id, name, orgId, projectId, review }) => ({
+    goalId, kind: 'design' as const, refId: id, label: name, url: linkUrl(orgId, projectId, 'design', id), review,
+  }));
+  return [...links.filter((link) => link.review === 'waiting'), ...links.filter((link) => link.review !== 'waiting')];
+}
+
 /** Everything made for a goal. A link whose target was deleted is left out and removed. */
-export async function linksOf(db: EntityManager, goal: Task, orgId: string): Promise<GoalLink[]> {
+export async function linksOf(db: EntityManager, goal: Task, orgId: string, userId: string): Promise<GoalLink[]> {
   const { id, projectId } = goal;
-  const rows: { kind: LinkKind; refId: string; label: string }[] =
+  const rows: { kind: Exclude<LinkKind, 'design'>; refId: string; label: string }[] =
     await db.find(GoalLinkRow, { where: { taskId: id }, order: { createdAt: 'ASC' } });
   // A discussion page names its goals itself. Of a discussion with several pages, the newest leads to the others.
   const pages: { id: string }[] = await db.query(
@@ -130,15 +155,7 @@ export async function linksOf(db: EntityManager, goal: Task, orgId: string): Pro
     });
   }
 
-  const designs: { id: string; name: string }[] = await db.query(
-    `SELECT p.id, p.name FROM project_design_page_tasks t
-     JOIN project_design_pages p ON p.id=t.page_id JOIN project_designs d ON d.id=p.design_id
-     WHERE t.task_id=$1 AND d.project_id=$2 ORDER BY p.updated_at DESC, p.id`,
-    [id, projectId],
-  );
-  for (const page of designs) {
-    links.push({ kind: 'design', refId: page.id, label: page.name, url: linkUrl(orgId, projectId, 'design', page.id) });
-  }
+  for (const { goalId: _goal, ...link } of await designsOf(db, userId, [id])) links.push(link);
   return links;
 }
 
@@ -211,12 +228,16 @@ export class GoalLinksService {
   async add(userId: string, orgId: string, projectId: string, goalId: string, kind: LinkKind, refId: string, label = '') {
     const goal = await this.goal(userId, orgId, projectId, goalId);
     const manager = this.dataSource.manager;
-    const target = await targetOf(manager, projectId, kind, refId);
-    // Lesson videos and manuals are private to their author.
-    if (!target || (target.ownerId && target.ownerId !== userId)) throw appError('GOAL_LINK_OTHER_PROJECT');
-    if (kind === 'design') await manager.upsert(DesignPageTask, { pageId: refId, taskId: goal.id }, ['pageId', 'taskId']);
-    else await manager.upsert(GoalLinkRow, { taskId: goal.id, kind, refId, label }, ['taskId', 'kind', 'refId']);
-    return { items: await linksOf(manager, goal, orgId) };
+    if (kind === 'design') {
+      if (!(await this.canLinkDesign(userId, orgId, refId))) throw appError('GOAL_LINK_OTHER_PROJECT');
+      await manager.upsert(DesignPageTask, { pageId: refId, taskId: goal.id }, ['pageId', 'taskId']);
+    } else {
+      const target = await targetOf(manager, projectId, kind, refId);
+      // Lesson videos and manuals are private to their author.
+      if (!target || (target.ownerId && target.ownerId !== userId)) throw appError('GOAL_LINK_OTHER_PROJECT');
+      await manager.upsert(GoalLinkRow, { taskId: goal.id, kind, refId, label }, ['taskId', 'kind', 'refId']);
+    }
+    return { items: await linksOf(manager, goal, orgId, userId) };
   }
 
   async remove(userId: string, orgId: string, projectId: string, goalId: string, kind: LinkKind, refId: string): Promise<void> {
@@ -259,6 +280,17 @@ export class GoalLinksService {
     return {
       items: goals.map((g) => ({ id: g.id, displayId: formatTaskDisplayId(project.acronym, g.taskNumber), title: g.title })),
     };
+  }
+
+  private async canLinkDesign(userId: string, orgId: string, pageId: string): Promise<boolean> {
+    if (!isUUID(pageId)) return false;
+    const found = await this.dataSource.query(
+      `SELECT 1 FROM project_design_pages p JOIN project_designs d ON d.id=p.design_id
+       JOIN projects home ON home.id=d.project_id
+       WHERE p.id=$1 AND p.kind<>'components' AND home.organization_id=$2 AND ${canReadProject('home.id', '$3')}`,
+      [pageId, orgId, userId],
+    );
+    return found.length > 0;
   }
 
   private async goal(userId: string, orgId: string, projectId: string, goalId: string): Promise<Task> {

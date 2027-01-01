@@ -38,6 +38,8 @@ export type GoalCard = {
   queued?: true;
   /** The newest discussion page that names it and is not closed. */
   discussionId?: string;
+  /** The design page to open for it: one that waits for a review, else the newest. */
+  design?: { url: string; toReview: boolean };
 };
 
 export type Job = {

@@ -21,7 +21,7 @@ import { UserActivityService } from '../user-activity/user-activity.service';
 import { CreateSystemDto, ListGoalsQueryDto, SaveGoalDto, UpdateLineDto, UpdateSystemDto } from './dto/goal.dto';
 import { GoalBatch } from './goal-batch.entity';
 import { GoalLine } from './goal-line.entity';
-import { linksOf } from './goal-links.service';
+import { designsOf, linksOf } from './goal-links.service';
 import { waitsForDecision } from './waits-for-decision';
 import { GoalNeed } from './goal-need.entity';
 import { GoalNote } from './goal-note.entity';
@@ -110,7 +110,7 @@ export class GoalsService {
       .limit(limit + 1)
       .getMany();
     return {
-      items: await this.cards(rows.slice(0, limit), projects),
+      items: await this.cards(rows.slice(0, limit), projects, userId),
       next: rows.length > limit ? String(offset + limit) : null,
     };
   }
@@ -168,7 +168,7 @@ export class GoalsService {
       where: { projectId: In(projects.map((project) => project.id)), parentTaskId: IsNull(), archivedInCycleId: IsNull() },
       order: { createdAt: 'ASC' },
     });
-    const cards = groupBy(await this.cards(goals, projects), (card) => card.projectId);
+    const cards = groupBy(await this.cards(goals, projects, userId), (card) => card.projectId);
     return projects.map((project) => {
       const own = cards.get(project.id) ?? [];
       return {
@@ -204,7 +204,7 @@ export class GoalsService {
       manager.countBy(TaskComment, where),
       manager.countBy(TaskEvidence, where),
       this.waitsFor([task], [project]),
-      linksOf(manager, task, orgId),
+      linksOf(manager, task, orgId, userId),
     ]);
     return toGoal(task, {
       acronym: project.acronym,
@@ -278,7 +278,7 @@ export class GoalsService {
     }
     await this.announce(userId, orgId, project, moved);
     for (const task of saved) this.events?.goal(projectId, task.id);
-    return this.cards(saved, [project]);
+    return this.cards(saved, [project], userId);
   }
 
   /**
@@ -524,11 +524,12 @@ export class GoalsService {
     return new Map(goals.map((goal) => [goal.id, (goal.afterIds ?? []).flatMap((id) => open.get(id) ?? [])]));
   }
 
-  async cards(goals: Task[], projects: Project[]): Promise<GoalCard[]> {
+  /** Without a person the cards name no design: whether it can be opened depends on who looks. */
+  async cards(goals: Task[], projects: Project[], userId?: string): Promise<GoalCard[]> {
     if (goals.length === 0) return [];
     const ids = goals.map((goal) => goal.id);
     const manager = this.dataSource.manager;
-    const [jobs, lines, needs, waits, batches, pages] = await Promise.all([
+    const [jobs, lines, needs, waits, batches, pages, designs] = await Promise.all([
       manager.findBy(Task, { parentTaskId: In(ids) }),
       manager.find(GoalLine, { where: { taskId: In(ids) }, select: { taskId: true, done: true } }),
       manager.find(GoalNeed, { where: { taskId: In(ids), state: 'open' }, order: { createdAt: 'ASC' } }),
@@ -542,7 +543,9 @@ export class GoalsService {
         select: { id: true, taskIds: true },
         order: { createdAt: 'ASC' },
       }),
+      userId ? designsOf(manager, userId, ids) : [],
     ]);
+    const designOf = groupBy(designs, (design) => design.goalId);
     // Oldest first, so the newest page of a goal is the one that stays.
     const pageOf = new Map(pages.flatMap((page) => page.taskIds.map((id) => [id, page.id] as const)));
     const queued = new Set(batches.flatMap((batch) => batch.taskIds));
@@ -560,6 +563,9 @@ export class GoalsService {
       }),
       ...(goal.goalStage === 'ready' && queued.has(goal.id) && { queued: true as const }),
       ...(pageOf.has(goal.id) && { discussionId: pageOf.get(goal.id) }),
+      ...(designOf.has(goal.id) && {
+        design: { url: designOf.get(goal.id)![0].url, toReview: designOf.get(goal.id)![0].review === 'waiting' },
+      }),
     }));
   }
 }

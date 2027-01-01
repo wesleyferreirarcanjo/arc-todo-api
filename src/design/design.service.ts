@@ -444,7 +444,7 @@ export class DesignService {
       // BR-DESIGN-17: keep the doc from before the ops, under the BR-DESIGN-11 10-minute rule.
       await this.saveVersion(manager, page, { name: null, auto: true, userId, by, gap: true });
       const saved = await this.commitDoc(manager, page, result.doc, userId, by);
-      await this.organizationService.attachGoal(manager, design, page, dto.task_ref);
+      await this.organizationService.attachGoal(manager, design, page, userId, dto.task_ref);
       return { version: saved.version, created_ids: result.createdIds };
     });
   }
