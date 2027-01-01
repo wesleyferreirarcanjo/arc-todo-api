@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { DevicesModule } from '../devices/devices.module';
+import { GoalsModule } from '../goals/goals.module';
 import { UsersModule } from '../users/users.module';
 import { ControlInternalController } from './control-internal.controller';
 import { ControlInternalGuard } from './control-internal.guard';
@@ -10,6 +11,7 @@ import { ControlController } from './control.controller';
 import { ControlService } from './control.service';
 import { MachineConnectController } from './machine-connect.controller';
 import { MachineConnectSession } from './machine-connect-session.entity';
+import { MachineGoalsController } from './machine-goals.controller';
 import { Machine } from './machine.entity';
 import { TokenUsage } from './token-usage.entity';
 
@@ -17,6 +19,7 @@ import { TokenUsage } from './token-usage.entity';
   imports: [
     UsersModule,
     DevicesModule,
+    GoalsModule,
     TypeOrmModule.forFeature([
       Machine,
       MachineConnectSession,
@@ -29,6 +32,7 @@ import { TokenUsage } from './token-usage.entity';
     ControlController,
     ControlInternalController,
     MachineConnectController,
+    MachineGoalsController,
   ],
   providers: [ControlService, ControlInternalGuard],
 })

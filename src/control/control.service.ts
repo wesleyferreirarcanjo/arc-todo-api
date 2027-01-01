@@ -347,6 +347,17 @@ export class ControlService {
     };
   }
 
+  /** The owner of the Windows PC that holds this `Authorization` header. */
+  async machineOwner(authorization: string | undefined): Promise<string> {
+    const token = /^Bearer (amt_\S+)$/.exec(authorization ?? '')?.[1];
+    if (!token) throw appError('CONTROL_TOKEN_INVALID');
+    const { machine, verdict } = await this.lookupMachineByToken(token);
+    if (verdict !== 'ok' || !machine || !isWindowsKind(machine.kind)) {
+      throw appError('CONTROL_TOKEN_INVALID');
+    }
+    return machine.ownerUserId;
+  }
+
   async setRemoteFromMachine(machineToken: string, on: boolean) {
     const { machine, verdict } = await this.lookupMachineByToken(machineToken);
     if (verdict !== 'ok' || !machine || !isWindowsKind(machine.kind)) {

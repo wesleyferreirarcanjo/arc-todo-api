@@ -44,6 +44,11 @@ export type StartAnswer =
   | { none: 'nothing_ready' }
   | { none: 'taken'; holder: string; takenAt: string; goals: { number: string; title: string; stage: string }[] };
 
+/** What a PC that works on goals by itself gets. */
+export type NextGoal =
+  | { goal: { id: string; number: string; title: string; project: string }; text: string }
+  | { none: 'nothing_ready' };
+
 const MAX_GOALS = 50;
 const DEFAULT_AGENTS = 3;
 
@@ -138,8 +143,38 @@ export class GoalBatchesService {
     return this.answer(project, batch, cards);
   }
 
+  /**
+   * The next goal of these projects that can start, or the named one. Changes nothing: the AI takes it with
+   * `take_job`, which stays the only rule for who holds a goal.
+   */
+  async nextFor(userId: string, want: { projects: string[]; goal_id?: string; tool: StartTool }): Promise<NextGoal> {
+    const open = (await this.access.listAccessibleProjects(userId)).filter((project) => project.goalsSince);
+    const named = want.projects.map((name) => name.toLowerCase());
+    const allowed = [...new Set(named)].flatMap((name) => open.filter((project) => project.acronym.toLowerCase() === name));
+    for (const project of allowed) {
+      const cards = want.goal_id
+        ? (await this.cardsOf(project, [want.goal_id])).filter((card) => startable(card) && (card.canStart || needsCheck(card)))
+        : await this.readyGoals(project, {});
+      const card = cards[0];
+      if (!card) continue;
+      return {
+        goal: { id: card.id, number: card.displayId, title: card.title, project: project.acronym },
+        text: this.textOf(project, { id: card.id, tool: want.tool, agents: 1 }, [card]),
+      };
+    }
+    return { none: 'nothing_ready' };
+  }
+
+  async stateFor(userId: string, goalId: string) {
+    const goal = await this.dataSource.getRepository(Task).findOneBy({ id: goalId, parentTaskId: IsNull() });
+    if (!goal) throw appError('GOAL_NOT_FOUND');
+    const project = await this.access.assertProjectAccess(userId, goal.projectId);
+    const [card] = await this.goals.cards([goal], [project]);
+    return { stage: card.stage, stopped: card.stopped, needsYou: !!card.need, check: needsCheck(card) };
+  }
+
   /** Ready goals in the person's order. With no filter only the next one that can start. */
-  private async readyGoals(project: Project, { system_id, kind }: StartGoalsDto): Promise<GoalCard[]> {
+  private async readyGoals(project: Project, { system_id, kind }: Pick<StartGoalsDto, 'system_id' | 'kind'>): Promise<GoalCard[]> {
     const query = this.dataSource.getRepository(Task).createQueryBuilder('task')
       .where(`task.projectId = :projectId AND task.parentTaskId IS NULL AND task.archivedInCycleId IS NULL
         AND task.goalStage = 'ready' AND NOT task.stopped`, { projectId: project.id });
@@ -246,7 +281,7 @@ export class GoalBatchesService {
     for (const card of cards) this.events.goal(projectId, card.id);
   }
 
-  private textOf(project: Project, batch: GoalBatch, cards: GoalCard[]): string {
+  private textOf(project: Project, batch: Pick<GoalBatch, 'id' | 'tool' | 'agents'>, cards: GoalCard[]): string {
     return startText({
       project: project.acronym,
       goals: cards.map((card) => ({ displayId: card.displayId, title: card.title, check: needsCheck(card) })),

@@ -46,6 +46,6 @@ import { NeedsService } from './needs.service';
     NeedsService,
     LiveErrorsScheduler,
   ],
-  exports: [GoalsService, BacklogService, GoalJobsService, NeedsService],
+  exports: [GoalsService, BacklogService, GoalBatchesService, GoalJobsService, NeedsService],
 })
 export class GoalsModule {}

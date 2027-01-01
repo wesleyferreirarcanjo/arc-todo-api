@@ -13,6 +13,9 @@ const { NeedsService } = require('../dist/goals/needs.service');
 const { GoalJobsService } = require('../dist/goals/goal-jobs.service');
 const { GoalsEventsService } = require('../dist/goals/goals-events.service');
 const { GoalsService } = require('../dist/goals/goals.service');
+const { ControlService } = require('../dist/control/control.service');
+const { MachineGoalsController } = require('../dist/control/machine-goals.controller');
+const { hashMachineToken } = require('../dist/control/machine-token.util');
 const { ProjectAccessService } = require('../dist/projects/project-access.service');
 const { ProjectsService } = require('../dist/projects/projects.service');
 const { TasksService } = require('../dist/tasks/tasks.service');
@@ -131,6 +134,39 @@ withCluster(async (options) => {
     assert.equal(check.goals[0].check, true);
     assert.ok(check.goals[0].check_text.startsWith('/goal Goal '));
     assert.deepEqual(check.now, [[first.displayId]]);
+
+    // A PC that works on goals by itself: only its owner's allowed projects, and asking changes nothing.
+    const control = new ControlService(null, null, null, repo('Machine'), repo('MachineConnectSession'),
+      repo('ControlSession'), repo('ControlToolCall'), repo('TokenUsage'), db);
+    const pc = new MachineGoalsController(control, batches);
+    const link = (token, more = {}) => repo('Machine').save({ ownerUserId: user.id, name: 'PC', kind: 'windows', tokenHash: hashMachineToken(token), ...more });
+    await link('amt_pc');
+    await link('amt_gone', { revokedAt: new Date() });
+    await link('amt_browser', { kind: 'browser' });
+    await link('amt_stranger', { ownerUserId: stranger.id });
+    const ask = (body, token = 'amt_pc') => pc.start(`Bearer ${token}`, { tool: 'codex', ...body });
+    for (const auth of [undefined, 'Bearer x', 'Bearer amt_wrong', 'Bearer amt_gone', 'Bearer amt_browser']) {
+      await assert.rejects(pc.start(auth, { projects: ['pos'], tool: 'codex' }), code('ERR-ARC-CTRL-02'));
+      await assert.rejects(pc.state(auth, { goal_id: elsewhere.id }), code('ERR-ARC-CTRL-02'));
+    }
+    const nothing = { none: 'nothing_ready' };
+    const found = await ask({ projects: ['nope', 'POS'] });
+    assert.deepEqual(found.goal, { id: elsewhere.id, number: elsewhere.displayId, title: 'Other project', project: 'pos' });
+    assert.ok(found.text.startsWith('/goal Goal ') && found.text.includes(`take_job(goal_id="${elsewhere.displayId}")`));
+    assert.deepEqual(await ask({ projects: ['pos'] }), found);
+    assert.deepEqual(await pc.state('Bearer amt_pc', { goal_id: elsewhere.id }), { stage: 'ready', stopped: false, needsYou: false, check: false });
+    assert.deepEqual(await ask({ projects: ['arc'], goal_id: elsewhere.id }), nothing);
+    assert.deepEqual(await ask({ projects: ['pos'] }, 'amt_stranger'), nothing);
+    await assert.rejects(pc.state('Bearer amt_stranger', { goal_id: elsewhere.id }));
+    const waits = await save({ title: 'Waits', stage: 'ready', after: [elsewhere.id] }, [org.id, second.id]);
+    assert.deepEqual(await ask({ projects: ['pos'], goal_id: waits.id }), nothing);
+    const asking = await save({ title: 'Asks', stage: 'ready' }, [org.id, second.id]);
+    await needs.open(asking.id, 'decide', { question: 'Which?', why: 'Both work.', options: [{ id: 'a', label: 'A', good: 'x', bad: 'y' }, { id: 'b', label: 'B', good: 'x', bad: 'y' }], recommended: 'a', rule: 'Use {answer}.' }, 'Codex');
+    assert.deepEqual(await ask({ projects: ['pos'], goal_id: asking.id }), nothing);
+    await repo('Task').update(elsewhere.id, { stopped: true });
+    assert.deepEqual(await ask({ projects: ['pos'] }), nothing);
+    assert.deepEqual(await ask({ projects: ['pos'], goal_id: elsewhere.id }), nothing);
+    assert.equal((await ask({ projects: ['arc'], goal_id: first.id })).text.includes('check=true'), true);
     console.log('goal batches: ok');
   } finally {
     await db.destroy();
