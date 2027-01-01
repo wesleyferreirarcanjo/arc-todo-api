@@ -120,6 +120,10 @@ export class Task {
   @Column({ type: 'text', array: true, default: '{}' })
   touches: string[];
 
+  /** How many agents the goal was planned for; null when the AI did not say. */
+  @Column({ name: 'goal_agents', type: 'smallint', nullable: true })
+  goalAgents: number | null;
+
   @Column({ name: 'goal_suggestion', type: 'jsonb', nullable: true })
   goalSuggestion: { place: Place; size: Size; systemId?: string; featureId?: string; why: string } | null;
 

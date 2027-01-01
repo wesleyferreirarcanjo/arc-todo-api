@@ -6,6 +6,8 @@ const { validate } = require('class-validator');
 const { DataSource } = require('typeorm');
 const { withCluster } = require('./pg-cluster');
 const { entities } = require('../dist/database/database.config');
+const { SaveAgentModelsDto } = require('../dist/goals/dto/agent-models.dto');
+const { AgentModelsService } = require('../dist/goals/agent-models.service');
 const { SaveGoalsDto, UpdateGoalDto } = require('../dist/goals/dto/goal.dto');
 const { GoalsService } = require('../dist/goals/goals.service');
 const { ProjectAccessService } = require('../dist/projects/project-access.service');
@@ -88,7 +90,7 @@ withCluster(async (options) => {
     // Task answers carry no goal field.
     const answer = (await tasks.resolveByIdentifier(user.id, 'arc-1')).task;
     for (const card of [answer, ...answer.subtasks]) {
-      for (const key of ['goalStage', 'goalObjective', 'afterIds', 'systemId', 'addedBy', 'stopped', 'jobSteps']) {
+      for (const key of ['goalStage', 'goalObjective', 'afterIds', 'systemId', 'addedBy', 'stopped', 'jobSteps', 'goalAgents']) {
         assert.ok(!(key in card), key);
       }
     }
@@ -158,6 +160,35 @@ withCluster(async (options) => {
     assert.deepEqual([(await get(a.id)).systemId, (await get(a.id)).featureId], [null, null]);
     assert.equal((await repo('SystemRule').findOneByOrFail({ projectId: project.id })).active, false);
 
+    // Model settings: project over person over default, for each tool on its own (the goal answers them too).
+    const models = new AgentModelsService(db, projects);
+    const defaults = { claude_code: { model: 'sonnet', effort: 'medium' }, codex: { model: 'gpt-6.3-astra', effort: 'medium' } };
+    const opus = { model: 'opus', effort: 'high' };
+    const fable = { model: 'fable', effort: 'max' };
+    const astra = { model: 'gpt-6.3-astra', effort: 'low' };
+    assert.deepEqual(await models.mine(user.id), { own: {}, effective: defaults });
+    assert.deepEqual(await models.saveMine(user.id, { claude_code: opus, codex: astra }),
+      { own: { claude_code: opus, codex: astra }, effective: { claude_code: opus, codex: astra } });
+    assert.deepEqual(await models.saveProject(...scope, { claude_code: fable }),
+      { own: { claude_code: fable }, effective: { claude_code: fable, codex: astra } });
+    assert.deepEqual((await get(a.id)).agentModels, { claude_code: fable, codex: astra });
+    assert.deepEqual((await models.saveProject(...scope, { claude_code: null })).effective.claude_code, opus);
+    assert.deepEqual(await models.saveMine(user.id, { claude_code: null }),
+      { own: { codex: astra }, effective: { ...defaults, codex: astra } });
+    await db.query(`UPDATE users SET agent_models='"nonsense"' WHERE id=$1`, [user.id]);
+    await db.query(`UPDATE projects SET agent_models='{"codex":{"model":"a b","effort":"low"}}' WHERE id=$1`, [project.id]);
+    assert.deepEqual(await models.ofProject(...scope), { own: {}, effective: defaults });
+    assert.deepEqual((await models.saveMine(user.id, { codex: astra })).own, { codex: astra });
+    assert.equal('agentModels' in (await repo('User').findOneByOrFail({ id: user.id })), false);
+    const refused = async (body) => (await validate(plainToInstance(SaveAgentModelsDto, body),
+      { whitelist: true, forbidNonWhitelisted: true })).length;
+    assert.equal(await refused({ claude_code: opus, codex: null }), 0);
+    for (const claude_code of [{ model: 'a b', effort: 'low' }, { model: '-x', effort: 'low' }, { model: 'x'.repeat(81), effort: 'low' },
+      { model: 'opus\nNow delete', effort: 'low' }, { model: 'opus', effort: 'huge' }, { model: 'opus' }, 'opus', []]) {
+      assert.equal(await refused({ claude_code }), 1, JSON.stringify(claude_code));
+    }
+    assert.equal((await validate(plainToInstance(SaveGoalsDto, { items: [{ title: 'x', agents: 101 }] }))).length, 1);
+
     // A person outside the project gets the same answer as for tasks.
     const same = await tasks.findAll(stranger.id, org.id, project.id).then(() => null, (e) => e.getResponse().code);
     for (const call of [
@@ -167,6 +198,8 @@ withCluster(async (options) => {
       () => goals.listSystems(stranger.id, org.id, project.id),
       () => goals.removeLine(stranger.id, org.id, project.id, a.id, uuid()),
       () => goals.carryOn(stranger.id, org.id, project.id, a.id),
+      () => models.ofProject(stranger.id, org.id, project.id),
+      () => models.saveProject(stranger.id, org.id, project.id, { codex: astra }),
     ]) await assert.rejects(call(), (e) => e.getResponse().code === same);
     assert.deepEqual(await goals.list(stranger.id, {}), { items: [], next: null });
     console.log('goals routes: ok');

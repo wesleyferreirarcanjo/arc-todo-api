@@ -19,8 +19,10 @@ import { TaskStatus } from '../tasks/task.enums';
 import { TasksService } from '../tasks/tasks.service';
 import { UserActivityAction } from '../user-activity/user-activity-action.enum';
 import { UserActivityService } from '../user-activity/user-activity.service';
+import { agentModelsOf } from './agent-models.service';
 import { CreateSystemDto, ListGoalsQueryDto, SaveGoalDto, UpdateLineDto, UpdateSystemDto } from './dto/goal.dto';
 import { GoalBatch } from './goal-batch.entity';
+import { isHeld } from './goal-jobs.util';
 import { GoalLine } from './goal-line.entity';
 import { designsOf, linksOf } from './goal-links.service';
 import { waitsForDecision } from './waits-for-decision';
@@ -207,18 +209,21 @@ export class GoalsService {
       this.waitsFor([task], [project]),
       linksOf(manager, task, orgId, userId),
     ]);
-    return toGoal(task, {
-      acronym: project.acronym,
-      jobs,
-      lines,
-      needs,
-      notes,
-      rules,
-      links,
-      waitsFor: waits.get(task.id) ?? [],
-      hasComments: comments > 0,
-      hasEvidence: evidence > 0,
-    });
+    return {
+      ...toGoal(task, {
+        acronym: project.acronym,
+        jobs,
+        lines,
+        needs,
+        notes,
+        rules,
+        links,
+        waitsFor: waits.get(task.id) ?? [],
+        hasComments: comments > 0,
+        hasEvidence: evidence > 0,
+      }),
+      agentModels: (await agentModelsOf(manager, userId, projectId)).effective,
+    };
   }
 
   /** For the routes that change a card already there. New goals need no switch. */
@@ -411,6 +416,7 @@ export class GoalsService {
     if (item.size !== undefined) task.goalSize = item.size;
     if (item.limits !== undefined) task.goalLimits = item.limits;
     if (item.touches !== undefined) task.touches = item.touches;
+    if (item.agents !== undefined) task.goalAgents = item.agents;
 
     const find = (id: string) => systems.find((row) => row.id === id);
     if (item.systemId !== undefined) {
@@ -472,20 +478,71 @@ export class GoalsService {
     jobs: NonNullable<SaveGoalDto['jobs']>,
   ) {
     if (jobs.length === 0) return;
-    const existing = await manager.findBy(Task, { parentTaskId: goal.id });
-    const known = new Set(existing.map((job) => job.title));
+    const steps = await manager.find(Task, {
+      where: { parentTaskId: goal.id },
+      order: { createdAt: 'ASC', taskNumber: 'ASC' },
+    });
+    const sent = new Set<string>();
+    const waits: Array<[Task, string[]]> = [];
+    const now = new Date();
     for (const job of jobs) {
-      if (known.has(job.title)) continue;
-      known.add(job.title);
-      const done = goal.goalStage === 'done';
-      // Attached after the insert: the parent may be uncommitted, and it is already checked.
-      const { saved } = await this.tasks.insertTask(manager, userId, orgId, goal.projectId, {
-        title: job.title,
-        status: done ? TaskStatus.DONE : TaskStatus.TODO,
+      if (sent.has(job.title)) continue;
+      sent.add(job.title);
+      let step = steps.find((row) => row.title === job.title);
+      if (step) {
+        // Of a step already there only what it waits for and touches can change, while nobody works on it.
+        if (job.after === undefined && job.touches === undefined) continue;
+        if (step.goalStage === 'done' || isHeld(step, now)) continue;
+      } else {
+        const done = goal.goalStage === 'done';
+        // Attached after the insert: the parent may be uncommitted, and it is already checked.
+        const { saved } = await this.tasks.insertTask(manager, userId, orgId, goal.projectId, {
+          title: job.title,
+          status: done ? TaskStatus.DONE : TaskStatus.TODO,
+        });
+        saved.parentTaskId = goal.id;
+        saved.jobSteps = job.steps ?? [];
+        step = saved;
+        steps.push(step);
+      }
+      if (job.touches !== undefined) step.touches = job.touches;
+      await manager.save(step);
+      if (job.after !== undefined) waits.push([step, job.after]);
+    }
+    await this.linkSteps(manager, goal.projectId, steps, waits);
+  }
+
+  /** Once every step exists: finds the ones named in `after` and refuses a circle. */
+  private async linkSteps(manager: EntityManager, projectId: string, steps: Task[], waits: Array<[Task, string[]]>) {
+    if (waits.length === 0) return;
+    const { acronym } = await manager.findOneByOrFail(Project, { id: projectId });
+    const find = (ref: string) => {
+      const number = parseTaskDisplayId(ref);
+      return (
+        steps.find((step) => step.id === ref) ??
+        steps.find((step) => step.title === ref) ??
+        (number?.acronym === acronym ? steps.find((step) => step.taskNumber === number.taskNumber) : undefined)
+      );
+    };
+    for (const [step, refs] of waits) {
+      const ids = refs.map((ref) => {
+        const found = find(ref);
+        if (!found) throw appError('GOAL_STEP_UNKNOWN');
+        return found.id;
       });
-      saved.parentTaskId = goal.id;
-      saved.jobSteps = job.steps ?? [];
-      await manager.save(saved);
+      step.afterIds = [...new Set(ids)];
+    }
+    const after = new Map(steps.map((step) => [step.id, step.afterIds ?? []]));
+    for (const [step] of waits) {
+      const seen = new Set<string>();
+      const queue = [...step.afterIds];
+      for (const id of queue) {
+        if (id === step.id) throw appError('GOAL_STEPS_CIRCLE');
+        if (seen.has(id)) continue;
+        seen.add(id);
+        queue.push(...(after.get(id) ?? []));
+      }
+      await manager.save(step);
     }
   }
 

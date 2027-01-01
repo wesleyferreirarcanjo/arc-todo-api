@@ -28,6 +28,10 @@ export class User {
   @Column({ name: 'is_admin', default: false })
   isAdmin: boolean;
 
+  /** Model and effort per AI tool; read only by the agent model settings. */
+  @Column({ name: 'agent_models', type: 'jsonb', nullable: true, select: false })
+  agentModels: import('../goals/agent-models.util').AgentModels | null;
+
   @OneToMany(() => OrganizationMember, (member) => member.user)
   organizationMemberships: OrganizationMember[];
 

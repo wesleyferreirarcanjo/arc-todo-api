@@ -1,10 +1,12 @@
 import { Injectable } from '@nestjs/common';
-import { DataSource, In, IsNull } from 'typeorm';
+import { DataSource, In, IsNull, Not } from 'typeorm';
 import { appError } from '../errors/app-errors';
 import { Project } from '../projects/project.entity';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { ProjectsService } from '../projects/projects.service';
 import { Task } from '../tasks/task.entity';
+import { agentModelsOf } from './agent-models.service';
+import type { AgentModels } from './agent-models.util';
 import type { CreateBatchDto, StartGoalsDto, TakeBatchDto } from './dto/goal-batch.dto';
 import { GoalBatch } from './goal-batch.entity';
 import { GoalLine } from './goal-line.entity';
@@ -36,6 +38,8 @@ export type StartAnswer =
       batch_id: string;
       project: string;
       agents: number;
+      /** What the helpers of this person in this project run on. */
+      agentModels: Required<AgentModels>;
       goals: StartedGoal[];
       /** Groups run at the same time; the goals of one group one after another. */
       now: string[][];
@@ -50,7 +54,8 @@ export type NextGoal =
   | { none: 'nothing_ready' };
 
 const MAX_GOALS = 50;
-const DEFAULT_AGENTS = 3;
+/** The most the batches table takes. */
+const MAX_BATCH_AGENTS = 1000;
 
 const needsCheck = (card: GoalCard) => card.reason === 'Waiting for a second check';
 
@@ -77,7 +82,7 @@ export class GoalBatchesService {
     const project = await this.projects.findOne(userId, orgId, projectId);
     assertOnGoals(project);
     const cards = await this.picked(project, dto.goal_ids);
-    const batch = await this.insert(project, userId, cards, dto.tool, dto.agents);
+    const batch = await this.insert(project, userId, cards, dto.tool);
     return { id: batch.id, text: this.textOf(project, batch, cards), waiting: this.waiting(cards) };
   }
 
@@ -127,7 +132,7 @@ export class GoalBatchesService {
         goals: cards.map((card) => ({ number: card.displayId, title: card.title, stage: card.stage })),
       };
     }
-    return this.answer(project, batch, cards);
+    return this.answer(user.id, project, batch, cards);
   }
 
   /** A batch made and taken in one call: the named goals, a system's or a kind's, else the next one. */
@@ -136,11 +141,11 @@ export class GoalBatchesService {
     assertOnGoals(project);
     const cards = dto.goal_ids ? await this.picked(project, dto.goal_ids) : await this.readyGoals(project, dto);
     if (!cards.length) return { none: 'nothing_ready' };
-    const batch = await this.insert(project, user.id, cards, toolOf(dto.agent_name), Math.min(cards.length, DEFAULT_AGENTS), {
+    const batch = await this.insert(project, user.id, cards, toolOf(dto.agent_name), {
       takenAt: new Date(),
       takenBy: `${dto.agent_name} (${user.username})`,
     });
-    return this.answer(project, batch, cards);
+    return this.answer(user.id, project, batch, cards);
   }
 
   /**
@@ -159,7 +164,7 @@ export class GoalBatchesService {
       if (!card) continue;
       return {
         goal: { id: card.id, number: card.displayId, title: card.title, project: project.acronym },
-        text: this.textOf(project, { id: card.id, tool: want.tool, agents: 1 }, [card]),
+        text: this.textOf(project, { id: card.id, tool: want.tool }, [card]),
       };
     }
     return { none: 'nothing_ready' };
@@ -214,9 +219,11 @@ export class GoalBatchesService {
     userId: string,
     cards: GoalCard[],
     tool: StartTool,
-    agents: number,
     taken: Partial<Pick<GoalBatch, 'takenAt' | 'takenBy'>> = {},
   ): Promise<GoalBatch> {
+    const rows = await this.dataSource.getRepository(Task).findBy({ id: In(cards.map((card) => card.id)) });
+    // ponytail: 50 goals of 100 agents each pass what the table takes; raise its CHECK if that ever matters.
+    const agents = Math.min(rows.reduce((sum, row) => sum + (row.goalAgents ?? 1), 0), MAX_BATCH_AGENTS);
     const repository = this.dataSource.getRepository(GoalBatch);
     const batch = await repository.save(
       repository.create({ projectId: project.id, taskIds: cards.map((card) => card.id), tool, agents, createdById: userId, ...taken }),
@@ -224,16 +231,19 @@ export class GoalBatchesService {
     return batch;
   }
 
-  private async answer(project: Project, batch: GoalBatch, cards: GoalCard[]): Promise<StartAnswer> {
+  private async answer(userId: string, project: Project, batch: GoalBatch, cards: GoalCard[]): Promise<StartAnswer> {
     const ids = cards.map((card) => card.id);
     const manager = this.dataSource.manager;
     const [rows, lines] = ids.length
       ? await Promise.all([
-          manager.findBy(Task, { id: In(ids) }),
+          manager.find(Task, { where: [{ id: In(ids) }, { parentTaskId: In(ids), goalStage: Not('done') }] }),
           manager.find(GoalLine, { where: { taskId: In(ids) }, order: { position: 'ASC' } }),
         ])
       : [[], []];
-    const touches = new Map(rows.map((row) => [row.id, row.touches ?? []]));
+    // A goal changes what it names and what its unfinished steps name: take_job refuses on either.
+    const touches = new Map(
+      ids.map((id) => [id, [...new Set(rows.flatMap((row) => (row.id === id || row.parentTaskId === id ? (row.touches ?? []) : [])))]]),
+    );
     const goals: StartedGoal[] = cards.map((card) => {
       const check = needsCheck(card);
       const leftOut = card.stopped ? 'stopped by the person' : card.need ? 'needs the person' : !startable(card) ? card.stage : null;
@@ -251,7 +261,6 @@ export class GoalBatchesService {
             goals: [{ displayId: card.displayId, title: card.title, check }],
             batchId: batch.id,
             tool: batch.tool,
-            agents: 1,
           }),
         }),
         ...(leftOut && { left_out: leftOut }),
@@ -271,6 +280,7 @@ export class GoalBatchesService {
       batch_id: batch.id,
       project: project.acronym,
       agents: batch.agents,
+      agentModels: (await agentModelsOf(manager, userId, project.id)).effective,
       goals,
       now: plan.now.map((group) => group.map((goal) => goal.displayId)),
       later: plan.later.map(({ goal, waitsFor }) => ({ goal: goal.displayId, waitsFor })),
@@ -281,13 +291,12 @@ export class GoalBatchesService {
     for (const card of cards) this.events.goal(projectId, card.id);
   }
 
-  private textOf(project: Project, batch: Pick<GoalBatch, 'id' | 'tool' | 'agents'>, cards: GoalCard[]): string {
+  private textOf(project: Project, batch: Pick<GoalBatch, 'id' | 'tool'>, cards: GoalCard[]): string {
     return startText({
       project: project.acronym,
       goals: cards.map((card) => ({ displayId: card.displayId, title: card.title, check: needsCheck(card) })),
       batchId: batch.id,
       tool: batch.tool,
-      agents: batch.agents,
     });
   }
 

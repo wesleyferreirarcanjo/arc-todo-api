@@ -5,6 +5,7 @@ import type { GoalLine, LineProof } from './goal-line.entity';
 import type { GoalLink } from './goal-links.service';
 import type { GoalNeed } from './goal-need.entity';
 import type { GoalNote } from './goal-note.entity';
+import type { AgentModels } from './agent-models.util';
 import { HOLD_MS } from './goal-jobs.util';
 import type { GoalStage, Place, Size } from './goal-stage.util';
 import type { SystemRule } from './system-rule.entity';
@@ -52,6 +53,9 @@ export type Job = {
   state: 'waiting' | 'working' | 'done';
   steps: string[];
   stepAt: number | null;
+  touches: string[];
+  /** Numbers of the steps it waits for that are not done. */
+  waitsFor: string[];
   /** Set while an agent run holds the job. */
   runId?: string;
 };
@@ -98,6 +102,10 @@ export type Rule = {
 export type Goal = Omit<GoalCard, 'jobs' | 'lines'> & {
   objective: string;
   limits: string[];
+  /** Agents planned to work on it at once. */
+  agents: number | null;
+  /** What the helpers of this person in this project run on. */
+  agentModels: Required<AgentModels>;
   lines: Line[];
   jobs: Job[];
   needs: Need[];
@@ -169,7 +177,8 @@ export function toGoalCard(task: Task, context: CardContext): GoalCard {
   };
 }
 
-export function toJob(task: Task, acronym: string, now = new Date()): Job {
+/** `siblings` are the goal's jobs, among them the ones this job waits for. */
+export function toJob(task: Task, acronym: string, siblings: Task[] = [], now = new Date()): Job {
   return {
     id: task.id,
     displayId: formatTaskDisplayId(acronym, task.taskNumber),
@@ -177,6 +186,10 @@ export function toJob(task: Task, acronym: string, now = new Date()): Job {
     state: task.goalStage === 'done' ? 'done' : task.goalStage === 'running' ? 'working' : 'waiting',
     steps: task.jobSteps,
     stepAt: task.jobStepAt,
+    touches: task.touches ?? [],
+    waitsFor: siblings
+      .filter((other) => other.goalStage !== 'done' && task.afterIds?.includes(other.id))
+      .map((other) => formatTaskDisplayId(acronym, other.taskNumber)),
     ...(task.heldByRunId && task.heldUntil && task.heldUntil > now && { runId: task.heldByRunId }),
   };
 }
@@ -191,14 +204,15 @@ export function toGoal(
     hasComments: boolean;
     hasEvidence: boolean;
   },
-): Goal {
+): Omit<Goal, 'agentModels'> {
   const overview = task.businessDescription ?? task.description;
   return {
     ...toGoalCard(task, context),
     objective: task.goalObjective ?? '',
     limits: task.goalLimits,
+    agents: task.goalAgents ?? null,
     lines: context.lines.map(({ id, position, text, done, proof, source }) => ({ id, position, text, done, proof, source })),
-    jobs: context.jobs.map((job) => toJob(job, context.acronym)),
+    jobs: context.jobs.map((job) => toJob(job, context.acronym, context.jobs)),
     needs: context.needs.map((need) => ({
       id: need.id,
       kind: need.kind,
@@ -266,5 +280,8 @@ if (require.main === module) {
   assert.deepEqual(work(job({ taskNumber: 9, jobSteps: [] }), job({ taskNumber: 8 })), { steps: { done: 0, total: 3 }, heardAt: null });
   assert.deepEqual(work(job({ goalStage: 'done' })), { steps: null, heardAt: null });
   assert.equal(toGoalCard(task({}), { ...context, jobs: [job({})] }).work, undefined);
+  const steps = [job({ id: 'x', goalStage: 'done' }), job({ id: 'y', taskNumber: 9 })];
+  const waiting = toJob(job({ afterIds: ['x', 'y', 'gone'], touches: ['api'] }), 'arc', steps);
+  assert.deepEqual([waiting.touches, waiting.waitsFor], [['api'], ['#arc-9']]);
   console.log('goal view: ok');
 }

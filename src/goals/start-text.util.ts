@@ -20,21 +20,23 @@ export function startText(input: {
   goals: StartGoal[];
   batchId: string;
   tool: StartTool;
-  agents: number;
 }): string {
-  const { project, goals, batchId, tool, agents } = input;
+  const { project, goals, batchId, tool } = input;
   const single = goals.length === 1 ? goals[0] : null;
   const finish = single
     ? `Goal ${single.displayId} in Arc Todo project ${project} is Done or needs the person.`
     : `Every goal of batch ${batchId.slice(0, 8)} in Arc Todo project ${project} is Done or needs the person.`;
-  const call = single
-    ? `take_job(goal_id="${single.displayId}"${single.check ? ', check=true' : ''})`
-    : `start_goals(batch_id="${batchId}")`;
+  // Reading takes no step, so the agent that leads keeps none for itself. Only a check is taken at once.
+  const call = !single
+    ? `start_goals(batch_id="${batchId}")`
+    : single.check
+      ? `take_job(goal_id="${single.displayId}", check=true)`
+      : `get_goal(goal_id="${single.displayId}")`;
   const lines = (list: string) => [
     tool === 'other' ? `Work until this is true: ${finish}` : `/goal ${finish}`,
     `Use the arc-todo-goals skill. Call ${call}.`,
     `${single ? 'Goal' : 'Goals'}: ${list}`,
-    ...(single ? [] : [agents > 1 ? `Up to ${agents} agents at the same time.` : 'One agent at a time.']),
+    'Run as many helpers side by side as the steps allow.',
     `This folder must belong to project ${project}. If it does not, change nothing and say so.`,
   ].join('\n');
 
@@ -87,12 +89,12 @@ if (require.main === module) {
     { displayId: '#arc-12', title: 'Repeat posts every week' },
     { displayId: '#arc-15', title: 'Faster\nupload' },
   ];
-  const base = { project: 'arc', goals, batchId, agents: 3 };
+  const base = { project: 'arc', goals, batchId };
   const batch = [
     '/goal Every goal of batch 3f9a1c22 in Arc Todo project arc is Done or needs the person.',
     `Use the arc-todo-goals skill. Call start_goals(batch_id="${batchId}").`,
     'Goals: #arc-12 Repeat posts every week, #arc-15 Faster upload',
-    'Up to 3 agents at the same time.',
+    'Run as many helpers side by side as the steps allow.',
     'This folder must belong to project arc. If it does not, change nothing and say so.',
   ].join('\n');
   assert.equal(startText({ ...base, tool: 'claude_code' }), batch);
@@ -101,15 +103,15 @@ if (require.main === module) {
     startText({ ...base, tool: 'other' }),
     batch.replace('/goal ', 'Work until this is true: '),
   );
-  assert.ok(startText({ ...base, tool: 'other', agents: 1 }).includes('One agent at a time.'));
 
   const one = startText({ ...base, goals: [goals[0]], tool: 'claude_code' });
   assert.equal(
     one,
     [
       '/goal Goal #arc-12 in Arc Todo project arc is Done or needs the person.',
-      'Use the arc-todo-goals skill. Call take_job(goal_id="#arc-12").',
+      'Use the arc-todo-goals skill. Call get_goal(goal_id="#arc-12").',
       'Goal: #arc-12 Repeat posts every week',
+      'Run as many helpers side by side as the steps allow.',
       'This folder must belong to project arc. If it does not, change nothing and say so.',
     ].join('\n'),
   );

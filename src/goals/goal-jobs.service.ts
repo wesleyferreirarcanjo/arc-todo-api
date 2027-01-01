@@ -131,12 +131,12 @@ export class GoalJobsService {
         if (job.goalStage === 'done') return none('done');
         // Asking again for the job this run already holds is fine.
         const row = job.heldByRunId === run.id ? ({ ...job, heldByRunId: null } as Task) : job;
-        const free = nextJob({ stopped: false, waitsFor }, [row], heldTouches, now);
+        const free = nextJob({ stopped: false, waitsFor }, [row], heldTouches, now, jobs);
         found = typeof free === 'string' ? free : job;
       } else {
         // A job this run just gave up as stuck is not picked again for it.
         const left = holding ? jobs.filter((job) => job.id !== holding.id) : jobs;
-        found = nextJob({ stopped: false, waitsFor }, left, heldTouches, now);
+        found = nextJob({ stopped: false, waitsFor }, left, heldTouches, now, jobs);
       }
       // Two goals that touch the same files are never worked on at the same time.
       if (typeof found !== 'string') {
@@ -147,6 +147,12 @@ export class GoalJobsService {
       }
       if (typeof found === 'string') {
         if (found === 'waits') return none(found, { for: waitsFor });
+        if (found === 'step_waits') {
+          const waiting = jobs.filter((job) =>
+            dto.job_id ? job.id === dto.job_id : job.goalStage !== 'done' && !isHeld(job, now),
+          );
+          return none(found, { for: [...new Set(waiting.flatMap((job) => toJob(job, project.acronym, jobs).waitsFor))] });
+        }
         if (found === 'all_held' || found === 'touches') return none(found, { holder: await this.holderOf(manager, others) });
         return none(found);
       }
@@ -165,7 +171,7 @@ export class GoalJobsService {
       }
       const job = await manager.findOneByOrFail(Task, { id: found.id });
       return {
-        result: { job: toJob(job, project.acronym), run_id: run.id, ...(await this.context(manager, project, goal)) },
+        result: { job: toJob(job, project.acronym, jobs), run_id: run.id, ...(await this.context(manager, project, goal)) },
         changed,
       };
     });

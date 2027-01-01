@@ -35,6 +35,19 @@ export class GoalJobDto {
   @IsArray()
   @IsString({ each: true })
   steps?: string[];
+
+  /** Steps of the same goal it waits for: title, number or id. */
+  @Given()
+  @IsArray()
+  @IsString({ each: true })
+  @IsNotEmpty({ each: true })
+  after?: string[];
+
+  /** The parts it changes; two held steps never share one. */
+  @Given()
+  @IsArray()
+  @IsString({ each: true })
+  touches?: string[];
 }
 
 export class SaveGoalDto {
@@ -75,6 +88,13 @@ export class SaveGoalDto {
   @IsOptional()
   @IsIn(SIZES)
   size?: Size | null;
+
+  /** Agents planned to work on it at once. */
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  agents?: number | null;
 
   @Given()
   @IsIn(STAGES)

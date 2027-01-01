@@ -192,6 +192,46 @@ withCluster(async (options) => {
     const idea = await save({ title: 'Idea', jobs: [{ title: 'A' }] });
     assert.equal((await take(idea, 'w')).none, 'not_ready');
 
+    // Two steps that do not depend on each other are held at once; a waiting step is skipped and given out later.
+    const module_ = await save({ title: 'Module', stage: 'ready', agents: 2, jobs: [
+      { title: 'Base', touches: ['db'] },
+      { title: 'Screen', after: ['Base'], touches: ['web'] },
+      { title: 'Docs', touches: ['docs'] },
+    ] });
+    const steps = async () => (await get(module_.id)).jobs;
+    const [baseStep, screenStep] = await steps();
+    assert.equal((await get(module_.id)).agents, 2);
+    assert.deepEqual([screenStep.waitsFor, screenStep.touches], [[baseStep.displayId], ['web']]);
+    const both = await Promise.all([take(module_, 'p1'), take(module_, 'p2')]);
+    assert.deepEqual(both.map((r) => r.job?.title).sort(), ['Base', 'Docs']);
+    const waiting = { none: 'step_waits', for: [baseStep.displayId] };
+    assert.deepEqual(await take(module_, 'p3'), waiting);
+    assert.deepEqual(await take(module_, 'p3', { job_id: screenStep.id }), waiting);
+    // A held step keeps what it waits for and touches.
+    await save({ id: module_.id, jobs: [{ title: 'Base', after: ['Docs'], touches: ['x'] }] });
+    assert.deepEqual([(await steps())[0].touches, (await row(baseStep.id)).afterIds], [['db'], []]);
+    await report(module_, both.find((r) => r.job.title === 'Base'), { state: 'done' });
+    const screen = await take(module_, 'p3');
+    assert.deepEqual([screen.job.title, screen.job.waitsFor], ['Screen', []]);
+
+    // Steps are named by title, number or id, also ones saved in the same call. A circle or a stranger saves nothing.
+    const chain = await save({ title: 'Chain', stage: 'ready', jobs: [{ title: 'Last', after: ['First'] }, { title: 'First' }] });
+    const [last, head] = (await get(chain.id)).jobs;
+    assert.deepEqual(last.waitsFor, [head.displayId]);
+    assert.equal((await take(chain, 'c')).job.id, head.id);
+    await save({ id: chain.id, jobs: [{ title: 'Third', after: [head.displayId, last.id] }] });
+    assert.deepEqual((await get(chain.id)).jobs[2].waitsFor.sort(), [last.displayId, head.displayId].sort());
+    const count = await repo('Task').count();
+    for (const [sent, error] of [
+      [[{ title: 'New' }, { title: 'Last', after: ['Third'] }], 'ERR-ARC-GOAL-07'],
+      [[{ title: 'A1', after: ['A2'] }, { title: 'A2', after: ['A1'] }], 'ERR-ARC-GOAL-07'],
+      [[{ title: 'Self', after: ['Self'] }], 'ERR-ARC-GOAL-07'],
+      [[{ title: 'New', after: ['Nothing'] }], 'ERR-ARC-GOAL-06'],
+      [[{ title: 'New', after: [screen.job.displayId] }], 'ERR-ARC-GOAL-06'],
+    ]) await assert.rejects(save({ id: chain.id, jobs: sent }), code(error));
+    assert.equal(await repo('Task').count(), count);
+    assert.deepEqual((await row(last.id)).afterIds, [head.id]);
+
     // Proof and the second check.
     const proved = await save({ title: 'Proved', stage: 'ready', size: 'medium', lines: ['Works', 'Refuses'], jobs: [{ title: 'Build' }] });
     await repo('Task').update({ parentTaskId: proved.id }, { category: 'coding' });

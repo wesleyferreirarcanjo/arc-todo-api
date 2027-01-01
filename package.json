@@ -30,7 +30,7 @@
     "test:goal-jobs": "npm run build && node dist/goals/goal-jobs.util.js && node scripts/goal-jobs.self-check.js",
     "test:goal-links": "npm run build && node scripts/goal-links.self-check.js",
     "test:live-errors": "npm run build && node dist/goals/live-errors.util.js && node scripts/live-errors.self-check.js",
-    "test:goals": "npm run build && node dist/goals/goal-stage.util.js && node scripts/goals-migration.self-check.js && node dist/goals/goal-view.util.js && node scripts/goals-routes.self-check.js",
+    "test:goals": "npm run build && node dist/goals/goal-stage.util.js && node scripts/goals-migration.self-check.js && node dist/goals/goal-view.util.js && node dist/goals/agent-models.util.js && node scripts/goals-routes.self-check.js",
     "test:goal-plan": "npm run build && node scripts/goal-plan.self-check.js",
     "test:goal-needs": "npm run build && node dist/goals/need.util.js && node scripts/goal-needs.self-check.js",
     "test:mobile-evidence-token": "npm run build && node dist/tasks/mobile-evidence-token.util.js",
