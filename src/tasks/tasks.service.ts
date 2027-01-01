@@ -18,6 +18,7 @@ import { assistedEnabled } from '../projects/assisted-project';
 import { Project } from '../projects/project.entity';
 import { ProjectsService } from '../projects/projects.service';
 import { MinioStorageService } from '../storage/minio-storage.service';
+import { publishChange } from '../news/goal-change';
 import { notifyFinished } from '../push/goal-finished';
 import { PushService } from '../push/push.service';
 import { QaQueueEventsService } from '../qa-queue/qa-queue-events.service';
@@ -803,6 +804,7 @@ export class TasksService {
       if (project?.goalsSince) {
         // On goals only a finished goal is news; "needs you" has its own notification.
         if (dto.status === TaskStatus.DONE && !saved.parentTaskId) {
+          await publishChange(this.dataSource.manager, saved);
           void notifyFinished(this.dataSource.manager, this.pushService, saved, project.name, enriched.displayId, userId);
         }
       } else if (notable) {

@@ -9,7 +9,7 @@ import { UpdatePushPreferencesDto } from './dto/update-push-preferences.dto';
 import { PushPreference } from './push-preference.entity';
 import { PushSubscription } from './push-subscription.entity';
 
-export type PushEventKind = 'comment' | 'status_gate' | 'due_today' | 'needs_you';
+export type PushEventKind = 'comment' | 'status_gate' | 'due_today' | 'needs_you' | 'news';
 
 export interface PushPayload {
   title: string;
