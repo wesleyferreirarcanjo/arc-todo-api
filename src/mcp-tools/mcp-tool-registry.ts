@@ -1437,6 +1437,22 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     sortOrder: 264,
   },
   {
+    key: 'workflow_coverage',
+    group: 'qa',
+    displayName: 'Workflow coverage',
+    description: "Read how many flows each app has and which its workflows cover. With map_id: module counts and the flows not covered.",
+    defaultEnabled: true,
+    sortOrder: 270,
+  },
+  {
+    key: 'workflow_coverage_save',
+    group: 'qa',
+    displayName: 'Workflow coverage save',
+    description: "Replace the flows of one map that a workflow proves, or mark one flow as not testable on a screen. Link a flow only when a step performs it and checks its outcome. Library owner only.",
+    defaultEnabled: true,
+    sortOrder: 271,
+  },
+  {
     key: 'workflow_publish',
     group: 'qa',
     displayName: 'Workflow publish',

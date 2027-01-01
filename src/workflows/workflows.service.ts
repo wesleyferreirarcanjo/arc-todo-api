@@ -56,7 +56,7 @@ function projectIdList(value: unknown): string[] {
 
 // Last result is the caller's newest run of the revision, so the library can filter and page by it.
 const results = ['running', 'failed', 'passed', 'blocked', 'none'];
-const library = (result: string) => `WITH library AS (
+export const library = (result: string) => `WITH library AS (
  SELECT w.id AS "workflowId", r.id AS "revisionId", r.revision,
  w.published_revision AS "publishedRevision",
  CAST(r.created_at AS TEXT) AS changed, r.draft->>'journey' AS name, r.draft->>'module' AS module,

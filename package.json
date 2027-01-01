@@ -6,6 +6,7 @@
   "scripts": {
     "build": "nest build",
     "test:screen-graph": "npm run build && node dist/workflows/screen-graph.check.js",
+    "test:flow-coverage": "npm run build && node dist/workflows/flow-coverage.check.js && node scripts/workflow-coverage.self-check.js",
     "test:test-environment": "npm run build && node dist/workflows/test-environment.check.js",
     "test:film": "npm run build && node dist/qa-runs/film.check.js",
     "start": "nest start",

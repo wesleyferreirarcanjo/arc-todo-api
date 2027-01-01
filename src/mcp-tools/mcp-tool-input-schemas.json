@@ -9302,6 +9302,225 @@
     "title": "Review",
     "type": "object"
   },
+  "workflow_coverage": {
+    "additionalProperties": false,
+    "properties": {
+      "all": {
+        "default": false,
+        "description": "Return covered and skipped flows too.",
+        "title": "All",
+        "type": "boolean"
+      },
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Arc Todo JWT, only when the client cannot send an Authorization header",
+        "title": "Arc Todo Token"
+      },
+      "map_id": {
+        "anyOf": [
+          {
+            "maxLength": 63,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Product map, e.g. cloud. Omit for the totals of every app.",
+        "title": "Map Id"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "description": "UUID or acronym.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Project Id",
+        "type": "string"
+      }
+    },
+    "required": [
+      "project_id"
+    ],
+    "title": "Coverage",
+    "type": "object"
+  },
+  "workflow_coverage_save": {
+    "$defs": {
+      "Flow": {
+        "additionalProperties": false,
+        "properties": {
+          "caseId": {
+            "default": "",
+            "description": "Omit only for a feature without cases.",
+            "maxLength": 80,
+            "title": "Caseid",
+            "type": "string"
+          },
+          "featureId": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Featureid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "featureId"
+        ],
+        "title": "Flow",
+        "type": "object"
+      },
+      "Skip": {
+        "additionalProperties": false,
+        "properties": {
+          "caseId": {
+            "default": "",
+            "description": "Omit only for a feature without cases.",
+            "maxLength": 80,
+            "title": "Caseid",
+            "type": "string"
+          },
+          "featureId": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Featureid",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why no screen shows its outcome; null removes the mark.",
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "featureId",
+          "reason"
+        ],
+        "title": "Skip",
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Arc Todo JWT, only when the client cannot send an Authorization header",
+        "title": "Arc Todo Token"
+      },
+      "flows": {
+        "anyOf": [
+          {
+            "items": {
+              "$ref": "#/$defs/Flow"
+            },
+            "maxItems": 500,
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Every flow of this map the workflow proves. Empty for none.",
+        "title": "Flows"
+      },
+      "id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Workflow whose flows are replaced.",
+        "title": "Id"
+      },
+      "map_id": {
+        "maxLength": 63,
+        "minLength": 1,
+        "title": "Map Id",
+        "type": "string"
+      },
+      "organization_id": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Organization Id"
+      },
+      "project_id": {
+        "description": "UUID or acronym.",
+        "maxLength": 200,
+        "minLength": 1,
+        "title": "Project Id",
+        "type": "string"
+      },
+      "skip": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Skip"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Instead of id and flows: a flow that cannot be tested on a screen."
+      }
+    },
+    "required": [
+      "project_id",
+      "map_id"
+    ],
+    "title": "CoverageSave",
+    "type": "object"
+  },
   "workflow_publish": {
     "additionalProperties": false,
     "properties": {
