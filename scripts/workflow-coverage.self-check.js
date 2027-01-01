@@ -11,6 +11,11 @@ const { WorkflowProjectLinks1790902118000 } = require('../dist/migrations/179090
 const { ProjectProduct1790900500000 } = require('../dist/migrations/1790900500000-ProjectProduct');
 const { ProductMaps1790900600000 } = require('../dist/migrations/1790900600000-ProductMaps');
 const { WorkflowFlows1790902161000 } = require('../dist/migrations/1790902161000-WorkflowFlows');
+const { ForbiddenException, Module, ValidationPipe } = require('@nestjs/common');
+const { NestFactory } = require('@nestjs/core');
+const { JwtAuthGuard } = require('../dist/auth/jwt-auth.guard');
+const { ProjectAccessService } = require('../dist/projects/project-access.service');
+const { WorkflowsModule } = require('../dist/workflows/workflows.module');
 const { withCluster } = require('./pg-cluster');
 
 const step = {
@@ -28,6 +33,28 @@ const draft = (journey) => ({
 });
 const status = (code) => (e) => e.status === code;
 
+// The real controllers and providers of WorkflowsModule; only the login and the project access are stand-ins.
+async function serve(db, access) {
+  JwtAuthGuard.prototype.canActivate = (context) => {
+    const req = context.switchToHttp().getRequest();
+    req.user = { id: req.headers['x-user'] };
+    return !!req.user.id;
+  };
+  class CheckModule {}
+  Module({
+    controllers: Reflect.getMetadata('controllers', WorkflowsModule),
+    providers: [
+      ...Reflect.getMetadata('providers', WorkflowsModule),
+      { provide: DataSource, useValue: db },
+      { provide: ProjectAccessService, useValue: access },
+    ],
+  })(CheckModule);
+  const app = await NestFactory.create(CheckModule, { logger: ['error'] });
+  app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
+  await app.listen(0, '127.0.0.1');
+  return app;
+}
+
 async function check(db) {
   const [project, other, owner, member, outsider] = Array.from({ length: 5 }, randomUUID);
   await db.query("INSERT INTO projects VALUES ($1,'Arc'),($2,'Other')", [project, other]);
@@ -37,7 +64,7 @@ async function check(db) {
   );
   const access = {
     async assertProjectAccess(user) {
-      if (user === outsider) throw Object.assign(new Error('denied'), { status: 403 });
+      if (user === outsider) throw new ForbiddenException();
     },
     listAccessibleProjects: async () => [{ id: project, name: 'Arc', organizationId: 'org' }],
   };
@@ -151,14 +178,53 @@ async function check(db) {
   assert.deepEqual(await forgotten('todo'), []);
   assert.deepEqual(await forgotten('extension'), []);
 
+  // The same through HTTP: routes, status codes and bodies.
+  const app = await serve(db, access);
+  try {
+    const root = (await app.getUrl()) + `/projects/${project}/workflows/`;
+    const http = async (user, method, path, body) => {
+      const res = await fetch(root + path, {
+        method, headers: { 'x-user': user, 'content-type': 'application/json' }, body: body && JSON.stringify(body),
+      });
+      return { status: res.status, cache: res.headers.get('cache-control'), body: await res.json() };
+    };
+    const one = await http(owner, 'GET', 'coverage?mapId=todo');
+    assert.deepEqual([one.status, one.cache], [200, 'private, no-store']);
+    assert.deepEqual(one.body, JSON.parse(JSON.stringify(await service.read(owner, project, 'todo'))));
+    assert.equal((await http(member, 'GET', 'coverage')).body.apps.length, 3);
+    assert.equal((await http(outsider, 'GET', 'coverage')).status, 403);
+    for (const [path, code] of [['nope', 404], ['a&mapId=b', 404], ['%00', 400]])
+      assert.equal((await http(owner, 'GET', 'coverage?mapId=' + path)).status, code);
+    const body = { mapId: 'todo', flows: [{ featureId: 'create', caseId: 'ok' }] };
+    assert.equal((await http(member, 'PUT', creates + '/flows', body)).status, 403);
+    assert.equal((await http(owner, 'PUT', creates + '/flows', body)).status, 200);
+    assert.deepEqual(await counts(), [4, 2, 0, 50]);
+    body.flows.push({ featureId: 'move' });
+    assert.equal((await http(owner, 'PUT', creates + '/flows', body)).status, 200);
+    const skip = { mapId: 'todo', featureId: 'move', caseId: '', reason: 'No screen' };
+    assert.equal((await http(member, 'PUT', 'flow-skips', skip)).status, 403);
+    assert.equal((await http(owner, 'PUT', 'flow-skips', { ...skip, reason: 'a\0b' })).status, 400);
+    assert.equal((await http(owner, 'PUT', 'flow-skips', skip)).status, 200);
+    assert.deepEqual(await counts(), [3, 2, 1, 66]);
+    assert.equal((await http(owner, 'PUT', 'flow-skips', { ...skip, reason: null })).status, 200);
+    assert.deepEqual(await counts(), [4, 3, 0, 75]);
+  } finally {
+    await app.close();
+  }
+
   // The map is the only list of flows.
+  await service.saveSkip(owner, project, 'todo', offline, 'No screen shows it');
   await record('todo', 'delete', 'feature', 'board');
-  assert.deepEqual(await counts(), [5, 3, 0, 60]);
+  assert.deepEqual(await counts(), [4, 3, 1, 75]);
   await db.query(
     `UPDATE project_product_records SET body='{"cases":[{"id":"cancel","label":"Cancel"}]}' WHERE map_id='todo' AND id='create'`);
   assert.deepEqual(await counts(), [3, 2, 0, 66]);
   assert.deepEqual(
     (await service.read(owner, project, 'todo')).stale, [{ featureId: 'create', caseId: 'ok', workflowId: creates }]);
+
+  // A mark whose flow left the map can still be removed, once.
+  await service.saveSkip(owner, project, 'todo', offline, null);
+  await assert.rejects(service.saveSkip(owner, project, 'todo', offline, null), status(400));
 
   assert.deepEqual((await service.read(owner, project)).apps, [
     { mapId: 'extension', name: 'Arc Extension', total: 1, covered: 0, skipped: 0, percent: 0 },

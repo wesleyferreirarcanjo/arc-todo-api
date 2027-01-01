@@ -14,6 +14,7 @@ import { WorkflowRevisions } from './revisions';
   providers: [
     WorkflowImpact,
     WorkflowsService,
+    FlowCoverageService,
     WorkflowRevisions,
     { provide: 'WorkflowRevisions', useExisting: WorkflowRevisions },
   ],

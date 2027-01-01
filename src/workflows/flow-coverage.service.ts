@@ -13,6 +13,9 @@ import { library } from './workflows.service';
 
 const MAX_FLOWS = 500;
 const MAX_REASON = 300;
+/** PostgreSQL text cannot hold a NUL character. */
+const isText = (value: unknown): value is string =>
+  typeof value === 'string' && !value.includes('\0');
 type InMap<T> = T & { mapId: string };
 
 function flowRef(value: unknown): FlowRef {
@@ -20,9 +23,9 @@ function flowRef(value: unknown): FlowRef {
   if (
     !flow ||
     typeof flow !== 'object' ||
-    typeof flow.featureId !== 'string' ||
+    !isText(flow.featureId) ||
     !flow.featureId ||
-    (flow.caseId !== undefined && typeof flow.caseId !== 'string')
+    (flow.caseId !== undefined && !isText(flow.caseId))
   )
     throw new BadRequestException('Each flow needs a featureId and, for a case, its caseId');
   return { featureId: flow.featureId, caseId: flow.caseId ?? '' };
@@ -38,7 +41,7 @@ export class FlowCoverageService {
 
   /** Without mapId: the totals of each app. With it: every module, feature and flow of that app. */
   async read(userId: string, projectId: string, mapId?: unknown) {
-    if (mapId !== undefined && typeof mapId !== 'string')
+    if (mapId !== undefined && !isText(mapId))
       throw new BadRequestException('Invalid map');
     await this.access.assertProjectAccess(userId, projectId);
     const maps: { mapId: string; name: string }[] = await this.db.query(
@@ -118,18 +121,22 @@ export class FlowCoverageService {
   async saveSkip(userId: string, projectId: string, mapId: unknown, flow: unknown, reason: unknown) {
     const ref = flowRef(flow);
     const text = typeof reason === 'string' ? reason.trim() : reason;
-    if (text !== null && (typeof text !== 'string' || !text || text.length > MAX_REASON))
+    if (text !== null && (!isText(text) || !text || text.length > MAX_REASON))
       throw new BadRequestException(`reason must be 1 to ${MAX_REASON} characters, or null to remove it`);
     await this.authorize(userId, projectId);
     await this.db.transaction(async (manager) => {
-      await this.assertFlows(manager, projectId, mapId, [ref]);
       const key = [projectId, mapId, ref.featureId, ref.caseId];
-      if (text === null)
-        await manager.query(
-          'DELETE FROM workflow_flow_skips WHERE project_id=$1 AND map_id=$2 AND feature_id=$3 AND case_id=$4',
+      if (text === null && isText(mapId)) {
+        // A mark can outlive its flow, so an existing one is removed without asking the map.
+        const [removed]: [unknown[]] = await manager.query(
+          `DELETE FROM workflow_flow_skips
+           WHERE project_id=$1 AND map_id=$2 AND feature_id=$3 AND case_id=$4 RETURNING 1`,
           key,
         );
-      else
+        if (removed.length) return;
+      }
+      await this.assertFlows(manager, projectId, mapId, [ref]);
+      if (text !== null)
         await manager.query(
           `INSERT INTO workflow_flow_skips (project_id, map_id, feature_id, case_id, reason)
            VALUES ($1,$2,$3,$4,$5)
@@ -156,7 +163,7 @@ export class FlowCoverageService {
   }
 
   private async assertFlows(manager: EntityManager, projectId: string, mapId: unknown, refs: FlowRef[]) {
-    if (typeof mapId !== 'string' || !mapId) throw new BadRequestException('mapId is required');
+    if (!isText(mapId) || !mapId) throw new BadRequestException('mapId is required');
     const maps: unknown[] = await manager.query(
       'SELECT 1 FROM project_products WHERE project_id=$1 AND map_id=$2 FOR KEY SHARE',
       [projectId, mapId],

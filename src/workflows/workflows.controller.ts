@@ -8,6 +8,7 @@ import {
   ParseIntPipe,
   ParseUUIDPipe,
   Post,
+  Put,
   Query,
   Req,
   UseGuards,
@@ -30,6 +31,7 @@ export class WorkflowsController {
     private readonly impact: WorkflowImpact,
     private readonly service: WorkflowsService,
     private readonly revisions: WorkflowRevisions,
+    private readonly flowCoverage: FlowCoverageService,
   ) {}
 
   @Get()
@@ -53,6 +55,39 @@ export class WorkflowsController {
       order,
       result,
     );
+  }
+
+  @Get('coverage')
+  @Header('Cache-Control', 'private, no-store')
+  coverage(
+    @Param('projectId', ParseUUIDPipe) project: string,
+    @Req() req: AuthRequest,
+    @Query('mapId') mapId?: string,
+  ) {
+    return this.flowCoverage.read(req.user.id, project, mapId);
+  }
+
+  @Put('flow-skips')
+  saveFlowSkip(
+    @Param('projectId', ParseUUIDPipe) project: string,
+    @Req() req: AuthRequest,
+    @Body('mapId') mapId: unknown,
+    @Body('featureId') featureId: unknown,
+    @Body('caseId') caseId: unknown,
+    @Body('reason') reason: unknown,
+  ) {
+    return this.flowCoverage.saveSkip(req.user.id, project, mapId, { featureId, caseId }, reason);
+  }
+
+  @Put(':workflowId/flows')
+  saveFlows(
+    @Param('projectId', ParseUUIDPipe) project: string,
+    @Param('workflowId', ParseUUIDPipe) id: string,
+    @Req() req: AuthRequest,
+    @Body('mapId') mapId: unknown,
+    @Body('flows') flows: unknown,
+  ) {
+    return this.flowCoverage.saveFlows(req.user.id, project, id, mapId, flows);
   }
 
   @Post('impact')
