@@ -2,8 +2,8 @@ import { Type } from 'class-transformer';
 import { IsBoolean, IsIn, IsInt, IsISO8601, IsOptional, IsString, IsUUID, Matches, Max, Min, NotContains } from 'class-validator';
 import type { NewsKind } from '../news-entry.entity';
 
-/** As `toISOString` writes it. Other ISO forms, such as week dates, are not dates for JavaScript. */
-const ISO = '\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,3})?Z';
+/** As `toISOString` writes it. Week dates are not dates for JavaScript, nor is year 0 for the database. */
+const ISO = '(?!0000)\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,3})?Z';
 const ISO_DATE = new RegExp(`^${ISO}$`);
 
 export class ListNewsDto {

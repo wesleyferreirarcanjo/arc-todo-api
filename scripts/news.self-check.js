@@ -14,6 +14,8 @@ const { ProjectsService } = require('../dist/projects/projects.service');
 const { TasksService } = require('../dist/tasks/tasks.service');
 const { NewsService } = require('../dist/news/news.service');
 const { ProjectAccessService } = require('../dist/projects/project-access.service');
+const { ListNewsDto } = require('../dist/news/dto/news.dto');
+const { validateSync } = require('class-validator');
 
 /** The place of an entry in the list, as the browser sends it. */
 const cursor = (entry) => `${entry.publishedAt.toISOString()}_${entry.id}`;
@@ -171,6 +173,13 @@ withCluster(async (options) => {
     }
     assert.equal(seen.length, 6);
     assert.equal(new Set(seen).size, 6);
+
+    // A date that is in no calendar is refused before it reaches the database.
+    for (const day of ['2027-02-30', '2027-04-31', '2027-02-29']) {
+      await refused(news.list(bia.id, { before: `${day}T00:00:00Z_${uuid()}` }), 'ERR-ARC-VAL-01');
+    }
+    const problems = (before) => validateSync(Object.assign(new ListNewsDto(), { before })).length;
+    assert.deepEqual([problems(`0000-01-01T00:00:00Z_${uuid()}`), problems(cursor(late))], [1, 0]);
 
     // Changing an entry: its writer and administrators.
     await refused(news.update(cai.id, first.id, { title: 'x' }), 'ERR-ARC-NEWS-02');

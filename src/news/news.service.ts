@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
+import { isISO8601 } from 'class-validator';
 import { DataSource } from 'typeorm';
 import { formatTaskDisplayId } from '../common/utils/acronym.util';
 import { appError } from '../errors/app-errors';
@@ -61,7 +62,8 @@ export class NewsService {
     const since = query.since ? new Date(query.since) : await this.seenAt(userId);
     const limit = query.limit ?? 30;
     const [beforeDate, beforeId] = query.before?.split('_') ?? [null, null];
-    if (beforeDate && Number.isNaN(Date.parse(beforeDate))) throw appError('VAL_REQUEST');
+    // Date.parse would turn February 30 into March 2, and the database refuses it.
+    if (beforeDate && !isISO8601(beforeDate, { strict: true })) throw appError('VAL_REQUEST');
     const rows = await this.db.query(
       `SELECT ${columns('$2')} ${FROM}
        WHERE ${SHOWN}
