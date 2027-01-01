@@ -46,6 +46,10 @@ export class Project {
   @Column({ name: 'goals_since', type: 'timestamptz', nullable: true })
   goalsSince: Date | null;
 
+  /** Model and effort per AI tool, over what each person set. */
+  @Column({ name: 'agent_models', type: 'jsonb', nullable: true, select: false })
+  agentModels: import('../goals/agent-models.util').AgentModels | null;
+
   @ManyToOne(() => Organization, (organization) => organization.projects, {
     onDelete: 'CASCADE',
   })

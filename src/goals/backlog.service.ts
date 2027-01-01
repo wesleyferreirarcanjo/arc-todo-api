@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
-import { DataSource, EntityManager, In, IsNull } from 'typeorm';
+import { ArrayOverlap, DataSource, EntityManager, In, IsNull, Not } from 'typeorm';
 import { formatTaskDisplayId } from '../common/utils/acronym.util';
+import { ProjectDiscussion } from '../discussions/discussion.entity';
 import { appError } from '../errors/app-errors';
 import { ProjectsService } from '../projects/projects.service';
 import { TaskComment } from '../tasks/task-comment.entity';
@@ -8,9 +9,12 @@ import { TaskEvidence } from '../tasks/task-evidence.entity';
 import { Task } from '../tasks/task.entity';
 import { TaskStatus } from '../tasks/task.enums';
 import { TasksService } from '../tasks/tasks.service';
-import { BulkAction, insertBefore, mayRestore, parseAction } from './backlog.util';
+import { Groupable, groupable, moduleSeen } from './backlog-group';
+import { BulkAction, insertBefore, mayRestore, parseAction, reached } from './backlog.util';
 import { BeforeDto, BulkGoalsDto, SortBacklogDto } from './dto/backlog.dto';
 import { GoalLine } from './goal-line.entity';
+import { DesignPageTask, GoalLinkRow } from './goal-link.entity';
+import { GoalNeed } from './goal-need.entity';
 import { GoalsEventsService } from './goals-events.service';
 import { GoalNote } from './goal-note.entity';
 import type { Place } from './goal-stage.util';
@@ -20,10 +24,12 @@ import { assertOnGoals } from './on-goals';
 import { ProjectSystem } from './project-system.entity';
 
 export type Before = BeforeDto;
-type Extras = Partial<Pick<Before, 'created' | 'lineId' | 'noteId' | 'commentId' | 'tipId'>>;
+type Extras = Partial<Pick<Before, 'created' | 'lineId' | 'noteId' | 'commentId' | 'tipId' | 'parentTaskId' | 'afterIds' | 'group'>>;
 type Goals = Map<string, Task>;
 
 const SEEN_BY_AI = 'Already works, seen by the AI';
+/** What one Undo can send back. */
+const MAX_UNDO = 1000;
 
 function snapshot(task: Task): Before {
   return {
@@ -48,6 +54,13 @@ class Changes {
     Object.assign(row.extras, extras);
     this.rows.set(task.id, row);
     return task;
+  }
+
+  /** Like touch, and Undo also puts back the parent and what it waited for. Call before they change. */
+  move(task: Task, extras: Extras = {}): Task {
+    const known = this.rows.get(task.id)?.extras.parentTaskId !== undefined;
+    const from = { parentTaskId: task.parentTaskId ?? null, afterIds: [...(task.afterIds ?? [])] };
+    return this.touch(task, known ? extras : { ...from, ...extras });
   }
 
   async commit(manager: EntityManager): Promise<Before[]> {
@@ -119,7 +132,7 @@ export class BacklogService {
   async bulk(userId: string, orgId: string, projectId: string, dto: BulkGoalsDto): Promise<{ changed: Before[] }> {
     const action = parseAction(dto.action);
     if (!action || (action === 'restore') !== !!dto.rows) throw appError('VAL_REQUEST');
-    return this.write(userId, orgId, projectId, async (manager) => {
+    const done = await this.write(userId, orgId, projectId, async (manager) => {
       if (action === 'restore') return this.restore(manager, projectId, dto.rows!);
       const ids = [...new Set(dto.ids)];
       const goals = await this.load(manager, projectId, ids);
@@ -129,6 +142,9 @@ export class BacklogService {
       await this.apply(manager, projectId, goals, changes, ids.map((id) => goals.get(id)!).filter(unsorted), action);
       return changes.commit(manager);
     });
+    // What Undo took away again is not among the changed ones.
+    for (const row of dto.rows ?? []) if (row.created) this.events?.goal(projectId, row.id);
+    return done;
   }
 
   async listTips(userId: string, orgId: string, projectId: string) {
@@ -137,9 +153,16 @@ export class BacklogService {
     const tips = await manager.find(GoalTip, { where: { projectId, state: 'open' }, order: { createdAt: 'ASC' } });
     if (tips.length === 0) return [];
     const goals = await this.load(manager, projectId, []);
-    // A tip about an item that was dropped or started is no longer a question.
+    // A tip about an item that was dropped or started is no longer a question. A group also takes ready cards.
+    const open = await Promise.all(
+      tips.map(async (tip) =>
+        tip.kind === 'group'
+          ? !!(await groupable(manager, projectId, tip.goalIds))
+          : tip.goalIds.every((id) => goals.has(id) && goals.get(id)!.goalPlace !== 'dropped'),
+      ),
+    );
     return tips
-      .filter((tip) => tip.goalIds.every((id) => goals.has(id) && goals.get(id)!.goalPlace !== 'dropped'))
+      .filter((_, index) => open[index])
       .map(({ id, kind, goalIds, ask, why, parts }) => ({ id, projectId, kind, goalIds, ask, why, parts }));
   }
 
@@ -155,6 +178,7 @@ export class BacklogService {
     const project = await this.projects.findOne(userId, orgId, projectId);
     return this.write(userId, orgId, projectId, async (manager) => {
       const tip = await this.openTip(manager, projectId, tipId);
+      if (tip.kind === 'group') return this.group(manager, userId, orgId, projectId, tip);
       const goals = await this.load(manager, projectId, tip.goalIds);
       const named = tip.goalIds.map((id) => goals.get(id));
       if (named.some((task) => !task || !unsorted(task) || task.goalPlace === 'dropped')) {
@@ -280,8 +304,13 @@ export class BacklogService {
       const known = new Map(open.map((tip) => [key(tip.kind, tip.goalIds), tip]));
       for (const tip of dto.tips ?? []) {
         const goalIds = [...new Set(tip.goalIds)];
-        goalIds.forEach(found);
+        if (tip.kind !== 'group') goalIds.forEach(found);
+        else if (!(await groupable(manager, projectId, goalIds))) {
+          const known = await manager.countBy(Task, { id: In(goalIds), projectId, parentTaskId: IsNull() });
+          throw appError(known === goalIds.length ? 'GOAL_CHANGED_SINCE' : 'GOAL_NOT_FOUND');
+        }
         const wrong =
+          (tip.kind === 'group' && (tip.parts?.length ? tip.parts.length > 1 : goalIds.length < 2)) ||
           (tip.kind === 'same' && goalIds.length < 2) ||
           (tip.kind === 'split' && (goalIds.length !== 1 || !tip.parts?.length));
         if (wrong) throw appError('VAL_REQUEST');
@@ -300,7 +329,8 @@ export class BacklogService {
     const { name } = await this.projects.findOne(userId, orgId, projectId);
     return {
       text:
-        `/goal Every new item of the ${name} backlog has a system, a size and a place, and twins are marked.\n` +
+        `/arc-todo-goals sort the backlog of ${name}\n` +
+        'Keep going until every new item has a system, a size and a place, and twins are marked. ' +
         'Read them with list_goals and answer with sort_backlog. Do not start any work. ' +
         'Ask me only when two items really disagree.',
     };
@@ -318,6 +348,7 @@ export class BacklogService {
       await this.lock(manager, projectId);
       return change(manager);
     });
+    // The stream says of a card that became a step that it is gone.
     for (const row of changed) this.events?.goal(projectId, row.id);
     return { changed };
   }
@@ -388,21 +419,187 @@ export class BacklogService {
     }
   }
 
+  /**
+   * The cards become steps of one module: the first card, or a new one named by the tip. Every row
+   * stays; the card's jobs and finish lines move to the module.
+   */
+  private async group(
+    manager: EntityManager,
+    userId: string,
+    orgId: string,
+    projectId: string,
+    tip: GoalTip,
+  ): Promise<Before[]> {
+    const found: Groupable | null = await groupable(manager, projectId, tip.goalIds);
+    if (!found) throw appError('GOAL_CHANGED_SINCE');
+    const [first] = found.cards;
+    const changes = new Changes();
+    let module = first;
+    const title = tip.parts?.[0];
+    if (title) {
+      ({ saved: module } = await this.tasks.insertTask(manager, userId, orgId, projectId, {
+        title,
+        status: TaskStatus.TODO,
+      }));
+      Object.assign(module, {
+        addedBy: 'ai',
+        goalStage: 'backlog',
+        goalPlace: first.goalPlace,
+        goalPosition: first.goalPosition,
+        systemId: first.systemId,
+        featureId: first.featureId,
+        afterIds: [],
+      });
+      await manager.save(module);
+    }
+    changes.move(module, { tipId: tip.id, ...(title && { created: true }) });
+    // A module with new steps is not planned yet.
+    await this.goals.applyStage(manager, module, 'backlog');
+
+    const cards = found.cards.filter((card) => card.id !== module.id);
+    const jobsOf = (id: string) => found.jobs.filter((job) => job.parentTaskId === id);
+    const goals = await manager.find(Task, { where: { projectId, parentTaskId: IsNull() } });
+    const after = new Map(goals.map((goal) => [goal.id, [...(goal.afterIds ?? [])]]));
+    const isCard = new Set(cards.map((card) => card.id));
+    const members = new Set([...isCard, module.id]);
+    // What has to finish for a member's work to be finished. The module's own work is its jobs.
+    const work = (id: string) => (id === module.id ? jobsOf(id).map((job) => job.id) : [id]);
+    const order = (id: string) =>
+      reached(after, id, (other) => other !== id && members.has(other) && work(other).length > 0).flatMap(work);
+    // A wait that would come back to the module through a grouped card is a circle, and goes.
+    const circle = (id: string) => members.has(id) || reached(after, id, (other) => members.has(other)).length > 0;
+
+    const waits = new Set<string>();
+    for (const member of [module, ...cards]) {
+      for (const id of after.get(member.id) ?? []) {
+        if (members.has(id)) continue;
+        // A goal deleted since is not carried over to the module.
+        if (!circle(id) && (member === module || after.has(id))) waits.add(id);
+      }
+    }
+
+    // The module's own jobs wait for what the module waited for inside the group.
+    const own = order(module.id);
+    for (const job of jobsOf(module.id)) {
+      if (job.goalStage === 'done' || own.every((id) => job.afterIds.includes(id))) continue;
+      changes.move(job).afterIds = [...new Set([...job.afterIds, ...own])];
+    }
+
+    for (const card of cards) {
+      const jobs = jobsOf(card.id);
+      const before = order(card.id);
+      changes.move(card);
+      await this.goals.applyStage(manager, card, 'backlog');
+      card.parentTaskId = module.id;
+      card.afterIds = [...new Set([...jobs.map((job) => job.id), ...before])];
+      for (const job of jobs) {
+        changes.move(job).parentTaskId = module.id;
+        if (job.goalStage !== 'done') job.afterIds = [...new Set([...job.afterIds, ...before])];
+      }
+    }
+    changes.move(module).afterIds = [...waits];
+
+    // Goals that waited for a card wait for the module.
+    for (const goal of goals) {
+      if (members.has(goal.id) || !goal.afterIds?.some((id) => isCard.has(id))) continue;
+      changes.move(goal).afterIds = [...new Set(goal.afterIds.map((id) => (isCard.has(id) ? module.id : id)))];
+    }
+
+    const lines: { id: string; taskId: string; position: number }[] = [];
+    const kept = await manager.findBy(GoalLine, { taskId: module.id });
+    let position = kept.reduce((max, line) => Math.max(max, line.position + 1), 0);
+    for (const card of cards) {
+      for (const line of await manager.find(GoalLine, { where: { taskId: card.id }, order: { position: 'ASC' } })) {
+        lines.push({ id: line.id, taskId: card.id, position: line.position });
+        await manager.update(GoalLine, line.id, { taskId: module.id, position: position++ });
+      }
+    }
+
+    await manager.update(GoalTip, { id: tip.id }, { state: 'accepted' });
+    const changed = await changes.commit(manager);
+    // More than this could not be undone.
+    if (changed.length > MAX_UNDO || lines.length > MAX_UNDO) throw appError('GOAL_TOO_MANY');
+    const row = changed.find((item) => item.id === module.id)!;
+    row.group = { seen: await moduleSeen(manager, module.id, changed, lines), lines };
+    return changed;
+  }
+
+  /**
+   * The rows of a grouping come from the browser: every id has to belong to this project and this
+   * module, and the module has to be as the grouping left it.
+   */
+  private async assertGroup(
+    manager: EntityManager,
+    projectId: string,
+    goals: Goals,
+    rows: BeforeDto[],
+  ): Promise<BeforeDto | undefined> {
+    const modules = rows.filter((row) => row.group);
+    const grouped = rows.some((row) => row.parentTaskId !== undefined || row.afterIds !== undefined);
+    const refuse = () => appError('GOAL_CHANGED_SINCE');
+    if (!modules.length) {
+      // Any other Undo is about goals only.
+      if (grouped || rows.some((row) => goals.get(row.id)!.parentTaskId)) throw refuse();
+      return undefined;
+    }
+    const [module] = modules;
+    const moduleId = module.id;
+    const parentNow = (id: string) => goals.get(id)!.parentTaskId ?? null;
+    const cards = new Set(
+      rows.filter((row) => row.id !== moduleId && !row.parentTaskId && parentNow(row.id) === moduleId).map((row) => row.id),
+    );
+    const wrong =
+      modules.length > 1 ||
+      parentNow(moduleId) !== null ||
+      !!module.parentTaskId ||
+      new Set(rows.map((row) => row.id)).size !== rows.length ||
+      rows.some((row) => {
+        if (row.parentTaskId === undefined || !row.afterIds) return true;
+        if (row.id === moduleId) return false;
+        if (row.created) return true;
+        const to = row.parentTaskId;
+        const now = parentNow(row.id);
+        // A goal outside stays a goal; a step goes back to being a card or a job of one.
+        return now === null ? to !== null : now !== moduleId || !(to === null || to === moduleId || cards.has(to));
+      });
+    if (wrong) throw refuse();
+
+    const { lines, seen } = module.group!;
+    const own = new Set((await manager.findBy(GoalLine, { taskId: moduleId })).map((line) => line.id));
+    if (new Set(lines.map((line) => line.id)).size !== lines.length) throw refuse();
+    if (lines.some((line) => !own.has(line.id) || !cards.has(line.taskId))) throw refuse();
+    const afterIds = rows.flatMap((row) => row.afterIds!);
+    if (afterIds.length && (await manager.existsBy(Task, { id: In(afterIds), projectId: Not(projectId) }))) {
+      throw refuse();
+    }
+    if ((await moduleSeen(manager, moduleId, rows, lines)) !== seen) throw refuse();
+    return module;
+  }
+
   /** Puts the values from before back. All or nothing. */
   private async restore(manager: EntityManager, projectId: string, rows: BeforeDto[]): Promise<Before[]> {
-    const goals = await this.load(manager, projectId, rows.map((row) => row.id));
+    // By id and not through load: a card that was grouped is a step now.
+    const found = await manager.findBy(Task, { id: In(rows.map((row) => row.id)), projectId });
+    const goals = new Map(found.map((task) => [task.id, task]));
     if (rows.some((row) => !mayRestore(row, goals.get(row.id)))) throw appError('GOAL_CHANGED_SINCE');
+    const module = await this.assertGroup(manager, projectId, goals, rows);
     const systems = new Set((await manager.findBy(ProjectSystem, { projectId })).map((row) => row.id));
     const system = (id: string | null | undefined) => (id && systems.has(id) ? id : null);
     const changes = new Changes();
+    const created: Task[] = [];
     for (const row of rows) {
       const task = goals.get(row.id)!;
       const taskId = task.id;
       if (row.created) {
-        await this.removeCreated(manager, task);
+        created.push(task);
+        if (row.tipId) await this.reopenTip(manager, projectId, row.tipId);
         continue;
       }
-      changes.touch(task);
+      if (module) {
+        changes.move(task);
+        task.parentTaskId = row.parentTaskId ?? null;
+        task.afterIds = row.afterIds!;
+      } else changes.touch(task);
       await this.goals.applyStage(manager, task, row.stage);
       task.goalPlace = row.place ?? null;
       task.goalSize = row.size ?? null;
@@ -415,17 +612,30 @@ export class BacklogService {
       if (row.commentId) await manager.delete(TaskComment, { id: row.commentId, taskId });
       if (row.tipId) await this.reopenTip(manager, projectId, row.tipId);
     }
-    return changes.commit(manager);
+    for (const line of module?.group!.lines ?? []) {
+      await manager.update(GoalLine, { id: line.id }, { taskId: line.taskId, position: line.position });
+    }
+    const changed = await changes.commit(manager);
+    // Last: the steps and finish lines of a new module have to be out of it first.
+    for (const task of created) await this.removeCreated(manager, task);
+    return changed;
   }
 
-  /** A part made by a split goes away again, unless something was added to it. */
+  /** A part made by a split, or a new module, goes away again, unless something was added to it. */
   private async removeCreated(manager: EntityManager, task: Task) {
     const taskId = task.id;
     const used =
       task.goalStage !== 'backlog' ||
       (await manager.existsBy(Task, { parentTaskId: taskId })) ||
       (await manager.existsBy(TaskComment, { taskId })) ||
-      (await manager.existsBy(TaskEvidence, { taskId }));
+      (await manager.existsBy(TaskEvidence, { taskId })) ||
+      (await manager.existsBy(GoalLine, { taskId })) ||
+      (await manager.existsBy(GoalNote, { taskId })) ||
+      (await manager.existsBy(GoalNeed, { taskId })) ||
+      (await manager.existsBy(GoalLinkRow, { taskId })) ||
+      (await manager.existsBy(DesignPageTask, { taskId })) ||
+      (await manager.existsBy(ProjectDiscussion, { taskIds: ArrayOverlap([taskId]) })) ||
+      (await manager.existsBy(Task, { projectId: task.projectId, afterIds: ArrayOverlap([taskId]) }));
     if (used) throw appError('GOAL_CHANGED_SINCE');
     await manager.delete(Task, { id: taskId });
   }

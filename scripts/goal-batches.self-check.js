@@ -7,6 +7,7 @@ const { withCluster } = require('./pg-cluster');
 const { entities } = require('../dist/database/database.config');
 const { AgentRunsEventsService } = require('../dist/agent-runs/agent-runs-events.service');
 const { GoalBatches1790902151000 } = require('../dist/migrations/1790902151000-GoalBatches');
+const { GoalModules1790902163000 } = require('../dist/migrations/1790902163000-GoalModules');
 const { CreateBatchDto, StartGoalsDto } = require('../dist/goals/dto/goal-batch.dto');
 const { GoalBatchesService } = require('../dist/goals/goal-batches.service');
 const { NeedsService } = require('../dist/goals/needs.service');
@@ -29,6 +30,12 @@ withCluster(async (options) => {
     await migration.up(runner);
     await migration.down(runner);
     await migration.up(runner);
+    const modules = new GoalModules1790902163000();
+    for (const sql of ['ALTER TABLE tasks DROP goal_agents', 'ALTER TABLE users DROP agent_models',
+      'ALTER TABLE projects DROP agent_models']) await runner.query(sql);
+    await modules.up(runner);
+    await modules.down(runner);
+    await modules.up(runner);
     await runner.release();
 
     const repo = (name) => db.getRepository(name);
@@ -63,23 +70,25 @@ withCluster(async (options) => {
     const code = (value) => (error) => error.getResponse().code === value;
     const who = (agent = 'Claude Code', session = 's1') => ({ mcp_session_id: session, agent_name: agent });
     const create = (list, more = {}) =>
-      batches.create(user.id, ...scope, { goal_ids: list.map((goal) => goal.id), tool: 'claude_code', agents: 3, ...more });
+      batches.create(user.id, ...scope, { goal_ids: list.map((goal) => goal.id), tool: 'claude_code', ...more });
 
-    const first = await save({ title: 'Repeat posts every week', stage: 'ready', touches: ['api'], lines: ['Posts repeat'] });
+    const first = await save({ title: 'Repeat posts every week', stage: 'ready', touches: ['api'], lines: ['Posts repeat'], agents: 60 });
     const upload = await save({ title: 'Faster upload', stage: 'ready', touches: ['web'] });
     const after = await save({ title: 'Then this', stage: 'ready', after: [first.id] });
     const idea = await save({ title: 'Only an idea', stage: 'backlog' });
     const elsewhere = await save({ title: 'Other project', stage: 'ready' }, [org.id, second.id]);
 
-    const dto = plainToInstance(CreateBatchDto, { goal_ids: [first.id], tool: 'vim', agents: 11 });
-    assert.deepEqual((await validate(dto)).map((error) => error.property).sort(), ['agents', 'tool']);
+    const dto = plainToInstance(CreateBatchDto, { goal_ids: [first.id], tool: 'vim' });
+    assert.deepEqual((await validate(dto)).map((error) => error.property).sort(), ['tool']);
+    assert.equal((await validate(plainToInstance(CreateBatchDto, { goal_ids: [first.id], tool: 'codex', agents: 3 }),
+      { whitelist: true, forbidNonWhitelisted: true })).length, 0);
     assert.equal((await validate(plainToInstance(StartGoalsDto, who()))).length, 0);
 
     await assert.rejects(create([first, idea]), code('ERR-ARC-BATCH-02'));
     await assert.rejects(create([first, elsewhere]), code('ERR-ARC-BATCH-03'));
 
     const made = await create([first, upload, after]);
-    assert.ok(made.text.startsWith('/goal Every goal of batch '));
+    assert.ok(made.text.startsWith('/arc-todo-goals execute batch '));
     assert.ok(made.text.includes(`start_goals(batch_id="${made.id}")`));
     assert.deepEqual(made.waiting, [{ displayId: after.displayId, for: [first.displayId] }]);
     assert.equal((await card(first)).queued, undefined);
@@ -96,6 +105,11 @@ withCluster(async (options) => {
     assert.match(lost.holder, /^(Claude Code|Codex) \(wes\)$/);
     assert.deepEqual(won.goals.map((goal) => goal.number), [first, upload, after].map((goal) => goal.displayId));
     assert.deepEqual(won.goals[0].lines, ['Posts repeat']);
+    // Sixty for the first goal and one for each goal without a number, past the old limit of ten.
+    assert.equal(won.agents, 62);
+    assert.equal((await batches.findOne(user.id, ...scope, made.id)).agents, 62);
+    assert.deepEqual(won.agentModels.claude_code, { model: 'sonnet', effort: 'medium' });
+    assert.ok(made.text.includes('Run as many helpers side by side as the steps allow.'));
     assert.deepEqual(won.now, [[first.displayId], [upload.displayId]]);
     assert.deepEqual(won.later, [{ goal: after.displayId, waitsFor: [first.displayId] }]);
     assert.ok([first, upload, after].every((goal) => seen.includes(goal.id)));
@@ -132,7 +146,7 @@ withCluster(async (options) => {
     assert.ok(single.text.includes(`take_job(goal_id="${first.displayId}", check=true)`));
     const check = await batches.start(me, ...scope, { ...who('Codex', 's4'), goal_ids: [first.id] });
     assert.equal(check.goals[0].check, true);
-    assert.ok(check.goals[0].check_text.startsWith('/goal Goal '));
+    assert.ok(check.goals[0].check_text.startsWith('$arc-todo-goals check #'));
     assert.deepEqual(check.now, [[first.displayId]]);
 
     // A PC that works on goals by itself: only its owner's allowed projects, and asking changes nothing.
@@ -152,7 +166,7 @@ withCluster(async (options) => {
     const nothing = { none: 'nothing_ready' };
     const found = await ask({ projects: ['nope', 'POS'] });
     assert.deepEqual(found.goal, { id: elsewhere.id, number: elsewhere.displayId, title: 'Other project', project: 'pos' });
-    assert.ok(found.text.startsWith('/goal Goal ') && found.text.includes(`take_job(goal_id="${elsewhere.displayId}")`));
+    assert.ok(found.text.startsWith('$arc-todo-goals execute #') && found.text.includes(`get_goal(goal_id="${elsewhere.displayId}")`));
     assert.deepEqual(await ask({ projects: ['pos'] }), found);
     assert.deepEqual(await pc.state('Bearer amt_pc', { goal_id: elsewhere.id }), { stage: 'ready', stopped: false, needsYou: false, check: false });
     assert.deepEqual(await ask({ projects: ['arc'], goal_id: elsewhere.id }), nothing);
@@ -167,6 +181,14 @@ withCluster(async (options) => {
     assert.deepEqual(await ask({ projects: ['pos'] }), nothing);
     assert.deepEqual(await ask({ projects: ['pos'], goal_id: elsewhere.id }), nothing);
     assert.equal((await ask({ projects: ['arc'], goal_id: first.id })).text.includes('check=true'), true);
+    // Goals whose unfinished steps change the same part are one group; a finished step no longer counts.
+    const shop = await save({ title: 'Shop', stage: 'ready', jobs: [{ title: 'Pay', touches: ['pay'] }, { title: 'Old', touches: ['old'] }] });
+    const bill = await save({ title: 'Bill', stage: 'ready', jobs: [{ title: 'Charge', touches: ['pay'] }] });
+    const news = await save({ title: 'News', stage: 'ready', touches: ['old'] });
+    await repo('Task').update({ parentTaskId: shop.id, title: 'Old' }, { goalStage: 'done' });
+    const steps = await batches.start(me, ...scope, { ...who(), goal_ids: [shop.id, bill.id, news.id] });
+    assert.deepEqual(steps.now, [[shop.displayId, bill.displayId], [news.displayId]]);
+    assert.deepEqual(steps.goals[0].touches, ['pay']);
     console.log('goal batches: ok');
   } finally {
     await db.destroy();

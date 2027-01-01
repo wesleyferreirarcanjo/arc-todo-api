@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { randomUUID: uuid } = require('node:crypto');
 const { plainToInstance } = require('class-transformer');
 const { validate } = require('class-validator');
-const { DataSource } = require('typeorm');
+const { DataSource, In } = require('typeorm');
 const { withCluster } = require('./pg-cluster');
 const { entities } = require('../dist/database/database.config');
 const { BacklogService } = require('../dist/goals/backlog.service');
@@ -11,6 +11,7 @@ const { BulkGoalsDto, SortBacklogDto } = require('../dist/goals/dto/backlog.dto'
 const { SaveGoalsDto } = require('../dist/goals/dto/goal.dto');
 const { GoalsService } = require('../dist/goals/goals.service');
 const { GoalTips1790902150000 } = require('../dist/migrations/1790902150000-GoalTips');
+const { GoalGroups1790902164000 } = require('../dist/migrations/1790902164000-GoalGroups');
 const { ProjectAccessService } = require('../dist/projects/project-access.service');
 const { ProjectsService } = require('../dist/projects/projects.service');
 const { TasksService } = require('../dist/tasks/tasks.service');
@@ -29,6 +30,10 @@ withCluster(async (options) => {
     // The real migration, over the table synchronize made.
     await db.query('DROP TABLE goal_tips');
     await new GoalTips1790902150000().up(db.createQueryRunner());
+    const groups = new GoalGroups1790902164000();
+    await groups.up(db.createQueryRunner());
+    await groups.down(db.createQueryRunner());
+    await groups.up(db.createQueryRunner());
 
     const repo = (name) => db.getRepository(name);
     const org = await repo('Organization').save({ name: 'Org', slug: 'org' });
@@ -190,7 +195,165 @@ withCluster(async (options) => {
     await undo(changed);
     assert.deepEqual([await next(), await state()], [['A', 'B', 'C'], start]);
 
-    assert.match((await backlog.sortText(...scope)).text, /^\/goal Every new item of the Post Infinito backlog/);
+    // Cards grouped into one module.
+    const changedSince = (error) => error.getResponse().code === 'ERR-ARC-GOAL-05';
+    /** Every card and finish line as stored, without the time of the last write. */
+    const stored = async () => [
+      await db.query(`SELECT (to_jsonb(t) - 'updated_at')::text AS row FROM tasks t ORDER BY id`),
+      await db.query(`SELECT to_jsonb(l)::text AS row FROM goal_lines l ORDER BY id`),
+    ];
+    const add = async (title, more = {}) => (await save({ title, stage: 'backlog', place: 'next', ...more }))[0].id;
+    const jobsOf = (id) => repo('Task').find({ where: { parentTaskId: id }, order: { taskNumber: 'ASC' } });
+    const linesOf = async (id) =>
+      (await repo('GoalLine').find({ where: { taskId: id }, order: { position: 'ASC' } })).map((l) => l.text);
+    const after = async (id) => [...(await row(id)).afterIds].sort();
+    const sorted = (...ids) => ids.sort();
+    const group = async (goalIds, parts) => {
+      await sort([], [{ kind: 'group', goalIds, ask: 'One module?', why: 'Same feature', parts }]);
+      return (await tips()).find((t) => t.kind === 'group' && t.goalIds.join() === goalIds.join());
+    };
+    const accept = async (tip) => (await backlog.acceptTip(...scope, tip.id)).changed;
+    const refusedUndo = async (rows) => {
+      const now = await stored();
+      await assert.rejects(undo(rows), changedSince);
+      assert.deepEqual(await stored(), now);
+    };
+
+    const m = await add('Module', { lines: ['M works'] });
+    const p = await add('Part P', { objective: 'What P is for', lines: ['P works', 'P is fast'], jobs: [{ title: 'P api' }, { title: 'P web' }] });
+    const q = await add('Part Q', { lines: ['Q works'], after: [p], size: 'small' });
+    await save({ id: q, stage: 'ready' });
+    // x waits for Q and the module waits for x: a circle once Q is a step of the module.
+    const x = await add('Outside x', { after: [q] });
+    const free = await add('Outside free');
+    await save({ id: m, after: [x, free], jobs: [{ title: 'M own' }] });
+    const waiter = await add('Outside waiter', { after: [p, q, free] });
+    await repo('TaskComment').save({ taskId: p, body: 'keep me', createdById: user.id });
+    await repo('GoalNote').save({ taskId: p, kind: 'reply', agent: null, body: { text: 'keep me too' } });
+    const [pApi, pWeb] = (await jobsOf(p)).map((t) => t.id);
+    const [mOwn] = (await jobsOf(m)).map((t) => t.id);
+    await repo('Task').update(pWeb, { afterIds: [pApi] });
+    const numbers = async () => (await repo('Task').findBy({ id: In([m, p, q]) })).map((t) => t.taskNumber).sort();
+
+    await assert.rejects(group([m]), (e) => e.getStatus() === 400);
+    await assert.rejects(group([m, p], ['One', 'Two']), (e) => e.getStatus() === 400);
+    await assert.rejects(group([m, uuid()]), (e) => e.getResponse().code === 'ERR-ARC-GOAL-01');
+
+    let kept = await stored();
+    const had = await numbers();
+    tip = await group([m, p, q]);
+    assert.ok(tip, 'a ready card is listed too');
+    sent.length = 0;
+    changed = await accept(tip);
+    assert.deepEqual((await jobsOf(m)).map((t) => t.id).sort(), sorted(mOwn, p, q, pApi, pWeb));
+    assert.deepEqual(await numbers(), had);
+    assert.deepEqual([(await row(m)).parentTaskId, (await row(m)).goalStage, (await row(m)).goalPlace], [null, 'backlog', 'next']);
+    assert.deepEqual([(await row(q)).goalStage, (await row(q)).status], ['backlog', 'todo']);
+    // P waits for its own jobs, Q for P: the order inside the group is step order.
+    assert.deepEqual(await after(p), sorted(pApi, pWeb));
+    assert.deepEqual([await after(q), await after(pApi), await after(pWeb)], [[p], [], [pApi]]);
+    // The module waited for Q through x: its own job still does.
+    assert.deepEqual(await after(mOwn), [q]);
+    assert.deepEqual(await after(m), [free], 'the wait on x would be a circle');
+    assert.deepEqual([await after(x), await after(waiter)], [[m], sorted(m, free)]);
+    assert.deepEqual(await linesOf(m), ['M works', 'P works', 'P is fast', 'Q works']);
+    assert.deepEqual([await repo('TaskComment').countBy({ taskId: p }), await repo('GoalNote').countBy({ taskId: p })], [1, 1]);
+    for (const id of [m, p, q, x, waiter]) assert.ok(sent.includes(id), 'the board hears of every card, also of one that is a step now');
+    // The card's own texts are read on its step.
+    const steps = (await goals.findOne(...scope, m)).jobs;
+    const { card } = steps.find((job) => job.id === p);
+    assert.deepEqual([card.objective, card.hasComments, card.hasEvidence], ['What P is for', true, false]);
+    assert.equal(steps.find((job) => job.id === pApi).card, undefined);
+    assert.equal((await goals.findOne(...scope, m)).notes.length, 1, 'the notes of a grouped card are read on the module');
+    assert.equal((await tips()).filter((t) => t.kind === 'group').length, 0);
+
+    // Rows the browser sends back are checked.
+    const forged = async (edit) => {
+      const rows = JSON.parse(JSON.stringify(changed));
+      await refusedUndo(edit(rows) ?? rows);
+    };
+    const of = (rows, id) => rows.find((r) => r.id === id);
+    await forged((rows) => rows.filter((r) => r.id !== pApi));
+    await forged((rows) => void (of(rows, p).parentTaskId = waiter));
+    await forged((rows) => void (of(rows, p).parentTaskId = uuid()));
+    await forged((rows) => void (of(rows, p).stage = 'done'));
+    await forged((rows) => void (of(rows, waiter).afterIds = []));
+    await forged((rows) => void (of(rows, m).group.lines[0].taskId = waiter));
+    await forged((rows) => void (of(rows, m).group.lines[0].id = uuid()));
+    await forged((rows) => void of(rows, m).group.lines.pop());
+    await forged((rows) => void delete of(rows, m).group);
+    await forged((rows) => rows.map(({ group, parentTaskId, afterIds, ...r }) => r));
+
+    // The module changed, or a step was taken: no Undo.
+    const [mLine] = await repo('GoalLine').find({ where: { taskId: m }, order: { position: 'ASC' } });
+    await repo('GoalLine').update(mLine.id, { done: true });
+    await refusedUndo(changed);
+    await repo('GoalLine').update(mLine.id, { done: false });
+    const extra = await repo('GoalLine').save({ taskId: m, position: 9, text: 'Added later' });
+    await refusedUndo(changed);
+    await repo('GoalLine').delete(extra.id);
+    // Taking a job writes with plain SQL and leaves updated_at alone.
+    await db.query(`UPDATE tasks SET held_by_run_id=$2, held_until=now() + interval '1 hour', goal_stage='running' WHERE id=$1`, [pApi, uuid()]);
+    await refusedUndo(changed);
+    await db.query(`UPDATE tasks SET held_by_run_id=NULL, held_until=NULL, goal_stage='backlog' WHERE id=$1`, [pApi]);
+
+    await undo(changed);
+    assert.deepEqual(await stored(), kept);
+    assert.equal((await tips()).filter((t) => t.kind === 'group').length, 1);
+    await backlog.leaveTip(...scope, tip.id);
+
+    // A new module named by the tip takes the place of the first card.
+    kept = await stored();
+    tip = await group([q, p], ['Whole feature']);
+    changed = await accept(tip);
+    const made = await repo('Task').findOneByOrFail({ title: 'Whole feature' });
+    assert.deepEqual([made.parentTaskId, made.goalStage, made.goalPlace, made.addedBy, made.status], [null, 'backlog', 'next', 'ai', 'todo']);
+    assert.deepEqual((await jobsOf(made.id)).map((t) => t.id).sort(), sorted(p, q, pApi, pWeb));
+    assert.deepEqual(await linesOf(made.id), ['Q works', 'P works', 'P is fast']);
+    assert.deepEqual([await after(x), await after(waiter), await after(m)], [[made.id], sorted(made.id, free), sorted(x, free)]);
+    // Q waited for P, and so do P's jobs' successors.
+    assert.deepEqual(await after(q), [p]);
+    // Anything added to the new module keeps it.
+    const mine = await repo('TaskComment').save({ taskId: made.id, body: 'mine', createdById: user.id });
+    await refusedUndo(changed);
+    await repo('TaskComment').delete(mine.id);
+    const late = await add('Waits for the module', { after: [made.id] });
+    await refusedUndo(changed);
+    await repo('Task').delete(late);
+    await undo(changed);
+    assert.deepEqual(await stored(), kept);
+
+    // One card is enough for a new module.
+    changed = await accept(await group([free], ['Around one']));
+    await undo(changed);
+    assert.deepEqual(await stored(), kept);
+    await db.query('DELETE FROM goal_tips WHERE kind = $1', ['group']);
+
+    // A card that no longer fits: not listed, and nothing changes on accept.
+    tip = await group([m, p, q]);
+    const unfit = [
+      [() => repo('Task').update(q, { goalStage: 'running' }), () => repo('Task').update(q, { goalStage: 'ready' })],
+      [() => repo('Task').update(q, { goalStage: 'done' }), () => repo('Task').update(q, { goalStage: 'ready' })],
+      [() => repo('Task').update(p, { goalPlace: 'dropped' }), () => repo('Task').update(p, { goalPlace: 'next' })],
+      [() => repo('Task').update(p, { stopped: true }), () => repo('Task').update(p, { stopped: false })],
+      [() => repo('Task').update(pApi, { stopped: true }), () => repo('Task').update(pApi, { stopped: false })],
+      [() => repo('Task').update(pApi, { heldUntil: new Date(Date.now() + 60000) }), () => repo('Task').update(pApi, { heldUntil: null })],
+      [() => repo('GoalNeed').save({ taskId: p, kind: 'decide', body: { question: '?' } }), () => repo('GoalNeed').delete({ taskId: p })],
+      [() => repo('Task').update(mOwn, { parentTaskId: pApi }), () => repo('Task').update(mOwn, { parentTaskId: m })],
+    ];
+    for (const [spoil, mend] of unfit) {
+      await spoil();
+      const now = await stored();
+      assert.equal((await tips()).filter((t) => t.kind === 'group').length, 0);
+      await assert.rejects(accept(tip), changedSince);
+      await assert.rejects(sort([], [{ kind: 'group', goalIds: [m, p, q], ask: '?', why: '.' }]), changedSince);
+      assert.deepEqual(await stored(), now);
+      await mend();
+    }
+    assert.equal((await tips()).filter((t) => t.kind === 'group').length, 1);
+    await backlog.leaveTip(...scope, tip.id);
+
+    assert.match((await backlog.sortText(...scope)).text, /^\/arc-todo-goals sort the backlog of Post Infinito\n/);
     await assert.rejects(backlog.bulk(user.id, org.id, project.id, { ids: [a], action: 'restore' }), (x) => x.getStatus() === 400);
     console.log('backlog routes: ok');
   } finally {

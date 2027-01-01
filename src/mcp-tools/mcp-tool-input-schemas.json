@@ -10085,7 +10085,8 @@
             "items": {
               "$ref": "#/$defs/GoalJobItem"
             },
-            "type": "array"
+            "type": "array",
+            "description": "The steps."
           },
           "after": {
             "items": {
@@ -10099,6 +10100,12 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "agents": {
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer",
+            "description": "Agents working at once."
           }
         },
         "type": "object"
@@ -10113,6 +10120,20 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "after": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "description": "Titles or numbers of this goal's steps it waits for."
+          },
+          "touches": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "description": "Parts it changes."
           }
         },
         "required": [
@@ -10241,7 +10262,7 @@
       },
       "job_id": {
         "type": "string",
-        "description": "Omit for the next free job."
+        "description": "Omit for the next free step."
       },
       "agent_label": {
         "maxLength": 60,

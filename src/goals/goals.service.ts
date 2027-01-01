@@ -19,16 +19,18 @@ import { TaskStatus } from '../tasks/task.enums';
 import { TasksService } from '../tasks/tasks.service';
 import { UserActivityAction } from '../user-activity/user-activity-action.enum';
 import { UserActivityService } from '../user-activity/user-activity.service';
+import { agentModelsOf } from './agent-models.service';
 import { CreateSystemDto, ListGoalsQueryDto, SaveGoalDto, UpdateLineDto, UpdateSystemDto } from './dto/goal.dto';
 import { GoalBatch } from './goal-batch.entity';
+import { isHeld } from './goal-jobs.util';
 import { GoalLine } from './goal-line.entity';
-import { designsOf, linksOf } from './goal-links.service';
+import { designsOf, goalAndSteps, linksOf } from './goal-links.service';
 import { waitsForDecision } from './waits-for-decision';
 import { GoalNeed } from './goal-need.entity';
 import { GoalNote } from './goal-note.entity';
 import { GoalStage, statusOfStage } from './goal-stage.util';
 import { GoalsEventsService } from './goals-events.service';
-import { Goal, GoalCard, NeedKind, toGoal, toGoalCard } from './goal-view.util';
+import { Attachments, Goal, GoalCard, NeedKind, toGoal, toGoalCard } from './goal-view.util';
 import { assertOnGoals } from './on-goals';
 import { ProjectSystem } from './project-system.entity';
 import { SystemRule } from './system-rule.entity';
@@ -57,6 +59,17 @@ function groupBy<T>(rows: T[], key: (row: T) => string): Map<string, T[]> {
     else groups.set(key(row), [row]);
   }
   return groups;
+}
+
+/** Which of these rows have comments and pictures. */
+export async function attachmentsOf(manager: EntityManager, ids: string[]): Promise<Attachments> {
+  if (!ids.length) return { comments: new Set(), evidence: new Set() };
+  const where = { taskId: In(ids) };
+  const [comments, evidence] = await Promise.all([
+    manager.find(TaskComment, { where, select: { id: true, taskId: true } }),
+    manager.find(TaskEvidence, { where, select: { id: true, taskId: true } }),
+  ]);
+  return { comments: new Set(comments.map((row) => row.taskId)), evidence: new Set(evidence.map((row) => row.taskId)) };
 }
 
 @Injectable()
@@ -190,11 +203,13 @@ export class GoalsService {
     const manager = this.dataSource.manager;
     const task = await this.goalRow(manager, projectId, goalId);
     const where = { taskId: task.id };
+    const all = { taskId: In(await goalAndSteps(manager, task.id)) };
     const [jobs, lines, needs, notes, rules, comments, evidence, waits, links] = await Promise.all([
       manager.find(Task, { where: { parentTaskId: task.id }, order: { createdAt: 'ASC', taskNumber: 'ASC' } }),
       manager.find(GoalLine, { where, order: { position: 'ASC' } }),
-      manager.find(GoalNeed, { where, order: { createdAt: 'ASC' } }),
-      manager.find(GoalNote, { where, order: { createdAt: 'ASC' } }),
+      // Of a step that was a card only the decisions count: its approval was for the card alone.
+      manager.find(GoalNeed, { where: [where, { ...all, kind: 'decide' }], order: { createdAt: 'ASC' } }),
+      manager.find(GoalNote, { where: all, order: { createdAt: 'ASC' } }),
       manager.find(SystemRule, {
         where: [
           { projectId, systemId: IsNull(), active: true },
@@ -207,18 +222,22 @@ export class GoalsService {
       this.waitsFor([task], [project]),
       linksOf(manager, task, orgId, userId),
     ]);
-    return toGoal(task, {
-      acronym: project.acronym,
-      jobs,
-      lines,
-      needs,
-      notes,
-      rules,
-      links,
-      waitsFor: waits.get(task.id) ?? [],
-      hasComments: comments > 0,
-      hasEvidence: evidence > 0,
-    });
+    return {
+      ...toGoal(task, {
+        acronym: project.acronym,
+        jobs,
+        lines,
+        needs,
+        notes,
+        rules,
+        links,
+        attached: await attachmentsOf(manager, jobs.map((job) => job.id)),
+        waitsFor: waits.get(task.id) ?? [],
+        hasComments: comments > 0,
+        hasEvidence: evidence > 0,
+      }),
+      agentModels: (await agentModelsOf(manager, userId, projectId)).effective,
+    };
   }
 
   /** For the routes that change a card already there. New goals need no switch. */
@@ -411,6 +430,7 @@ export class GoalsService {
     if (item.size !== undefined) task.goalSize = item.size;
     if (item.limits !== undefined) task.goalLimits = item.limits;
     if (item.touches !== undefined) task.touches = item.touches;
+    if (item.agents !== undefined) task.goalAgents = item.agents;
 
     const find = (id: string) => systems.find((row) => row.id === id);
     if (item.systemId !== undefined) {
@@ -472,20 +492,71 @@ export class GoalsService {
     jobs: NonNullable<SaveGoalDto['jobs']>,
   ) {
     if (jobs.length === 0) return;
-    const existing = await manager.findBy(Task, { parentTaskId: goal.id });
-    const known = new Set(existing.map((job) => job.title));
+    const steps = await manager.find(Task, {
+      where: { parentTaskId: goal.id },
+      order: { createdAt: 'ASC', taskNumber: 'ASC' },
+    });
+    const sent = new Set<string>();
+    const waits: Array<[Task, string[]]> = [];
+    const now = new Date();
     for (const job of jobs) {
-      if (known.has(job.title)) continue;
-      known.add(job.title);
-      const done = goal.goalStage === 'done';
-      // Attached after the insert: the parent may be uncommitted, and it is already checked.
-      const { saved } = await this.tasks.insertTask(manager, userId, orgId, goal.projectId, {
-        title: job.title,
-        status: done ? TaskStatus.DONE : TaskStatus.TODO,
+      if (sent.has(job.title)) continue;
+      sent.add(job.title);
+      let step = steps.find((row) => row.title === job.title);
+      if (step) {
+        // Of a step already there only what it waits for and touches can change, while nobody works on it.
+        if (job.after === undefined && job.touches === undefined) continue;
+        if (step.goalStage === 'done' || isHeld(step, now)) continue;
+      } else {
+        const done = goal.goalStage === 'done';
+        // Attached after the insert: the parent may be uncommitted, and it is already checked.
+        const { saved } = await this.tasks.insertTask(manager, userId, orgId, goal.projectId, {
+          title: job.title,
+          status: done ? TaskStatus.DONE : TaskStatus.TODO,
+        });
+        saved.parentTaskId = goal.id;
+        saved.jobSteps = job.steps ?? [];
+        step = saved;
+        steps.push(step);
+      }
+      if (job.touches !== undefined) step.touches = job.touches;
+      await manager.save(step);
+      if (job.after !== undefined) waits.push([step, job.after]);
+    }
+    await this.linkSteps(manager, goal.projectId, steps, waits);
+  }
+
+  /** Once every step exists: finds the ones named in `after` and refuses a circle. */
+  private async linkSteps(manager: EntityManager, projectId: string, steps: Task[], waits: Array<[Task, string[]]>) {
+    if (waits.length === 0) return;
+    const { acronym } = await manager.findOneByOrFail(Project, { id: projectId });
+    const find = (ref: string) => {
+      const number = parseTaskDisplayId(ref);
+      return (
+        steps.find((step) => step.id === ref) ??
+        steps.find((step) => step.title === ref) ??
+        (number?.acronym === acronym ? steps.find((step) => step.taskNumber === number.taskNumber) : undefined)
+      );
+    };
+    for (const [step, refs] of waits) {
+      const ids = refs.map((ref) => {
+        const found = find(ref);
+        if (!found) throw appError('GOAL_STEP_UNKNOWN');
+        return found.id;
       });
-      saved.parentTaskId = goal.id;
-      saved.jobSteps = job.steps ?? [];
-      await manager.save(saved);
+      step.afterIds = [...new Set(ids)];
+    }
+    const after = new Map(steps.map((step) => [step.id, step.afterIds ?? []]));
+    for (const [step] of waits) {
+      const seen = new Set<string>();
+      const queue = [...step.afterIds];
+      for (const id of queue) {
+        if (id === step.id) throw appError('GOAL_STEPS_CIRCLE');
+        if (seen.has(id)) continue;
+        seen.add(id);
+        queue.push(...(after.get(id) ?? []));
+      }
+      await manager.save(step);
     }
   }
 
@@ -531,8 +602,11 @@ export class GoalsService {
     if (goals.length === 0) return [];
     const ids = goals.map((goal) => goal.id);
     const manager = this.dataSource.manager;
-    const [jobs, lines, needs, waits, batches, pages, designs] = await Promise.all([
-      manager.findBy(Task, { parentTaskId: In(ids) }),
+    const jobs = await manager.findBy(Task, { parentTaskId: In(ids) });
+    // A step that was a card keeps its pages and designs; the card of its module shows them.
+    const goalOf = new Map([...ids.map((id) => [id, id] as const), ...jobs.map((job) => [job.id, job.parentTaskId!] as const)]);
+    const all = [...goalOf.keys()];
+    const [lines, needs, waits, batches, pages, designs] = await Promise.all([
       manager.find(GoalLine, { where: { taskId: In(ids) }, select: { taskId: true, done: true } }),
       manager.find(GoalNeed, { where: { taskId: In(ids), state: 'open' }, order: { createdAt: 'ASC' } }),
       this.waitsFor(goals, projects),
@@ -541,15 +615,15 @@ export class GoalsService {
         .where(`batch.taskIds && :ids::uuid[] AND batch.takenAt > now() - interval '1 day'`, { ids })
         .getMany(),
       manager.find(ProjectDiscussion, {
-        where: { taskIds: ArrayOverlap(ids), state: Not('closed') },
+        where: { taskIds: ArrayOverlap(all), state: Not('closed') },
         select: { id: true, taskIds: true },
         order: { createdAt: 'ASC' },
       }),
-      userId ? designsOf(manager, userId, ids) : [],
+      userId ? designsOf(manager, userId, all) : [],
     ]);
-    const designOf = groupBy(designs, (design) => design.goalId);
+    const designOf = groupBy(designs, (design) => goalOf.get(design.goalId)!);
     // Oldest first, so the newest page of a goal is the one that stays.
-    const pageOf = new Map(pages.flatMap((page) => page.taskIds.map((id) => [id, page.id] as const)));
+    const pageOf = new Map(pages.flatMap((page) => page.taskIds.map((id) => [goalOf.get(id) ?? id, page.id] as const)));
     const queued = new Set(batches.flatMap((batch) => batch.taskIds));
     const jobsOf = groupBy(jobs, (job) => job.parentTaskId!);
     const linesOf = groupBy(lines, (line) => line.taskId);

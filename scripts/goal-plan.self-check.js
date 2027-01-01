@@ -107,7 +107,7 @@ withCluster(async (options) => {
       '- Already? Ask.',
       ...together,
       '',
-      '/goal Every feature of Calendar has a finish line, jobs and what it waits for. Use the arc-todo-goals skill in project arc. Use these answers and rules and do not ask them again.',
+      '/arc-todo-goals plan the features of Calendar in Arc Todo project arc. Keep going until every feature has a finish line, steps and what it waits for. Use these answers and rules and do not ask them again.',
     ].join('\n'));
 
     // Each answer is undone on its own, and takes its rule with it.

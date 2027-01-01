@@ -6,6 +6,8 @@ import { ProjectsModule } from '../projects/projects.module';
 import { QaQueueModule } from '../qa-queue/qa-queue.module';
 import { TasksModule } from '../tasks/tasks.module';
 import { UserActivityModule } from '../user-activity/user-activity.module';
+import { AgentModelsController } from './agent-models.controller';
+import { AgentModelsService } from './agent-models.service';
 import { BacklogService } from './backlog.service';
 import { GoalBacklogController } from './goal-backlog.controller';
 import { GoalBatchesController } from './goal-batches.controller';
@@ -27,6 +29,7 @@ import { NeedsService } from './needs.service';
 @Module({
   imports: [TasksModule, ProjectsModule, QaQueueModule, UserActivityModule, AgentRunsModule, PushModule, ObserverModule],
   controllers: [
+    AgentModelsController,
     GoalBacklogController,
     GoalBatchesController,
     GoalImportController,
@@ -37,6 +40,7 @@ import { NeedsService } from './needs.service';
     NeedsController, GoalPlanController,
   ],
   providers: [
+    AgentModelsService,
     GoalsService,
     BacklogService,
     GoalImportService,

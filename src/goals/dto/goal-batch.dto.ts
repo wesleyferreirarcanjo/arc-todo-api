@@ -1,4 +1,4 @@
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
+import { Allow, ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsNotEmpty, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
 import type { StartTool } from '../start-text.util';
 import { KINDS } from './goal.dto';
 
@@ -7,7 +7,8 @@ const TOOLS: StartTool[] = ['claude_code', 'codex', 'other'];
 export class CreateBatchDto {
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(50) @IsUUID(undefined, { each: true }) goal_ids: string[];
   @IsIn(TOOLS) tool: StartTool;
-  @IsInt() @Min(1) @Max(10) agents: number;
+  /** Still sent by older clients. Ignored: the goals say how many agents they need. */
+  @Allow() agents?: unknown;
 }
 
 export class TakeBatchDto {

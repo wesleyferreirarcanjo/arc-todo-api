@@ -5,6 +5,8 @@ const { withCluster } = require('./pg-cluster');
 const { entities } = require('../dist/database/database.config');
 const { stageAfterStatus } = require('../dist/goals/goal-stage.util');
 const { Goals1790902146000 } = require('../dist/migrations/1790902146000-Goals');
+const { GoalBatches1790902151000 } = require('../dist/migrations/1790902151000-GoalBatches');
+const { GoalModules1790902163000 } = require('../dist/migrations/1790902163000-GoalModules');
 const { Task } = require('../dist/tasks/task.entity');
 const { ProjectSystem } = require('../dist/goals/project-system.entity');
 const { GoalLine } = require('../dist/goals/goal-line.entity');
@@ -73,6 +75,9 @@ withCluster(async (options) => {
       assert.equal(row.goal_stage, stageAfterStatus('backlog', old.status), `card ${old.task_number}`);
     }
 
+    const later = [new GoalBatches1790902151000(), new GoalModules1790902163000()];
+    for (const step of later) await step.up(runner);
+
     // Every new entity reads and writes what the migration made.
     const task = await db.getRepository(Task).findOneByOrFail({ id: ids[0] });
     assert.deepEqual(
@@ -94,6 +99,7 @@ withCluster(async (options) => {
     assert.deepEqual(freed, { system_id: null, feature_id: null });
     await assert.rejects(db.query(`UPDATE tasks SET goal_stage = 'blocked'`), /check constraint/);
 
+    for (const step of [...later].reverse()) await step.down(runner);
     await migration.down(runner);
     assert.deepEqual(await shape(), before);
     console.log('goals migration: ok');

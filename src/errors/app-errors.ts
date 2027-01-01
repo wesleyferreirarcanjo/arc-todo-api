@@ -254,6 +254,16 @@ export const APP_ERRORS = {
     status: HttpStatus.BAD_REQUEST,
     message: 'A goal cannot wait for itself, directly or through other goals.',
   },
+  GOAL_STEP_UNKNOWN: {
+    code: 'ERR-ARC-GOAL-06',
+    status: HttpStatus.BAD_REQUEST,
+    message: 'A step can only wait for a step of the same goal. Name it by its title or number.',
+  },
+  GOAL_STEPS_CIRCLE: {
+    code: 'ERR-ARC-GOAL-07',
+    status: HttpStatus.BAD_REQUEST,
+    message: 'These steps wait for each other, so none of them could start.',
+  },
   JOB_ALREADY_HOLDING: {
     code: 'ERR-ARC-JOB-01',
     status: HttpStatus.CONFLICT,
