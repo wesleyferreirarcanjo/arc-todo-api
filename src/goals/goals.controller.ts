@@ -46,6 +46,7 @@ export class GoalsController {
     @Body() dto: SaveGoalsDto,
     @Req() req: AuthRequest,
   ) {
+    if (dto.items.some((item) => item.id)) await this.goals.assertOnGoals(req.user.id, orgId, projectId);
     return { items: await this.goals.save(req.user.id, orgId, projectId, dto.items) };
   }
 
@@ -70,6 +71,7 @@ export class GoalsController {
     @Body() dto: UpdateGoalDto,
     @Req() req: AuthRequest,
   ) {
+    await this.goals.assertOnGoals(req.user.id, orgId, projectId);
     const { stopped, ...fields } = dto;
     await this.goals.save(req.user.id, orgId, projectId, [{ ...fields, id: goalId }]);
     if (stopped === false) await this.goals.carryOn(req.user.id, orgId, projectId, goalId);
@@ -84,6 +86,7 @@ export class GoalsController {
     @Body() job: GoalJobDto,
     @Req() req: AuthRequest,
   ) {
+    await this.goals.assertOnGoals(req.user.id, orgId, projectId);
     await this.goals.save(req.user.id, orgId, projectId, [{ id: goalId, jobs: [job] }]);
     return this.goals.findOne(req.user.id, orgId, projectId, goalId);
   }

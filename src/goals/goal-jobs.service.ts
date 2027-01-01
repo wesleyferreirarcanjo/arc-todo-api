@@ -15,6 +15,7 @@ import { Task } from '../tasks/task.entity';
 import { TaskStatus } from '../tasks/task.enums';
 import type { ReportJobDto, TakeJobDto } from './dto/goal-job.dto';
 import { applyStop, releaseHolds } from './goal-hold';
+import { assertOnGoals } from './on-goals';
 import { HOLD_MS, isHeld, meets, nextJob, STOPPED_REASON } from './goal-jobs.util';
 import { GoalLine } from './goal-line.entity';
 import { GoalNeed } from './goal-need.entity';
@@ -64,6 +65,7 @@ export class GoalJobsService {
   /** Holds one job, or the second check, for the caller's run. */
   async take(user: Caller, orgId: string, projectId: string, goalId: string, dto: TakeJobDto): Promise<TakeResult> {
     const project = await this.projects.findOne(user.id, orgId, projectId);
+    assertOnGoals(project);
     const { result, changed } = await this.locked(projectId, async (manager) => {
       const goal = await this.goals.goalRow(manager, projectId, goalId);
       const run = await this.runFor(manager, user.id, projectId, dto);
@@ -175,6 +177,7 @@ export class GoalJobsService {
   /** A step, a proof, a note, or the end of a job. Only the run that holds it may report. */
   async report(user: Caller, orgId: string, projectId: string, goalId: string, dto: ReportJobDto): Promise<ReportResult> {
     const project = await this.projects.findOne(user.id, orgId, projectId);
+    assertOnGoals(project);
     const { delivered, changed } = await this.locked(projectId, async (manager) => {
       const run = await manager.findOne(AgentRun, {
         where: { id: dto.run_id, projectId, userId: user.id },

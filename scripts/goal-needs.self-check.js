@@ -34,7 +34,7 @@ withCluster(async (options) => {
     const user = await repo('User').save({ username: 'wes', passwordHash: 'x' });
     const second = await repo('User').save({ username: 'ana', passwordHash: 'x' });
     const stranger = await repo('User').save({ username: 'other', passwordHash: 'x' });
-    const project = await repo('Project').save({ organizationId: org.id, name: 'Arc', acronym: 'arc', nextTaskNumber: 1 });
+    const project = await repo('Project').save({ organizationId: org.id, name: 'Arc', acronym: 'arc', nextTaskNumber: 1, goalsSince: new Date() });
     for (const who of [user, second]) await repo('ProjectMember').save({ userId: who.id, projectId: project.id });
     await repo('ProjectQaProfile').save({
       projectId: project.id,

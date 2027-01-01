@@ -33,7 +33,7 @@ withCluster(async (options) => {
     const repo = (name) => db.getRepository(name);
     const org = await repo('Organization').save({ name: 'Org', slug: 'org' });
     const user = await repo('User').save({ username: 'wes', passwordHash: 'x' });
-    const project = await repo('Project').save({ organizationId: org.id, name: 'Post Infinito', acronym: 'pi', nextTaskNumber: 1 });
+    const project = await repo('Project').save({ organizationId: org.id, name: 'Post Infinito', acronym: 'pi', nextTaskNumber: 1, goalsSince: new Date() });
     await repo('ProjectMember').save({ userId: user.id, projectId: project.id });
 
     const access = new ProjectAccessService(repo('User'), repo('ProjectMember'), repo('Project'), repo('Organization'));

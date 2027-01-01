@@ -21,6 +21,7 @@ import { GoalStage, statusOfStage } from './goal-stage.util';
 import type { Goal, NeedKind } from './goal-view.util';
 import { GoalsEventsService } from './goals-events.service';
 import { GoalsService } from './goals.service';
+import { assertOnGoals } from './on-goals';
 import { ApproveBody, DecideBody, isTestUrl, parseAnswer, parseNeedBody } from './need.util';
 import { SystemRule } from './system-rule.entity';
 
@@ -57,6 +58,7 @@ export class NeedsService {
     const parsed = parseNeedBody(kind, raw);
     if ('error' in parsed) throw appError('NEED_INVALID', parsed.error);
     const asked = await this.inGoal(goalId, async (manager, goal) => {
+      assertOnGoals(await manager.findOneByOrFail(Project, { id: goal.projectId }));
       if (kind === 'approve') await this.assertTestUrl(manager, goal.projectId, (parsed.value as ApproveBody).url);
       return this.openIn(manager, goal, kind, parsed.value, agent);
     });

@@ -274,6 +274,11 @@ export const APP_ERRORS = {
     status: HttpStatus.BAD_REQUEST,
     message: 'That finish line is not part of this goal.',
   },
+  GOAL_OLD_BOARD: {
+    code: 'ERR-ARC-GOAL-15',
+    status: HttpStatus.CONFLICT,
+    message: 'This project is still on the old board. Use its tasks, or bring it over to Goals first.',
+  },
   GOAL_BATCH_NOT_FOUND: {
     code: 'ERR-ARC-BATCH-01',
     status: HttpStatus.NOT_FOUND,
