@@ -186,8 +186,8 @@ export class NeedsService {
       order: { createdAt: 'ASC' },
     });
     if (rules.length) out.push('', `Rules of ${system.name}:`, ...rules.map((rule) => `- ${rule.text}`));
-    out.push('', `/goal Every feature of ${system.name} has a finish line, jobs and what it waits for. ` +
-      `Use the arc-todo-goals skill in project ${acronym}. Use these answers and rules and do not ask them again.`);
+    out.push('', `/arc-todo-goals plan the features of ${system.name} in Arc Todo project ${acronym}. ` +
+      `Keep going until every feature has a finish line, steps and what it waits for. Use these answers and rules and do not ask them again.`);
     return out.join('\n');
   }
 

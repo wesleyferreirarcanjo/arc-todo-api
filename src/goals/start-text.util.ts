@@ -9,12 +9,16 @@ export type StartGoal = {
   check?: boolean;
 };
 
-/** Both goal functions refuse more than 4,000 characters; ours stays well below. */
 const MAX_TEXT = 2000;
 
-// Checked 2026-12-31. Claude Code: `/goal <condition>`, up to 4,000 characters, the condition is the first
-// prompt (https://code.claude.com/docs/en/goal). Codex CLI, `/goal` since 0.128.0: `/goal <objective>`, up to
-// 4,000 characters (https://learn.chatgpt.com/docs/developer-commands?surface=cli).
+// The text runs our skill, never the `/goal` function of the tool. Claude Code starts a skill with `/name`,
+// Codex with `$name`. Other tools differ, so they get plain words.
+const SKILL: Record<StartTool, string> = {
+  claude_code: '/arc-todo-goals',
+  codex: '$arc-todo-goals',
+  other: 'Use the arc-todo-goals skill:',
+};
+
 export function startText(input: {
   project: string;
   goals: StartGoal[];
@@ -24,8 +28,9 @@ export function startText(input: {
   const { project, goals, batchId, tool } = input;
   const single = goals.length === 1 ? goals[0] : null;
   const finish = single
-    ? `Goal ${single.displayId} in Arc Todo project ${project} is Done or needs the person.`
-    : `Every goal of batch ${batchId.slice(0, 8)} in Arc Todo project ${project} is Done or needs the person.`;
+    ? `goal ${single.displayId} is Done or needs the person.`
+    : 'every goal of the batch is Done or needs the person.';
+  const order = single ? `${single.check ? 'check' : 'execute'} ${single.displayId}` : `execute batch ${batchId.slice(0, 8)}`;
   // Reading takes no step, so the agent that leads keeps none for itself. Only a check is taken at once.
   const call = !single
     ? `start_goals(batch_id="${batchId}")`
@@ -33,10 +38,10 @@ export function startText(input: {
       ? `take_job(goal_id="${single.displayId}", check=true)`
       : `get_goal(goal_id="${single.displayId}")`;
   const lines = (list: string) => [
-    tool === 'other' ? `Work until this is true: ${finish}` : `/goal ${finish}`,
-    `Use the arc-todo-goals skill. Call ${call}.`,
+    `${SKILL[tool]} ${order} in Arc Todo project ${project}`,
+    `Call ${call}. Keep going until ${finish}`,
     `${single ? 'Goal' : 'Goals'}: ${list}`,
-    'Run as many helpers side by side as the steps allow.',
+    ...(single?.check ? [] : ['Run as many helpers side by side as the steps allow.']),
     `This folder must belong to project ${project}. If it does not, change nothing and say so.`,
   ].join('\n');
 
@@ -91,32 +96,33 @@ if (require.main === module) {
   ];
   const base = { project: 'arc', goals, batchId };
   const batch = [
-    '/goal Every goal of batch 3f9a1c22 in Arc Todo project arc is Done or needs the person.',
-    `Use the arc-todo-goals skill. Call start_goals(batch_id="${batchId}").`,
+    '/arc-todo-goals execute batch 3f9a1c22 in Arc Todo project arc',
+    `Call start_goals(batch_id="${batchId}"). Keep going until every goal of the batch is Done or needs the person.`,
     'Goals: #arc-12 Repeat posts every week, #arc-15 Faster upload',
     'Run as many helpers side by side as the steps allow.',
     'This folder must belong to project arc. If it does not, change nothing and say so.',
   ].join('\n');
   assert.equal(startText({ ...base, tool: 'claude_code' }), batch);
-  assert.equal(startText({ ...base, tool: 'codex' }), batch);
+  assert.equal(startText({ ...base, tool: 'codex' }), batch.replace('/arc', () => '$arc'));
   assert.equal(
     startText({ ...base, tool: 'other' }),
-    batch.replace('/goal ', 'Work until this is true: '),
+    batch.replace('/arc-todo-goals', 'Use the arc-todo-goals skill:'),
   );
 
   const one = startText({ ...base, goals: [goals[0]], tool: 'claude_code' });
   assert.equal(
     one,
     [
-      '/goal Goal #arc-12 in Arc Todo project arc is Done or needs the person.',
-      'Use the arc-todo-goals skill. Call get_goal(goal_id="#arc-12").',
+      '/arc-todo-goals execute #arc-12 in Arc Todo project arc',
+      'Call get_goal(goal_id="#arc-12"). Keep going until goal #arc-12 is Done or needs the person.',
       'Goal: #arc-12 Repeat posts every week',
       'Run as many helpers side by side as the steps allow.',
       'This folder must belong to project arc. If it does not, change nothing and say so.',
     ].join('\n'),
   );
-  assert.ok(startText({ ...base, goals: [{ ...goals[0], check: true }], tool: 'codex' })
-    .includes('take_job(goal_id="#arc-12", check=true).'));
+  const check = startText({ ...base, goals: [{ ...goals[0], check: true }], tool: 'codex' });
+  assert.ok(check.startsWith('$arc-todo-goals check #arc-12 '));
+  assert.ok(check.includes('take_job(goal_id="#arc-12", check=true).') && !check.includes('helpers'));
 
   for (const count of [20, 50]) {
     const many = Array.from({ length: count }, (_, i) => ({ displayId: `#arc-${1000 + i}`, title: 'Long title '.repeat(30) }));

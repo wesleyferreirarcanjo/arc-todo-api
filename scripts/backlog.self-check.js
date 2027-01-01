@@ -11,7 +11,7 @@ const { BulkGoalsDto, SortBacklogDto } = require('../dist/goals/dto/backlog.dto'
 const { SaveGoalsDto } = require('../dist/goals/dto/goal.dto');
 const { GoalsService } = require('../dist/goals/goals.service');
 const { GoalTips1790902150000 } = require('../dist/migrations/1790902150000-GoalTips');
-const { GoalGroups1790902162000 } = require('../dist/migrations/1790902162000-GoalGroups');
+const { GoalGroups1790902164000 } = require('../dist/migrations/1790902164000-GoalGroups');
 const { ProjectAccessService } = require('../dist/projects/project-access.service');
 const { ProjectsService } = require('../dist/projects/projects.service');
 const { TasksService } = require('../dist/tasks/tasks.service');
@@ -30,7 +30,7 @@ withCluster(async (options) => {
     // The real migration, over the table synchronize made.
     await db.query('DROP TABLE goal_tips');
     await new GoalTips1790902150000().up(db.createQueryRunner());
-    const groups = new GoalGroups1790902162000();
+    const groups = new GoalGroups1790902164000();
     await groups.up(db.createQueryRunner());
     await groups.down(db.createQueryRunner());
     await groups.up(db.createQueryRunner());
@@ -352,7 +352,7 @@ withCluster(async (options) => {
     assert.equal((await tips()).filter((t) => t.kind === 'group').length, 1);
     await backlog.leaveTip(...scope, tip.id);
 
-    assert.match((await backlog.sortText(...scope)).text, /^\/goal Every new item of the Post Infinito backlog/);
+    assert.match((await backlog.sortText(...scope)).text, /^\/arc-todo-goals sort the backlog of Post Infinito\n/);
     await assert.rejects(backlog.bulk(user.id, org.id, project.id, { ids: [a], action: 'restore' }), (x) => x.getStatus() === 400);
     console.log('backlog routes: ok');
   } finally {

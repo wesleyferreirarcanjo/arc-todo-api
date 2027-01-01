@@ -1,7 +1,7 @@
 import { MigrationInterface, QueryRunner } from 'typeorm';
 
 /** The AI may also suggest to group cards into one module. Additive only. */
-export class GoalGroups1790902162000 implements MigrationInterface {
+export class GoalGroups1790902164000 implements MigrationInterface {
   async up(runner: QueryRunner) {
     await kinds(runner, `'same','done','split','drop','first','group'`);
   }

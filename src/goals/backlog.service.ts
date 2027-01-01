@@ -329,7 +329,8 @@ export class BacklogService {
     const { name } = await this.projects.findOne(userId, orgId, projectId);
     return {
       text:
-        `/goal Every new item of the ${name} backlog has a system, a size and a place, and twins are marked.\n` +
+        `/arc-todo-goals sort the backlog of ${name}\n` +
+        'Keep going until every new item has a system, a size and a place, and twins are marked. ' +
         'Read them with list_goals and answer with sort_backlog. Do not start any work. ' +
         'Ask me only when two items really disagree.',
     };

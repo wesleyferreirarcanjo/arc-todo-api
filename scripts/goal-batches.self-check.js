@@ -7,7 +7,7 @@ const { withCluster } = require('./pg-cluster');
 const { entities } = require('../dist/database/database.config');
 const { AgentRunsEventsService } = require('../dist/agent-runs/agent-runs-events.service');
 const { GoalBatches1790902151000 } = require('../dist/migrations/1790902151000-GoalBatches');
-const { GoalModules1790902161000 } = require('../dist/migrations/1790902161000-GoalModules');
+const { GoalModules1790902163000 } = require('../dist/migrations/1790902163000-GoalModules');
 const { CreateBatchDto, StartGoalsDto } = require('../dist/goals/dto/goal-batch.dto');
 const { GoalBatchesService } = require('../dist/goals/goal-batches.service');
 const { NeedsService } = require('../dist/goals/needs.service');
@@ -30,7 +30,7 @@ withCluster(async (options) => {
     await migration.up(runner);
     await migration.down(runner);
     await migration.up(runner);
-    const modules = new GoalModules1790902161000();
+    const modules = new GoalModules1790902163000();
     for (const sql of ['ALTER TABLE tasks DROP goal_agents', 'ALTER TABLE users DROP agent_models',
       'ALTER TABLE projects DROP agent_models']) await runner.query(sql);
     await modules.up(runner);
@@ -88,7 +88,7 @@ withCluster(async (options) => {
     await assert.rejects(create([first, elsewhere]), code('ERR-ARC-BATCH-03'));
 
     const made = await create([first, upload, after]);
-    assert.ok(made.text.startsWith('/goal Every goal of batch '));
+    assert.ok(made.text.startsWith('/arc-todo-goals execute batch '));
     assert.ok(made.text.includes(`start_goals(batch_id="${made.id}")`));
     assert.deepEqual(made.waiting, [{ displayId: after.displayId, for: [first.displayId] }]);
     assert.equal((await card(first)).queued, undefined);
@@ -146,7 +146,7 @@ withCluster(async (options) => {
     assert.ok(single.text.includes(`take_job(goal_id="${first.displayId}", check=true)`));
     const check = await batches.start(me, ...scope, { ...who('Codex', 's4'), goal_ids: [first.id] });
     assert.equal(check.goals[0].check, true);
-    assert.ok(check.goals[0].check_text.startsWith('/goal Goal '));
+    assert.ok(check.goals[0].check_text.startsWith('/arc-todo-goals check #'));
     assert.deepEqual(check.now, [[first.displayId]]);
 
     // A PC that works on goals by itself: only its owner's allowed projects, and asking changes nothing.
@@ -166,7 +166,7 @@ withCluster(async (options) => {
     const nothing = { none: 'nothing_ready' };
     const found = await ask({ projects: ['nope', 'POS'] });
     assert.deepEqual(found.goal, { id: elsewhere.id, number: elsewhere.displayId, title: 'Other project', project: 'pos' });
-    assert.ok(found.text.startsWith('/goal Goal ') && found.text.includes(`get_goal(goal_id="${elsewhere.displayId}")`));
+    assert.ok(found.text.startsWith('/arc-todo-goals execute #') && found.text.includes(`get_goal(goal_id="${elsewhere.displayId}")`));
     assert.deepEqual(await ask({ projects: ['pos'] }), found);
     assert.deepEqual(await pc.state('Bearer amt_pc', { goal_id: elsewhere.id }), { stage: 'ready', stopped: false, needsYou: false, check: false });
     assert.deepEqual(await ask({ projects: ['arc'], goal_id: elsewhere.id }), nothing);

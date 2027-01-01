@@ -1,7 +1,7 @@
 import { MigrationInterface, QueryRunner } from 'typeorm';
 
 /** A goal as a whole module: its planned agents and the model settings. Additive only. */
-export class GoalModules1790902161000 implements MigrationInterface {
+export class GoalModules1790902163000 implements MigrationInterface {
   async up(runner: QueryRunner) {
     await runner.query('ALTER TABLE tasks ADD goal_agents smallint');
     await runner.query('ALTER TABLE users ADD agent_models jsonb');
