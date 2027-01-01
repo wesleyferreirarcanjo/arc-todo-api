@@ -1,10 +1,11 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { formatTaskDisplayId } from '../common/utils/acronym.util';
 import { appError } from '../errors/app-errors';
 import { goalAddress } from '../goals/goal-address.util';
 import { canReadProject, ProjectAccessService } from '../projects/project-access.service';
+import { PushService } from '../push/push.service';
 import { CreateNoticeDto, ListNewsDto, UpdateNewsDto } from './dto/news.dto';
 import type { NewsKind } from './news-entry.entity';
 
@@ -31,6 +32,8 @@ const LIMITS = {
   change: { title: 1000, body: 20000, emptyBody: true },
 };
 
+const PUSH_BODY = 180;
+
 /** $1 is always the reader. A reopened goal hides its change by itself. */
 const FROM = `FROM news_entries n
   JOIN projects p ON p.id = n.project_id
@@ -46,9 +49,12 @@ const columns = (since: string) => `n.id, n.project_id, p.name AS project_name, 
 
 @Injectable()
 export class NewsService {
+  private readonly logger = new Logger(NewsService.name);
+
   constructor(
     @InjectDataSource() private readonly db: DataSource,
     private readonly access: ProjectAccessService,
+    private readonly push: PushService,
   ) {}
 
   async list(userId: string, query: ListNewsDto): Promise<{ since: Date; more: boolean; entries: NewsItem[] }> {
@@ -93,7 +99,10 @@ export class NewsService {
        ON CONFLICT (id) DO NOTHING RETURNING id`,
       [dto.id ?? null, dto.projectId, title, body, dto.important ?? false, userId],
     );
-    if (made) return this.one(userId, made.id);
+    if (made) {
+      if (dto.important) void this.tellReaders(userId, dto.projectId, made.id, title, body);
+      return this.one(userId, made.id);
+    }
     const [before] = await this.db.query('SELECT author_id FROM news_entries WHERE id = $1', [dto.id]);
     if (before?.author_id !== userId) throw appError('NEWS_NOT_FOUND');
     return this.one(userId, dto.id!);
@@ -116,6 +125,24 @@ export class NewsService {
     await this.editable(userId, id);
     await this.db.query('UPDATE news_entries SET taken_down_at = NULL WHERE id = $1', [id]);
     return this.one(userId, id);
+  }
+
+  /** One phone message to everyone who can open the project, except the writer. The notice stays when it fails. */
+  private async tellReaders(authorId: string, projectId: string, entryId: string, title: string, body: string) {
+    try {
+      const readers = await this.access.listAssignableUsers(authorId, projectId);
+      const text = body.length > PUSH_BODY ? `${body.slice(0, PUSH_BODY - 1).trimEnd()}…` : body;
+      await Promise.all(
+        readers.map((reader) =>
+          this.push.notifyUser(reader.id, authorId, 'news', { kind: 'news', title, body: text, url: '/news' }),
+        ),
+      );
+    } catch (error) {
+      this.logger.error(
+        `Could not send the phone message of notice ${entryId}`,
+        error instanceof Error ? error.stack : String(error),
+      );
+    }
   }
 
   /** Without a visit yet, everything since the person's account was made is new. */

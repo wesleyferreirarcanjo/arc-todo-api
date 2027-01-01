@@ -100,7 +100,16 @@ withCluster(async (options) => {
     const b = await project('bbb', [bia]);
 
     const access = new ProjectAccessService(repo('User'), repo('ProjectMember'), repo('Project'), repo('Organization'));
-    const news = new NewsService(db, access);
+    const sent = [];
+    const push = { broken: false, async notifyUser(to, actor, kind, payload) {
+      if (this.broken) throw new Error('push is down');
+      if (to !== actor) sent.push({ to, ...payload, kind });
+    } };
+    const taken = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return sent.splice(0);
+    };
+    const news = new NewsService(db, access, push);
     const titles = async (who, query = {}) => (await news.list(who.id, query)).entries.map((e) => e.title);
     const count = async (who) => (await news.count(who.id)).count;
     const refused = (promise, code) => assert.rejects(promise, (err) => {
@@ -183,7 +192,29 @@ withCluster(async (options) => {
     assert.equal((await titles(ana)).filter((title) => title === 'Once').length, 1);
     await refused(write(cai, a, 'Stolen', { id }), 'ERR-ARC-NEWS-01');
 
+    // The phone: an important notice only, everyone who can open the project, never its writer.
+    assert.deepEqual(await taken(), []);
+    const loud = await write(ana, a, 'Server stops at 18:00', { important: true, body: 'y'.repeat(300) });
+    const got = await taken();
+    assert.deepEqual(got.map((p) => p.to).sort(), [admin.id, cai.id].sort());
+    assert.deepEqual([got[0].kind, got[0].title, got[0].url, got[0].body.length], ['news', 'Server stops at 18:00', '/news', 180]);
+    const retry = uuid();
+    await write(ana, a, 'Retry', { important: true, id: retry });
+    await write(ana, a, 'Retry', { important: true, id: retry });
+    assert.equal((await taken()).length, 2, 'the same notice sent twice is one message each');
+    await news.update(ana.id, loud.id, { title: 'Server stops at 19:00' });
+    await news.takeDown(ana.id, loud.id);
+    await news.putBack(ana.id, loud.id);
+    assert.deepEqual(await taken(), []);
+    push.broken = true;
+    const kept = await write(ana, a, 'Push is down', { important: true });
+    await taken();
+    push.broken = false;
+    assert.ok((await titles(cai)).includes(kept.title));
+
     await changes({ db, repo, org, access, news, titles, admin, ana, cai, project });
+
+    assert.deepEqual(await taken(), [], 'a change sends no message');
 
     await migration.down(runner);
     const left = await db.query(`SELECT 1 FROM information_schema.tables WHERE table_name LIKE 'news_%'`);
