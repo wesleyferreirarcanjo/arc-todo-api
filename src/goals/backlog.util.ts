@@ -38,6 +38,23 @@ export function mayRestore(before: { updatedAt: string }, current: { updatedAt: 
   return !!current && current.updatedAt.toISOString() === before.updatedAt;
 }
 
+/**
+ * What `id` waits for among the items `stop` names, walking through the others: the order that stays
+ * when cards become steps.
+ */
+export function reached(after: Map<string, string[]>, id: string, stop: (id: string) => boolean): string[] {
+  const found: string[] = [];
+  const seen = new Set<string>();
+  const queue = [...(after.get(id) ?? [])];
+  for (const next of queue) {
+    if (seen.has(next)) continue;
+    seen.add(next);
+    if (stop(next)) found.push(next);
+    else queue.push(...(after.get(next) ?? []));
+  }
+  return found;
+}
+
 export type BulkAction =
   | { place: Place }
   | { size: Size }
@@ -83,5 +100,9 @@ if (require.main === module) {
   for (const bad of ['drop', null, {}, { place: 'done' }, { size: 'huge' }, { place: 'next', size: 'small' }]) {
     assert.equal(parseAction(bad), null, JSON.stringify(bad));
   }
+  const after = new Map([['a', ['x']], ['x', ['b']], ['b', ['c']]]);
+  assert.deepEqual(reached(after, 'a', (id) => id === 'b' || id === 'c'), ['b']);
+  assert.deepEqual(reached(after, 'a', (id) => id === 'c'), ['c']);
+  assert.deepEqual(reached(after, 'c', () => true), []);
   console.log('backlog order and undo: ok');
 }

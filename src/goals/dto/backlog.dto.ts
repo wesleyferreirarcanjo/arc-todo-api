@@ -7,11 +7,14 @@ import {
   IsDateString,
   IsDefined,
   IsIn,
+  IsInt,
   IsNotEmpty,
   IsNumber,
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
+  Min,
   ValidateNested,
 } from 'class-validator';
 import type { GoalStage, Place, Size } from '../goal-stage.util';
@@ -39,6 +42,32 @@ export class SuggestionDto {
 
   @IsString()
   why: string;
+}
+
+/** Where a finish line was before it moved to the module. */
+export class LineBeforeDto {
+  @IsUUID()
+  id: string;
+
+  @IsUUID()
+  taskId: string;
+
+  @IsInt()
+  @Min(0)
+  position: number;
+}
+
+/** On the module's row of a grouping only. */
+export class GroupBeforeDto {
+  /** The module as the grouping left it. */
+  @Matches(/^[0-9a-f]{64}$/)
+  seen: string;
+
+  @IsArray()
+  @ArrayMaxSize(MAX_ROWS)
+  @ValidateNested({ each: true })
+  @Type(() => LineBeforeDto)
+  lines: LineBeforeDto[];
 }
 
 /** A goal as it was before a change, plus what Undo has to take back. */
@@ -97,6 +126,22 @@ export class BeforeDto {
   @IsOptional()
   @IsUUID()
   tipId?: string;
+
+  /** Set on every row a grouping changed; null for a card that was a goal. */
+  @IsOptional()
+  @IsUUID()
+  parentTaskId?: string | null;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_ROWS)
+  @IsUUID(undefined, { each: true })
+  afterIds?: string[];
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => GroupBeforeDto)
+  group?: GroupBeforeDto;
 }
 
 export class BulkGoalsDto {
