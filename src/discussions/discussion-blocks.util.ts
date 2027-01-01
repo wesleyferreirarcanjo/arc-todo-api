@@ -16,6 +16,10 @@ export interface Option {
   recommended?: boolean;
   good?: string[];
   bad?: string[];
+  /** What the option looks like: a page of the design, or a small drawing. */
+  design_page_id?: string;
+  design_board_id?: string;
+  html?: string;
 }
 export interface Step { id: string; title: string; what?: string; gets?: string; built?: boolean }
 
@@ -132,10 +136,22 @@ function rows(fields: Record<string, Check>, min = 1): Check {
   };
 }
 
+const sketch: Check = (value, at) => {
+  text(value, at);
+  if (Buffer.byteLength(value as string) > MAX_SKETCH_BYTES) fail(`${at} is over 60 KB.`);
+};
+
 function options(extra: Record<string, Check>): Check {
-  const each = rows({ label: text, 'what?': str, 'recommended?': bool, ...extra });
+  const each = rows({
+    label: text, 'what?': str, 'recommended?': bool,
+    'design_page_id?': text, 'design_board_id?': text, 'html?': sketch, ...extra,
+  });
   return (value, at) => {
     each(value, at);
+    (value as Option[]).forEach((o, i) => {
+      if (o.html && o.design_page_id) fail(`${at}[${i}] shows one picture: html or design_page_id, not both.`);
+      if (o.design_board_id && !o.design_page_id) fail(`${at}[${i}].design_board_id needs its design_page_id.`);
+    });
     if ((value as Option[]).filter((o) => o.recommended).length > 1) {
       fail(`${at}: only one option may be recommended.`);
     }
@@ -166,13 +182,8 @@ const KINDS: Record<string, Record<string, Check>> = {
     'summary?': list(shape({ text, 'when?': when })),
   },
   table: { columns: list(str, 1), rows: list(list(str)) },
-  picture: { 'evidence_id?': text, 'design_page_id?': text },
-  sketch: {
-    html: (value, at) => {
-      text(value, at);
-      if (Buffer.byteLength(value as string) > MAX_SKETCH_BYTES) fail(`${at} is over 60 KB.`);
-    },
-  },
+  picture: { 'evidence_id?': text, 'design_page_id?': text, 'design_board_id?': text },
+  sketch: { html: sketch },
   note: {},
 };
 
@@ -204,6 +215,9 @@ export function assertBlocks(value: unknown): asserts value is Block[] {
     seen.set(block.id, block);
     if (block.kind === 'picture' && !block.evidence_id === !block.design_page_id) {
       fail(`${at}: give exactly one of evidence_id or design_page_id.`);
+    }
+    if (block.kind === 'picture' && block.design_board_id && !block.design_page_id) {
+      fail(`${at}: design_board_id needs its design_page_id.`);
     }
     if (block.kind === 'table') {
       const width = (block.columns as string[]).length;
@@ -450,13 +464,18 @@ function demo() {
     flow: [{ edges: [{ from: 'n1', to: 'zz' }] }, /unknown node/],
     lanes: [{ lanes: [{ id: 'one', label: 'First', items: ['x'] }] }, /must be an object/],
     table: [{ rows: [['1']] }, /2 cells/],
-    picture: [{ design_page_id: 'd1' }, /exactly one/],
+    picture: [{ design_board_id: 'b1' }, /needs its design_page_id/],
     sketch: [{ html: 'x'.repeat(MAX_SKETCH_BYTES + 1) }, /60 KB/],
     note: [{ text: 'no' }, /unknown field "text"/],
   };
   for (const [kind, [change, why]] of Object.entries(bad)) {
     refused(page.map((b) => (b.kind === kind ? { ...b, ...change } : b)), why);
   }
+  refused([{ ...good.picture, design_page_id: 'd1' }], /exactly one/);
+  const drawn = (...more: Record<string, unknown>[]) => [{ ...good.choice, options: two.map((o, i) => ({ ...o, ...more[i] })) }];
+  assertBlocks(drawn({ design_page_id: 'd1', design_board_id: 'b1' }, { html: '<p>x</p>' }));
+  refused(drawn({ design_page_id: 'd1', html: 'x' }), /one picture/);
+  refused(drawn({ design_board_id: 'b1' }), /needs its design_page_id/);
   refused([{ ...good.text, extra: 1 }], /unknown field "extra"/);
   refused([good.choice, good.compare, { ...good.flow, choice_id: 'c' }], /unknown field "choice_id"/);
   refused([{ ...good.choice, options: [{ id: 'a', label: 'A', good: [] }] }], /unknown field "good"/);

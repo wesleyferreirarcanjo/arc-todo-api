@@ -106,6 +106,23 @@ withCluster(async (options) => {
     await assert.rejects(needs.undo(user.id, first.id), (e) =>
       e.getResponse().message === 'An agent already works with this answer. Change the rule instead.');
 
+    // A goal that waits for a decision is never Ready; the last answer brings it back.
+    const [r] = await goals.save(...scope, [{ title: 'Refund', stage: 'ready' }]);
+    const stage = async () => (await get(r.id)).stage;
+    const ask1 = await needs.open(r.id, 'decide', decide, 'Claude');
+    const ask2 = await needs.open(r.id, 'decide', { ...decide, question: 'Which day?' }, 'Claude');
+    assert.equal(await stage(), 'discuss');
+    await assert.rejects(goals.save(...scope, [{ id: r.id, stage: 'ready' }]), code('ERR-ARC-GOAL-16'));
+    await needs.answer(user.id, ask1.id, { optionId: 'x' });
+    assert.equal(await stage(), 'discuss');
+    await needs.answer(user.id, ask2.id, { optionId: 'x' });
+    assert.equal(await stage(), 'ready');
+    await needs.undo(user.id, ask2.id);
+    assert.equal(await stage(), 'discuss');
+    await needs.withdraw(ask2.id, 'Claude');
+    assert.equal(await stage(), 'ready');
+    await repo('SystemRule').delete({ needId: ask1.id });
+
     // Rules can be changed and switched off.
     const [rule] = await needs.listRules(user.id, project.id);
     await needs.updateRule(user.id, project.id, rule.id, { active: false });

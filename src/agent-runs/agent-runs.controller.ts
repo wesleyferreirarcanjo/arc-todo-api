@@ -47,6 +47,11 @@ export class AgentRunsHeartbeatController {
   heartbeat(@Body() dto: AgentHeartbeatDto, @Req() req: AuthRequest) {
     return this.agentRuns.heartbeat(req.user.id, dto);
   }
+
+  @Get()
+  recent(@Req() req: AuthRequest) {
+    return this.agentRuns.listRecent(req.user.id);
+  }
 }
 
 @Controller('organizations/:orgId/projects/:projectId/agent-runs')

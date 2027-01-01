@@ -8,6 +8,7 @@ import { Project } from '../projects/project.entity';
 import type { VerificationInventory } from '../qa-runs/verification-policy';
 import { retentionDays } from './retention-days';
 import { stageAfterStatus } from '../goals/goal-stage.util';
+import { waitsForDecision } from '../goals/waits-for-decision';
 import { Task } from './task.entity';
 import { buildVerificationPlan } from './verification-plan';
 import { decideTransition } from './verification-transition';
@@ -286,8 +287,9 @@ export class VerificationJournal {
     if (!apply) return { ...actions, outcome: 'reversible' };
 
     const [{ goal_stage }] = await this.tx.query('SELECT goal_stage FROM tasks WHERE id=$1', [taskId]);
+    const stage = stageAfterStatus(goal_stage, before.status as TaskStatus);
     await this.tx.query('UPDATE tasks SET status=$2, goal_stage=$3, updated_at=clock_timestamp() WHERE id=$1',
-      [taskId, before.status, stageAfterStatus(goal_stage, before.status as TaskStatus)]);
+      [taskId, before.status, stage === 'ready' && await waitsForDecision(this.tx, taskId) ? 'discuss' : stage]);
     for (const slot of slots) {
       await this.shift(slot, true);
       await this.tx.query(`INSERT INTO qa_queue_items(id,user_id,task_id,project_id,organization_id,position)

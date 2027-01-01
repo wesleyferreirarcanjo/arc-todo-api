@@ -76,6 +76,15 @@ export class DesignController {
     return this.service.upsert(req.user.id, orgId, projectId, dto);
   }
 
+  @Get('look')
+  look(
+    @Param('orgId') orgId: string,
+    @Param('projectId') projectId: string,
+    @Req() req: AuthRequest,
+  ) {
+    return this.service.look(req.user.id, orgId, projectId);
+  }
+
   @Get('organization')
   organization(
     @Param('orgId') orgId: string,

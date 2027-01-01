@@ -23,6 +23,7 @@ import { GoalsEventsService } from './goals-events.service';
 import { GoalsService } from './goals.service';
 import { assertOnGoals } from './on-goals';
 import { ApproveBody, DecideBody, isTestUrl, parseAnswer, parseNeedBody } from './need.util';
+import { waitsForDecision } from './waits-for-decision';
 import { SystemRule } from './system-rule.entity';
 
 type Answer = { optionId?: string; ok?: boolean; note?: string; evidenceId?: string; build?: string };
@@ -247,6 +248,7 @@ export class NeedsService {
     }));
     Object.assign(need, { state: 'answered', answer: stored, answeredById: userId, answeredAt: new Date() });
     await manager.save(need);
+    await this.backToReady(manager, goal, need);
     return { goal, previous };
   }
 
@@ -261,6 +263,7 @@ export class NeedsService {
 
       if (need.kind === 'decide') {
         await manager.delete(SystemRule, { needId: need.id });
+        if (goal.goalStage === 'ready') await this.moveTo(manager, goal, 'discuss', false);
       } else {
         const [newer] = await manager.findBy(GoalNeed, { taskId: goal.id, kind: 'approve', state: 'open' });
         if (newer) throw this.newBuild(newer);
@@ -297,6 +300,7 @@ export class NeedsService {
         body: { needId, text: 'Withdrew a question' },
       }));
       if (need.kind === 'approve') await this.moveTo(manager, goal, goal.goalStage, false);
+      else await this.backToReady(manager, goal, need);
       return { goal, previous };
     });
     await this.after(change.goal.createdById, change);
@@ -389,11 +393,23 @@ export class NeedsService {
     const notify = !!goal.createdById && !(await this.hasOpenNeed(manager, goal.projectId, goal.createdById));
     // One approval at a time, under the same id: a page that shows the old build is refused by its build.
     const replaced = kind === 'approve' ? open[0] : undefined;
+    // A goal that waits for a decision is not Ready. It goes back there with the last answer.
+    const wasReady = kind === 'decide' && (goal.goalStage === 'ready' || open.some((other) => other.body.wasReady));
     const need = await manager.save(
-      manager.create(GoalNeed, { ...replaced, taskId: goal.id, kind, body: { ...body }, askedBy: agent }),
+      manager.create(GoalNeed, {
+        ...replaced, taskId: goal.id, kind, body: { ...body, ...(wasReady && { wasReady }) }, askedBy: agent,
+      }),
     );
     if (kind === 'approve') await this.moveTo(manager, goal, 'running', true);
+    else if (goal.goalStage === 'ready') await this.moveTo(manager, goal, 'discuss', false);
     return { need, goal, previous, created: true, notify };
+  }
+
+  /** The last answer brings a goal back to Ready when the question took it from there. */
+  private async backToReady(manager: EntityManager, goal: Task, need: GoalNeed) {
+    if (!need.body.wasReady || goal.goalStage !== 'discuss') return;
+    if (await waitsForDecision(manager, goal.id)) return;
+    await this.moveTo(manager, goal, 'ready', false);
   }
 
   private async setJob(manager: EntityManager, jobId: string, stage: 'ready' | 'done') {

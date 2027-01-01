@@ -53,6 +53,7 @@ export class ProjectsService {
       acronym,
       nextTaskNumber: 1,
       defaultAssigneeId: null,
+      goalsSince: new Date(),
     });
 
     if (dto.defaultAssigneeId) {

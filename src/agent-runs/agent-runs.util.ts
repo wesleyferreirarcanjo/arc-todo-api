@@ -1,6 +1,8 @@
 /** Pure agent-run logic shared by the service and its self-check. */
 
 export const AGENT_RUN_ACTIVE_MS = 90_000;
+/** An agent may think or edit for minutes between two calls: this long it is still listed, as quiet. */
+export const AGENT_RUN_RECENT_MS = 10 * 60_000;
 export const AGENT_RUN_TEXT_MAX = 500;
 
 export type AgentRunMessageKind = 'stop' | 'redirect';
@@ -33,6 +35,7 @@ export type AgentRunState = {
 
 export type AgentRunOut = {
   id: string;
+  project_id: string;
   agent_name: string;
   owner_name: string;
   is_mine: boolean;
@@ -129,6 +132,7 @@ export function toRunOut(
     .sort();
   return {
     id: run.id,
+    project_id: run.projectId,
     agent_name: run.agentName,
     owner_name: ownerName,
     is_mine: run.userId === viewerId,

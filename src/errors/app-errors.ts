@@ -279,6 +279,11 @@ export const APP_ERRORS = {
     status: HttpStatus.CONFLICT,
     message: 'This project is still on the old board. Use its tasks, or bring it over to Goals first.',
   },
+  GOAL_NEEDS_ANSWER: {
+    code: 'ERR-ARC-GOAL-16',
+    status: HttpStatus.CONFLICT,
+    message: 'This goal still waits for a decision. It is Ready once that is answered.',
+  },
   GOAL_BATCH_NOT_FOUND: {
     code: 'ERR-ARC-BATCH-01',
     status: HttpStatus.NOT_FOUND,

@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomUUID } from 'crypto';
-import { DataSource, MoreThanOrEqual, Repository, IsNull } from 'typeorm';
+import { DataSource, In, MoreThanOrEqual, Repository, IsNull } from 'typeorm';
 import { parseTaskDisplayId } from '../common/utils/acronym.util';
 import { ProjectDesign } from '../design/project-design.entity';
 import { ProjectDesignPage } from '../design/project-design-page.entity';
@@ -17,6 +17,7 @@ import { AgentRun } from './agent-run.entity';
 import { AgentRunsEventsService } from './agent-runs-events.service';
 import {
   AGENT_RUN_ACTIVE_MS,
+  AGENT_RUN_RECENT_MS,
   applyHeartbeat,
   isActiveRun,
   messageText,
@@ -149,6 +150,22 @@ export class AgentRunsService {
         .filter((run) => isActiveRun(run, now))
         .map((run) => toRunOut(run, run.user?.username ?? 'Someone', userId)),
     };
+  }
+
+  /** Agents seen lately in every project the person can read, on a goal or not (BR-AGENT-05). */
+  async listRecent(userId: string): Promise<{ runs: AgentRunOut[] }> {
+    const projects = await this.projectAccess.listAccessibleProjects(userId);
+    if (!projects.length) return { runs: [] };
+    const rows = await this.runs.find({
+      where: {
+        projectId: In(projects.map((project) => project.id)),
+        endedAt: IsNull(),
+        lastSeenAt: MoreThanOrEqual(new Date(Date.now() - AGENT_RUN_RECENT_MS)),
+      },
+      relations: { user: true },
+      order: { lastSeenAt: 'DESC' },
+    });
+    return { runs: rows.map((run) => toRunOut(run, run.user?.username ?? 'Someone', userId)) };
   }
 
   async assertMember(userId: string, orgId: string, projectId: string): Promise<void> {

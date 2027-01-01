@@ -1,8 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { isUUID } from 'class-validator';
-import { DataSource, EntityManager, In, IsNull } from 'typeorm';
+import { ArrayOverlap, DataSource, EntityManager, In, IsNull, Not } from 'typeorm';
 import { formatTaskDisplayId, parseTaskDisplayId } from '../common/utils/acronym.util';
 import { appError } from '../errors/app-errors';
+import { ProjectDiscussion } from '../discussions/discussion.entity';
 import { Project } from '../projects/project.entity';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { ProjectsService } from '../projects/projects.service';
@@ -21,6 +22,7 @@ import { CreateSystemDto, ListGoalsQueryDto, SaveGoalDto, UpdateLineDto, UpdateS
 import { GoalBatch } from './goal-batch.entity';
 import { GoalLine } from './goal-line.entity';
 import { linksOf } from './goal-links.service';
+import { waitsForDecision } from './waits-for-decision';
 import { GoalNeed } from './goal-need.entity';
 import { GoalNote } from './goal-note.entity';
 import { GoalStage, statusOfStage } from './goal-stage.util';
@@ -432,6 +434,9 @@ export class GoalsService {
   /** A stage change derives the old status, with the same effects as moving the card. */
   async applyStage(manager: EntityManager, task: Task, stage: GoalStage) {
     if (stage === task.goalStage) return;
+    if (stage === 'ready' && (await waitsForDecision(manager, task.id))) {
+      throw appError('GOAL_NEEDS_ANSWER');
+    }
     // A goal reopened after the week comes back to the wall.
     if (stage !== 'done') task.archivedInCycleId = null;
     const openApprove = await manager.existsBy(GoalNeed, { taskId: task.id, kind: 'approve', state: 'open' });
@@ -523,7 +528,7 @@ export class GoalsService {
     if (goals.length === 0) return [];
     const ids = goals.map((goal) => goal.id);
     const manager = this.dataSource.manager;
-    const [jobs, lines, needs, waits, batches] = await Promise.all([
+    const [jobs, lines, needs, waits, batches, pages] = await Promise.all([
       manager.findBy(Task, { parentTaskId: In(ids) }),
       manager.find(GoalLine, { where: { taskId: In(ids) }, select: { taskId: true, done: true } }),
       manager.find(GoalNeed, { where: { taskId: In(ids), state: 'open' }, order: { createdAt: 'ASC' } }),
@@ -532,7 +537,14 @@ export class GoalsService {
       manager.createQueryBuilder(GoalBatch, 'batch')
         .where(`batch.taskIds && :ids::uuid[] AND batch.takenAt > now() - interval '1 day'`, { ids })
         .getMany(),
+      manager.find(ProjectDiscussion, {
+        where: { taskIds: ArrayOverlap(ids), state: Not('closed') },
+        select: { id: true, taskIds: true },
+        order: { createdAt: 'ASC' },
+      }),
     ]);
+    // Oldest first, so the newest page of a goal is the one that stays.
+    const pageOf = new Map(pages.flatMap((page) => page.taskIds.map((id) => [id, page.id] as const)));
     const queued = new Set(batches.flatMap((batch) => batch.taskIds));
     const jobsOf = groupBy(jobs, (job) => job.parentTaskId!);
     const linesOf = groupBy(lines, (line) => line.taskId);
@@ -547,6 +559,7 @@ export class GoalsService {
         waitsFor: waits.get(goal.id) ?? [],
       }),
       ...(goal.goalStage === 'ready' && queued.has(goal.id) && { queued: true as const }),
+      ...(pageOf.has(goal.id) && { discussionId: pageOf.get(goal.id) }),
     }));
   }
 }

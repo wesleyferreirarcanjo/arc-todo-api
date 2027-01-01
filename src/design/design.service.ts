@@ -22,6 +22,7 @@ import {
   validateDesignDoc,
 } from './design-doc.util';
 import { detectFont, fontFace, MAX_FONT_BYTES, MAX_FONTS, sameFace } from './design-paint.util';
+import { DesignLook, readLook } from './design-look.util';
 import { DesignOrganizationService } from './design-organization.service';
 import { DesignOrganizationDto, DesignPageQuery } from './dto/design-organization.dto';
 import { applyDesignOps } from './design-ops.util';
@@ -104,6 +105,41 @@ export class DesignService {
     private readonly organizationService: DesignOrganizationService,
     private readonly storage: MinioStorageService,
   ) {}
+
+  // ponytail: kept for an hour in this process; a changed design shows its new look after that.
+  private readonly looks = new Map<string, { at: number; look: Promise<DesignLook | null> }>();
+
+  /** The colors and corners the design uses most, for pages shown in the project's look. Null without one. */
+  async look(userId: string, orgId: string, projectId: string): Promise<DesignLook | null> {
+    await this.projectsService.findOne(userId, orgId, projectId);
+    const design = await this.designRepo.findOne({ where: { projectId } });
+    if (!design) return null;
+    const kept = this.looks.get(design.id);
+    if (kept && Date.now() - kept.at < 3_600_000) return kept.look;
+    const look = this.readLook(design.id);
+    this.looks.set(design.id, { at: Date.now(), look });
+    look.catch(() => this.looks.delete(design.id));
+    return look;
+  }
+
+  private async readLook(designId: string): Promise<DesignLook | null> {
+    const pages = await this.pageRepo.find({
+      where: { designId, kind: 'screen' },
+      order: { updatedAt: 'DESC' },
+      take: 12,
+    });
+    // ponytail: buttons first, then the rest up to 400; a design can hold thousands of components.
+    const components = await this.componentRepo
+      .createQueryBuilder('c')
+      .where('c.designId = :designId AND c.deletedAt IS NULL', { designId })
+      .addSelect(`CASE WHEN c.path || ' ' || c.name ~* 'button|bot|primary|cta' THEN 0 ELSE 1 END`, 'plain')
+      .orderBy('plain')
+      .addOrderBy('c.id')
+      .limit(400)
+      .getMany();
+    const boards = pages.flatMap((page) => (page.doc?.nodes ?? []) as Record<string, any>[]);
+    return readLook(boards, [...components.map((row) => row.tree), ...boards]);
+  }
 
   /** Membership check, then the design (404 for page and asset routes). */
   async requireDesign(

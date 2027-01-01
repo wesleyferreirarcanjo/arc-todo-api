@@ -36,6 +36,8 @@ export type GoalCard = {
   reason?: string;
   /** An agent took it in a batch and no job of it is held yet. */
   queued?: true;
+  /** The newest discussion page that names it and is not closed. */
+  discussionId?: string;
 };
 
 export type Job = {

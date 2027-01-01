@@ -69,6 +69,17 @@ withCluster(async (options) => {
     const beat = (more = {}, session = 's1') => runs.heartbeat(user.id, { mcp_session_id: session, agent_name: 'Claude Code', tool: 'x', ...more });
     const tell = (runId, kind, text) => runs.addMessage(user.id, ...scope, runId, kind, text);
 
+    // An agent without a goal is listed too, for members only, and drops out after ten minutes (BR-AGENT-05).
+    await beat({ project: 'arc' }, 'loose');
+    const loose = async (who = user) => (await runs.listRecent(who.id)).runs.filter((r) => r.project_id === project.id);
+    assert.deepEqual((await loose()).map((r) => r.task_id), [null]);
+    assert.deepEqual(await loose(stranger), []);
+    await db.query(`UPDATE agent_runs SET last_seen_at = now() - interval '5 minutes'`);
+    assert.equal((await loose()).length, 1);
+    await db.query(`UPDATE agent_runs SET last_seen_at = now() - interval '11 minutes'`);
+    assert.deepEqual(await loose(), []);
+    await db.query('DELETE FROM agent_runs');
+
     const seen = [];
     const hidden = [];
     const sub = jobs.stream(user.id).subscribe((m) => seen.push(m));

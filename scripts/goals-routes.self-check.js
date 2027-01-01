@@ -128,6 +128,15 @@ withCluster(async (options) => {
     const [summary, ...rest] = await goals.summary(user.id);
     assert.deepEqual([rest.length, summary.blocks.length, summary.needs.map((g) => g.id), summary.ready], [0, 3, [b.id], 0]);
 
+    // A card names its newest open discussion page, and a closed one is not offered.
+    const page1 = { projectId: project.id, title: 'Page', blocks: [], taskIds: [b.id] };
+    const talk = await repo('ProjectDiscussion').save({ ...page1, createdAt: new Date('2026-01-01') });
+    const closed = await repo('ProjectDiscussion').save({ ...page1, state: 'closed' });
+    const cardOf = async (id) => (await goals.list(user.id, { projectId: project.id })).items.find((g) => g.id === id);
+    assert.equal((await cardOf(b.id)).discussionId, talk.id);
+    await repo('ProjectDiscussion').update(closed.id, { state: 'answered' });
+    assert.equal((await cardOf(b.id)).discussionId, closed.id);
+
     // Removing a line, and letting a stopped goal carry on.
     const [line] = (await get(a.id)).lines;
     await assert.rejects(goals.removeLine(...scope, b.id, line.id), code('ERR-ARC-GOAL-01'));

@@ -36,6 +36,7 @@ import {
 } from './list-tasks-assigned-to-me.util';
 import { UpdateTaskDto } from './dto/update-task.dto';
 import { stageAfterStatus } from '../goals/goal-stage.util';
+import { waitsForDecision } from '../goals/waits-for-decision';
 import { Task } from './task.entity';
 import { TaskEvidence } from './task-evidence.entity';
 import { DEFAULT_TASK_CATEGORY } from './task-category.enum';
@@ -665,7 +666,11 @@ export class TasksService {
     }
 
     if (dto.status !== undefined || dto.isBug) {
-      task.goalStage = stageAfterStatus(task.goalStage, task.status);
+      const before = task.goalStage;
+      task.goalStage = stageAfterStatus(before, task.status);
+      if (task.goalStage === 'ready' && before !== 'ready' && (await waitsForDecision(this.tasksRepository.manager, task.id))) {
+        task.goalStage = 'discuss';
+      }
     }
 
     let newlyChecked: string[] = [];
