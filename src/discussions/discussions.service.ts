@@ -72,13 +72,18 @@ export class DiscussionsService {
     const title = this.title(dto.title);
     const blocks = dto.blocks;
     this.check(() => assertBlocks(blocks));
+    const before = dto.follows
+      ? await this.repository.findOne({ where: { id: dto.follows, projectId }, select: ['id', 'threadId', 'taskIds', 'systemId'] })
+      : null;
+    if (dto.follows && !before) throw appError('DISC_NOT_FOUND');
     const row = await this.repository.save(
       this.repository.create({
         projectId,
         title,
         blocks: blocks as ProjectDiscussion['blocks'],
-        taskIds: await this.goals(projectId, dto.goal_ids ?? []),
-        systemId: dto.system ? await this.system(projectId, dto.system) : null,
+        threadId: before && (before.threadId ?? before.id),
+        taskIds: dto.goal_ids ? await this.goals(projectId, dto.goal_ids) : (before?.taskIds ?? []),
+        systemId: dto.system ? await this.system(projectId, dto.system) : (before?.systemId ?? null),
         revision: 1,
         answers: {},
         state: 'open',
@@ -178,8 +183,26 @@ export class DiscussionsService {
     return matches[0].id;
   }
 
+  /** Every page of the discussion, first to last. */
+  private async pages(row: ProjectDiscussion) {
+    const first = row.threadId ?? row.id;
+    const pages = await this.repository.find({
+      where: [{ id: first, projectId: row.projectId }, { threadId: first, projectId: row.projectId }],
+      select: ['id', 'title', 'state', 'createdAt', 'updatedAt'],
+      order: { createdAt: 'ASC', id: 'ASC' },
+    });
+    // ponytail: `changed` stays until another page follows; a read mark per page would clear it sooner.
+    const last = pages[pages.length - 1];
+    return pages.map(({ id, title, state, updatedAt }) => ({
+      id,
+      title,
+      state,
+      ...(id !== last.id && updatedAt > last.createdAt && { changed: true as const }),
+    }));
+  }
+
   private async view(row: ProjectDiscussion, orgId: string, project: Project) {
-    const [goals, system] = await Promise.all([
+    const [goals, system, pages] = await Promise.all([
       row.taskIds.length
         ? this.dataSource.getRepository(Task).find({
             where: { id: In(row.taskIds), projectId: row.projectId },
@@ -190,10 +213,12 @@ export class DiscussionsService {
       row.systemId
         ? this.dataSource.getRepository(ProjectSystem).findOneBy({ id: row.systemId, projectId: row.projectId })
         : null,
+      this.pages(row),
     ]);
     const source = {
       id: row.id,
       revision: row.revision,
+      pages,
       project,
       system: system?.name,
       goals: goals.map((g) => ({ displayId: formatTaskDisplayId(project.acronym, g.taskNumber), title: g.title })),
@@ -209,6 +234,7 @@ export class DiscussionsService {
       revision: row.revision,
       answers: row.answers,
       state: row.state,
+      pages,
       updated_at: row.updatedAt,
       copy_text: copyText(row, source),
       summary: summarize(row),

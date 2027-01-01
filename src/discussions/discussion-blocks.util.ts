@@ -457,6 +457,8 @@ export function stateOf(blocks: Block[], answers: Answers): 'open' | 'answered' 
 export interface CopySource {
   id: string;
   revision: number;
+  /** All pages of the discussion, this one included. `changed`: after the newest page was written. */
+  pages?: { id: string; title: string; changed?: boolean }[];
   project: { name: string; acronym: string };
   system?: string;
   goals: { displayId: string; title: string }[];
@@ -467,13 +469,16 @@ const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
 /** Plain text any AI can continue from, without a connection to Arc Todo and without guessing. */
 export function copyText(discussion: DiscussionContent, source: CopySource): string {
   const { answers, open, stale, unclear, improve } = summarize(discussion);
-  const { id, revision, project, system, goals } = source;
+  const { id, revision, pages = [], project, system, goals } = source;
+  const changed = pages.filter((p) => p.changed && p.id !== id);
   const questions = discussion.blocks.filter(isQuestion).length;
   const lines = [
     'My answers to an Arc Todo discussion page',
     '',
     `Page: ${oneLine(discussion.title)}`,
     `Page id: ${id} (version ${revision})`,
+    ...(pages.length > 1 ? [`Page ${pages.findIndex((p) => p.id === id) + 1} of ${pages.length} of this discussion`] : []),
+    ...changed.map((p) => `I changed an earlier page after the newest one was written, read it again: ${oneLine(p.title)} (${p.id})`),
     `Project: ${oneLine(project.name)} (${project.acronym})`,
     ...(system ? [`System: ${oneLine(system)}`] : []),
     ...(goals.length ? ['Goals:', ...goals.map((g) => `- ${g.displayId} ${oneLine(g.title)}`)] : []),

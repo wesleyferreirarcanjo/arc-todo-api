@@ -54,6 +54,15 @@ withCluster(async (options) => {
     await service.remove(...scope, goal.id, 'discussion', discussion.refId);
     assert.ok(!(await links()).some((l) => l.kind === 'discussion'));
 
+    // Of a discussion with two pages only the newest is linked, and removing it removes both.
+    const talk = { projectId: project.id, taskIds: [goal.id], blocks: [] };
+    const first = await repo('ProjectDiscussion').save({ ...talk, title: 'One', createdAt: new Date('2026-01-01') });
+    await repo('ProjectDiscussion').save({ ...talk, title: 'Two', threadId: first.id });
+    const pages = (await links()).filter((l) => l.kind === 'discussion');
+    assert.deepEqual(pages.map((l) => l.label), ['Two']);
+    await service.remove(...scope, goal.id, 'discussion', pages[0].refId);
+    assert.ok(!(await links()).some((l) => l.kind === 'discussion'));
+
     // Read from the drawing's side.
     await service.add(...scope, second.id, 'wireframe', mine.id);
     assert.deepEqual((await service.goalsOf(...scope, 'wireframe', mine.id)).items.map((g) => g.displayId), ['#arc-1', '#arc-2']);

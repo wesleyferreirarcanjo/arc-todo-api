@@ -4,6 +4,7 @@ import {
   IsInt,
   IsOptional,
   IsString,
+  IsUUID,
   MaxLength,
   Min,
 } from 'class-validator';
@@ -15,6 +16,8 @@ export class CreateDiscussionDto {
   @IsOptional() @IsArray() @ArrayMaxSize(100) @IsString({ each: true }) goal_ids?: string[];
   /** System id or name. */
   @IsOptional() @IsString() @MaxLength(200) system?: string;
+  /** Any page of a discussion: the new one becomes its next page. Goals and system come along unless given. */
+  @IsOptional() @IsUUID() follows?: string;
 }
 
 export class UpdateDiscussionDto {

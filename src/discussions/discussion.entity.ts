@@ -14,6 +14,8 @@ export class ProjectDiscussion {
   @Column({ name: 'project_id', type: 'uuid' }) projectId: string;
   @Column({ name: 'system_id', type: 'uuid', nullable: true }) systemId: string | null;
   @Column({ name: 'task_ids', type: 'uuid', array: true, default: () => "'{}'" }) taskIds: string[];
+  /** The first page of a discussion with several; null on that first page. */
+  @Column({ name: 'thread_id', type: 'uuid', nullable: true }) threadId: string | null;
   @Column('text') title: string;
   @Column('jsonb') blocks: Block[];
   @Column({ type: 'int', default: 1 }) revision: number;

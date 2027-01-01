@@ -5,6 +5,7 @@ const { DataSource } = require('typeorm');
 const { withCluster } = require('./pg-cluster');
 const { DiscussionsService } = require('../dist/discussions/discussions.service');
 const { Discussions1790902149000 } = require('../dist/migrations/1790902149000-Discussions');
+const { DiscussionPages1790902157000 } = require('../dist/migrations/1790902157000-DiscussionPages');
 const { ProjectSystem } = require('../dist/goals/project-system.entity');
 const { entities } = require('../dist/database/database.config');
 
@@ -31,6 +32,7 @@ withCluster(async (options) => {
     await db.query('INSERT INTO projects VALUES ($1)', [projectId]);
     await db.query('INSERT INTO users VALUES ($1)', [user]);
     await new Discussions1790902149000().up(runner);
+    await new DiscussionPages1790902157000().up(runner);
     const system = await db.getRepository(ProjectSystem).save({ projectId, name: 'Calendar' });
 
     const goal = uuid();
@@ -95,6 +97,25 @@ withCluster(async (options) => {
     assert.equal(after.title, 'Plan');
     assert.equal(after.revision, 2);
     assert.equal((await service.findAll(user, org, projectId)).length, 1);
+
+    // The talk goes on: a next page keeps the earlier ones, their answers, the goals and the system.
+    const next = await service.create(user, org, projectId, { title: 'Details', blocks: [choice('a', 'Which color?')], follows: made.id });
+    assert.deepEqual([next.task_ids, next.system_id, next.answers], [[goal], system.id, {}]);
+    const third = await service.create(user, org, projectId, { title: 'Last', blocks, follows: made.id, goal_ids: [] });
+    assert.deepEqual(third.task_ids, []);
+    assert.deepEqual(third.pages.map((p) => p.title), ['Plan', 'Details', 'Last']);
+    assert.match(next.copy_text, /\nPage 2 of 2 of this discussion\n/);
+    assert.equal(after.pages.length, 1);
+    assert.ok(!/ of this discussion/.test(after.copy_text));
+    // Going back and changing an answer is told to the AI from every page.
+    assert.ok(third.pages.every((p) => !p.changed));
+    await service.answer(user, org, projectId, made.id, { a: { value: 'no' } });
+    const last = await service.findById(user, third.id);
+    assert.deepEqual(last.pages.map((p) => !!p.changed), [true, false, false]);
+    assert.ok(last.copy_text.includes(`read it again: Plan (${made.id})`));
+    assert.equal(last.answers.a, undefined);
+    await assert.rejects(service.create(user, org, projectId, { title: 'x', blocks, follows: uuid() }), code('ERR-ARC-DISC-01'));
+    await new DiscussionPages1790902157000().down(runner);
     await new Discussions1790902149000().down(runner);
     console.log('discussions self-check ok');
   } finally {

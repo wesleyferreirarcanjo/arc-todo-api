@@ -94,9 +94,12 @@ export async function linksOf(db: EntityManager, goal: Task, orgId: string): Pro
   const { id, projectId } = goal;
   const rows: { kind: LinkKind; refId: string; label: string }[] =
     await db.find(GoalLinkRow, { where: { taskId: id }, order: { createdAt: 'ASC' } });
-  // A discussion page names its goals itself.
+  // A discussion page names its goals itself. Of a discussion with several pages, the newest leads to the others.
   const pages: { id: string }[] = await db.query(
-    'SELECT id FROM project_discussions WHERE project_id=$1 AND $2::uuid = ANY(task_ids) ORDER BY created_at',
+    `SELECT id FROM (
+       SELECT DISTINCT ON (COALESCE(thread_id, id)) id, created_at FROM project_discussions
+       WHERE project_id=$1 AND $2::uuid = ANY(task_ids) ORDER BY COALESCE(thread_id, id), created_at DESC
+     ) newest ORDER BY created_at`,
     [projectId, id],
   );
   for (const page of pages) {
@@ -216,7 +219,8 @@ export class GoalLinksService {
     await this.dataSource.manager.delete(GoalLinkRow, { taskId: goal.id, kind, refId });
     if (kind === 'discussion') {
       await this.dataSource.query(
-        'UPDATE project_discussions SET task_ids=array_remove(task_ids, $1::uuid) WHERE project_id=$2 AND id::text=$3',
+        `UPDATE project_discussions SET task_ids=array_remove(task_ids, $1::uuid) WHERE project_id=$2
+         AND COALESCE(thread_id, id) = (SELECT COALESCE(thread_id, id) FROM project_discussions WHERE project_id=$2 AND id::text=$3)`,
         [goal.id, projectId, refId],
       );
     }
