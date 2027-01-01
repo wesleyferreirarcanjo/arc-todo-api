@@ -8,6 +8,8 @@ export const MAX_BLOCKS_BYTES = 256 * 1024;
 export const MAX_SKETCH_BYTES = 60 * 1024;
 export const MAX_COPY_CHARS = 16000;
 const MAX_ANSWER_CHARS = 4000;
+/** What would make the whole page better. No block can have this id. */
+export const PAGE_KEY = '$page';
 
 export interface Option {
   id: string;
@@ -47,6 +49,8 @@ export interface StepsValue {
 export interface Answer {
   value?: string | StepsValue;
   comment?: string;
+  /** The person does not understand this part. Any block can have it. */
+  unclear?: true;
   revision: number;
   stale?: boolean;
   /** The old answer in words, kept when the question changed. */
@@ -256,14 +260,23 @@ function asked(block: Block): string {
   ]);
 }
 
-/** Answers of blocks that still exist stay; a changed question marks its answer stale. */
+/**
+ * Answers of blocks that still exist stay; a changed question marks its answer stale.
+ * A part that changed is no longer "not clear": the person looks at it anew. A wish for the page ends with its version.
+ */
 export function carryAnswers(before: Block[], after: Block[], answers: Answers): Answers {
   const old = new Map(before.map((b) => [b.id, b]));
   const kept: Answers = {};
   for (const block of after) {
     if (!has(answers, block.id)) continue;
-    const answer = answers[block.id];
     const previous = old.get(block.id);
+    let answer = answers[block.id];
+    if (answer.unclear && JSON.stringify(previous) !== JSON.stringify(block)) {
+      const { unclear: _, ...rest } = answer;
+      // What was not clear about a part that takes no answer is settled with it.
+      if (rest.value === undefined && !isQuestion(block)) continue;
+      answer = rest;
+    }
     kept[block.id] =
       previous && !answer.stale && asked(previous) !== asked(block)
         ? { ...answer, stale: true, was: said(previous, answer) }
@@ -308,13 +321,24 @@ export function patchAnswers(
       delete next[blockId];
       continue;
     }
+    const at = `answers.${blockId}`;
+    shape({
+      'value?': () => {},
+      'comment?': (v, where) => void short(v, where),
+      'unclear?': bool,
+    })(raw, at);
+    const { value, comment, unclear } = raw as { value?: unknown; comment?: string; unclear?: boolean };
+    if (blockId === PAGE_KEY) {
+      if (value !== undefined || unclear) fail(`${at} takes only a comment.`);
+      if (comment) next[PAGE_KEY] = { comment, revision };
+      else delete next[PAGE_KEY];
+      continue;
+    }
     const block = byId.get(blockId);
-    if (!block || !['choice', 'compare', 'steps', 'note'].includes(block.kind)) {
+    const answerable = block && ['choice', 'compare', 'steps', 'note'].includes(block.kind);
+    if (!block || (!answerable && (value !== undefined || !unclear))) {
       fail(`Block "${blockId}" takes no answer on this page.`);
     }
-    const at = `answers.${blockId}`;
-    shape({ 'value?': () => {}, 'comment?': (v, where) => void short(v, where) })(raw, at);
-    const { value, comment } = raw as { value?: unknown; comment?: string };
     let outdated = false;
     if (value !== undefined && block.kind === 'steps') {
       stepsValue(value, `${at}.value`);
@@ -324,13 +348,14 @@ export function patchAnswers(
       const given = short(value, `${at}.value`);
       outdated = isQuestion(block) && !block.options!.some((o) => o.id === given);
     }
-    if (value === undefined && !comment) {
+    if (value === undefined && !comment && !unclear) {
       delete next[blockId];
       continue;
     }
     next[blockId] = {
       ...(value === undefined ? {} : { value: value as Answer['value'] }),
       ...(comment ? { comment } : {}),
+      ...(unclear ? { unclear: true as const } : {}),
       revision,
       ...(outdated ? { stale: true } : {}),
     };
@@ -361,7 +386,7 @@ function said(block: Block, answer: Answer): string {
 }
 
 const questionOf = (b: Block) =>
-  b.question || b.title || (b.kind === 'steps' ? 'The plan' : b.kind === 'note' ? 'Note' : b.id);
+  b.question || b.title || (typeof b.text === 'string' && oneLine(b.text).slice(0, 80)) || (b.kind === 'steps' ? 'The plan' : b.kind === 'note' ? 'Note' : b.id);
 
 export interface Summary {
   answers: {
@@ -371,6 +396,10 @@ export interface Summary {
   }[];
   open: { block_id: string; question: string; options: string[]; comment?: string }[];
   stale: { block_id: string; question: string; earlier: string; comment?: string }[];
+  /** Parts the person does not understand. Make them clearer before asking again. */
+  unclear: { block_id: string; kind: string; question: string; comment?: string }[];
+  /** What would make the whole page better, in the person's words. */
+  improve?: string;
 }
 
 /** An option as the person read it, so a label such as "Big message" does not have to be guessed. */
@@ -396,16 +425,18 @@ function chosen(block: Block, answer: Answer) {
 
 /** The answers in words, in page order. A stale question is also open. */
 export function summarize({ blocks, answers }: Pick<DiscussionContent, 'blocks' | 'answers'>): Summary {
-  const out: Summary = { answers: [], open: [], stale: [] };
+  const out: Summary = { answers: [], open: [], stale: [], unclear: [] };
+  if (has(answers, PAGE_KEY)) out.improve = answers[PAGE_KEY].comment;
   for (const block of blocks) {
     const answer = has(answers, block.id) ? answers[block.id] : undefined;
     const row = { block_id: block.id, question: questionOf(block) };
     const comment = answer?.comment ? { comment: answer.comment } : {};
     if (answer?.stale) {
       out.stale.push({ ...row, earlier: answer.was ?? said(block, answer), ...comment });
-    } else if (answer && (answer.value !== undefined || !isQuestion(block))) {
+    } else if (answer?.value !== undefined) {
       out.answers.push({ ...row, answer: said(block, answer), ...chosen(block, answer), ...comment });
     }
+    if (answer?.unclear) out.unclear.push({ ...row, kind: block.kind, ...comment });
     if (isQuestion(block) && (answer?.stale || answer?.value === undefined)) {
       // A comment without a choice stays with the open question.
       const open = answer?.stale ? {} : comment;
@@ -417,7 +448,8 @@ export function summarize({ blocks, answers }: Pick<DiscussionContent, 'blocks' 
 
 export function stateOf(blocks: Block[], answers: Answers): 'open' | 'answered' {
   const questions = blocks.filter(isQuestion);
-  const done = (b: Block) => answers[b.id]?.value !== undefined && !answers[b.id].stale;
+  const done = (b: Block) =>
+    answers[b.id]?.value !== undefined && !answers[b.id].stale && !answers[b.id].unclear;
   return questions.length && questions.every(done) ? 'answered' : 'open';
 }
 
@@ -434,7 +466,7 @@ const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
 
 /** Plain text any AI can continue from, without a connection to Arc Todo and without guessing. */
 export function copyText(discussion: DiscussionContent, source: CopySource): string {
-  const { answers, open, stale } = summarize(discussion);
+  const { answers, open, stale, unclear, improve } = summarize(discussion);
   const { id, revision, project, system, goals } = source;
   const questions = discussion.blocks.filter(isQuestion).length;
   const lines = [
@@ -448,6 +480,11 @@ export function copyText(discussion: DiscussionContent, source: CopySource): str
     ...(questions ? [`Decided: ${questions - open.length} of ${questions}`] : []),
   ];
   const comment = (c?: string) => (c ? [`  My comment: ${c}`] : []);
+  if (unclear.length) {
+    lines.push('', 'Not clear to me');
+    for (const u of unclear) lines.push(`- ${u.question} [${u.block_id}]`, ...comment(u.comment));
+  }
+  if (improve) lines.push('', 'What would make the page better', improve);
   if (answers.length) {
     lines.push('', 'Answers');
     for (const a of answers) {
@@ -473,7 +510,12 @@ export function copyText(discussion: DiscussionContent, source: CopySource): str
     }
   }
   const body = lines.join('\n');
-  const end = '\n\nContinue from these answers. Use the arc-todo-discussion skill and ' +
+  const again = unclear.length || improve;
+  const end = (again
+    ? '\n\nMake the page clearer before anything else: change the parts named above, show them with a scene, an ' +
+      'animation or a picture, and save it as a new version of the same page with the same ids. Then give me the ' +
+      'address and wait. Do not decide for me what I did not understand. '
+    : '\n\nContinue from these answers. ') + 'Use the arc-todo-discussion skill and ' +
     `get_discussion(discussion_id="${id}") for the newest version; without Arc Todo, this text is enough. ` +
     'What I answered is decided: do not ask it again.';
   if (body.length + end.length <= MAX_COPY_CHARS) return body + end;
@@ -591,6 +633,24 @@ function demo() {
   assert.ok(stale.includes('- Late post? [c] (options: Send it | Skip it)'));
   assert.equal(patchAnswers(next, carried, { c: { value: 'b' } }, 2).c.stale, undefined);
   assert.equal(patch(answers, { c: null }).c, undefined);
+
+  // Not clear: any part can be marked, and the mark goes when the part changes.
+  assert.throws(() => patch({}, { t: { comment: 'x' } }), /takes no answer/);
+  assert.throws(() => patch({}, { $page: { value: 'x' } }), /only a comment/);
+  const lost = patch({}, {
+    t: { unclear: true, comment: 'Which posts?' }, c: { value: 'a', unclear: true }, m: { value: 'g' },
+    $page: { comment: 'Show a real day' },
+  });
+  assert.equal(stateOf(page, lost), 'open');
+  const asks = copyText({ title: 'Repeat', blocks: page, answers: lost }, source);
+  assert.ok(asks.includes('Not clear to me\n- Posts repeat. [t]\n  My comment: Which posts?\n- Missed? [c]\n'));
+  assert.ok(asks.includes('What would make the page better\nShow a real day\n'));
+  assert.ok(asks.includes('Make the page clearer before anything else') && !asks.includes('Continue from these'));
+  assert.deepEqual(carryAnswers(page, page, lost).t, lost.t);
+  const clearer = carryAnswers(page, page.map((b) => (
+    b.id === 't' ? { ...b, text: 'Weekly posts.' } : b.id === 'c' ? { ...b, why: 'Shown better' } : b
+  )), lost);
+  assert.deepEqual(clearer, { c: { value: 'a', revision: 1 }, m: { value: 'g', revision: 1 } });
 
   const long = copyText({ title: 'x'.repeat(MAX_COPY_CHARS), blocks: page, answers }, source);
   assert.equal(long.length, MAX_COPY_CHARS);
