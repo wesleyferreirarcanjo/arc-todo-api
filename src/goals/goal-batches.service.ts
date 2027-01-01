@@ -11,6 +11,7 @@ import { GoalLine } from './goal-line.entity';
 import type { GoalCard } from './goal-view.util';
 import { GoalsEventsService } from './goals-events.service';
 import { GoalsService } from './goals.service';
+import { assertOnGoals } from './on-goals';
 import { runPlan, startText, type StartTool } from './start-text.util';
 
 export type Caller = { id: string; username: string };
@@ -69,6 +70,7 @@ export class GoalBatchesService {
   /** Saves the person's pick and answers with the text to paste. */
   async create(userId: string, orgId: string, projectId: string, dto: CreateBatchDto) {
     const project = await this.projects.findOne(userId, orgId, projectId);
+    assertOnGoals(project);
     const cards = await this.picked(project, dto.goal_ids);
     const batch = await this.insert(project, userId, cards, dto.tool, dto.agents);
     return { id: batch.id, text: this.textOf(project, batch, cards), waiting: this.waiting(cards) };
@@ -98,6 +100,7 @@ export class GoalBatchesService {
     const batch = await repository.findOneBy({ id: batchId });
     if (!batch) throw appError('GOAL_BATCH_NOT_FOUND');
     const project = await this.access.assertProjectAccess(user.id, batch.projectId);
+    assertOnGoals(project);
     if (dto.project_id && dto.project_id !== project.id) {
       throw appError(
         'GOAL_BATCH_OTHER_PROJECT',
@@ -125,6 +128,7 @@ export class GoalBatchesService {
   /** A batch made and taken in one call: the named goals, a system's or a kind's, else the next one. */
   async start(user: Caller, orgId: string, projectId: string, dto: StartGoalsDto): Promise<StartAnswer> {
     const project = await this.projects.findOne(user.id, orgId, projectId);
+    assertOnGoals(project);
     const cards = dto.goal_ids ? await this.picked(project, dto.goal_ids) : await this.readyGoals(project, dto);
     if (!cards.length) return { none: 'nothing_ready' };
     const batch = await this.insert(project, user.id, cards, toolOf(dto.agent_name), Math.min(cards.length, DEFAULT_AGENTS), {

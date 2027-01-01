@@ -16,6 +16,7 @@ import { GoalNote } from './goal-note.entity';
 import type { Place } from './goal-stage.util';
 import { GoalTip } from './goal-tip.entity';
 import { GoalsService } from './goals.service';
+import { assertOnGoals } from './on-goals';
 import { ProjectSystem } from './project-system.entity';
 
 export type Before = BeforeDto;
@@ -250,7 +251,7 @@ export class BacklogService {
 
   /** The AI's proposals. Writes suggestions and tips only: no item moves. */
   async sort(userId: string, orgId: string, projectId: string, dto: SortBacklogDto) {
-    await this.projects.findOne(userId, orgId, projectId);
+    assertOnGoals(await this.projects.findOne(userId, orgId, projectId));
     const sorted = await this.dataSource.transaction(async (manager) => {
       await this.lock(manager, projectId);
       const goals = await this.load(manager, projectId, []);

@@ -26,6 +26,7 @@ import { GoalNote } from './goal-note.entity';
 import { GoalStage, statusOfStage } from './goal-stage.util';
 import { GoalsEventsService } from './goals-events.service';
 import { Goal, GoalCard, NeedKind, toGoal, toGoalCard } from './goal-view.util';
+import { assertOnGoals } from './on-goals';
 import { ProjectSystem } from './project-system.entity';
 import { SystemRule } from './system-rule.entity';
 
@@ -215,6 +216,11 @@ export class GoalsService {
       hasComments: comments > 0,
       hasEvidence: evidence > 0,
     });
+  }
+
+  /** For the routes that change a card already there. New goals need no switch. */
+  async assertOnGoals(userId: string, orgId: string, projectId: string): Promise<void> {
+    assertOnGoals(await this.projects.findOne(userId, orgId, projectId));
   }
 
   /** Creates the items without an id and changes the others. All or nothing. */
