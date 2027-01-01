@@ -22,7 +22,7 @@ withCluster(async (options) => {
     for (const sql of [
       'CREATE TABLE projects (id uuid PRIMARY KEY)',
       'CREATE TABLE users (id uuid PRIMARY KEY)',
-      'CREATE TABLE tasks (id uuid PRIMARY KEY, project_id uuid NOT NULL)',
+      'CREATE TABLE tasks (id uuid PRIMARY KEY, project_id uuid NOT NULL, task_number int, title text)',
       `CREATE TABLE project_systems (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), project_id uuid NOT NULL,
         parent_id uuid, name text NOT NULL, about text, shared boolean NOT NULL DEFAULT false,
         sort_order int NOT NULL DEFAULT 0, map_id text, record_id text)`,
@@ -33,7 +33,14 @@ withCluster(async (options) => {
     await new Discussions1790902149000().up(runner);
     const system = await db.getRepository(ProjectSystem).save({ projectId, name: 'Calendar' });
 
-    const access = { findOne: async () => ({}), assertProjectAccess: async () => ({ organizationId: org }) };
+    const goal = uuid();
+    await db.query(`INSERT INTO tasks VALUES ($1, $2, 7, 'Repeat posts')`, [goal, projectId]);
+
+    const project = { name: 'Post', acronym: 'pos' };
+    const access = {
+      findOne: async () => project,
+      assertProjectAccess: async () => ({ ...project, organizationId: org }),
+    };
     const service = new DiscussionsService(db, access, access);
     const code = (expected) => (err) => {
       if (!err.getResponse) throw err;
@@ -44,9 +51,14 @@ withCluster(async (options) => {
       title: 'Plan',
       blocks: [choice('a', 'First?'), choice('b', 'Second?')],
       system: 'calendar',
+      goal_ids: [goal],
     });
     assert.equal(made.revision, 1);
     assert.equal(made.system_id, system.id);
+    // The pasted text says where it comes from, also when the page is read by id alone.
+    const head = `Page: Plan\nPage id: ${made.id} (version 1)\nProject: Post (pos)\nSystem: Calendar\nGoals:\n- #pos-7 Repeat posts\n`;
+    assert.ok(made.copy_text.includes(head));
+    assert.ok((await service.findById(user, made.id)).copy_text.includes(head));
 
     // Two answers at the same moment both stay.
     await Promise.all(
@@ -67,7 +79,7 @@ withCluster(async (options) => {
     assert.equal(saved.answers.b.value, 'yes');
     assert.deepEqual(saved.summary.stale.map((s) => s.block_id), ['b']);
     assert.deepEqual(saved.summary.open.map((s) => s.block_id), ['b', 'c']);
-    assert.match(saved.copy_text, /ask me again\n- Second, asked again\? \(earlier answer: Yes\)/);
+    assert.match(saved.copy_text, /ask me again\n- Second, asked again\? \[b\] \(earlier answer: Yes\)/);
 
     await assert.rejects(
       service.update(user, org, projectId, made.id, { base_revision: 1, title: 'Late' }),

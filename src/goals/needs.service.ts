@@ -156,20 +156,29 @@ export class NeedsService {
       const feature = features.find((row) => row.id === goal.featureId);
       return feature ? (feature.shared ? 0 : 1) : 2;
     };
-    const out = [`My plan for ${system.name} (${name}).`];
+    const out = [`My plan for the system ${system.name}`, '', `Arc Todo project: ${name} (${acronym})`, `System id: ${system.id}`];
     for (const goal of goals.sort((a, b) => rank(a) - rank(b))) {
       const needs = (await manager.find(GoalNeed, {
         where: { taskId: goal.id, kind: 'decide' },
         order: { createdAt: 'ASC' },
       })).filter((need) => need.state !== 'withdrawn');
       const feature = features.find((row) => row.id === goal.featureId);
-      const title = `${formatTaskDisplayId(acronym, goal.taskNumber).slice(1)} ${goal.title}`;
+      const title = `${formatTaskDisplayId(acronym, goal.taskNumber)} ${goal.title}`;
       out.push('', feature && feature.name !== goal.title ? `${feature.name}: ${title}` : title);
       if (!needs.length) out.push('- No questions yet');
       for (const need of needs) {
         const body = need.body as DecideBody;
         const chosen = body.options.find((option) => option.id === need.answer?.optionId);
-        out.push(`- ${body.question} ${need.state === 'answered' && chosen ? chosen.label : 'Not decided yet'}`);
+        out.push(`- ${body.question}`);
+        if (need.state !== 'answered' || !chosen) {
+          out.push(`  Not decided yet (options: ${body.options.map((option) => option.label).join(' | ')})`);
+          continue;
+        }
+        out.push(
+          `  I chose: ${chosen.label}${chosen.id === body.recommended ? ' (recommended)' : ''}`,
+          `  It means: Good: ${chosen.good}. Bad: ${chosen.bad}`,
+          `  Not chosen: ${body.options.filter((option) => option !== chosen).map((option) => option.label).join(' | ')}`,
+        );
       }
     }
     const rules = await manager.find(SystemRule, {
@@ -178,7 +187,7 @@ export class NeedsService {
     });
     if (rules.length) out.push('', `Rules of ${system.name}:`, ...rules.map((rule) => `- ${rule.text}`));
     out.push('', `/goal Every feature of ${system.name} has a finish line, jobs and what it waits for. ` +
-      'Use these answers and rules and do not ask them again.');
+      `Use the arc-todo-goals skill in project ${acronym}. Use these answers and rules and do not ask them again.`);
     return out.join('\n');
   }
 

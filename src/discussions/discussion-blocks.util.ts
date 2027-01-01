@@ -6,7 +6,7 @@
 export const MAX_BLOCKS = 60;
 export const MAX_BLOCKS_BYTES = 256 * 1024;
 export const MAX_SKETCH_BYTES = 60 * 1024;
-export const MAX_COPY_CHARS = 8000;
+export const MAX_COPY_CHARS = 16000;
 const MAX_ANSWER_CHARS = 4000;
 
 export interface Option {
@@ -364,9 +364,34 @@ const questionOf = (b: Block) =>
   b.question || b.title || (b.kind === 'steps' ? 'The plan' : b.kind === 'note' ? 'Note' : b.id);
 
 export interface Summary {
-  answers: { block_id: string; question: string; answer: string; comment?: string }[];
+  answers: {
+    block_id: string; question: string; answer: string; comment?: string;
+    /** Only for a chosen option: which one, what it gives, and what the person passed over. */
+    option_id?: string; means?: string; recommended?: boolean; not_chosen?: string[];
+  }[];
   open: { block_id: string; question: string; options: string[]; comment?: string }[];
   stale: { block_id: string; question: string; earlier: string; comment?: string }[];
+}
+
+/** An option as the person read it, so a label such as "Big message" does not have to be guessed. */
+function meaning(option: Option): string {
+  return [
+    option.what,
+    option.good?.length && `Good: ${option.good.join(', ')}`,
+    option.bad?.length && `Bad: ${option.bad.join(', ')}`,
+  ].filter(Boolean).join('. ');
+}
+
+function chosen(block: Block, answer: Answer) {
+  const option = isQuestion(block) ? block.options!.find((o) => o.id === answer.value) : undefined;
+  if (!option) return {};
+  const means = meaning(option);
+  return {
+    option_id: option.id,
+    ...(means ? { means } : {}),
+    recommended: !!option.recommended,
+    not_chosen: block.options!.filter((o) => o !== option).map((o) => o.label),
+  };
 }
 
 /** The answers in words, in page order. A stale question is also open. */
@@ -379,7 +404,7 @@ export function summarize({ blocks, answers }: Pick<DiscussionContent, 'blocks' 
     if (answer?.stale) {
       out.stale.push({ ...row, earlier: answer.was ?? said(block, answer), ...comment });
     } else if (answer && (answer.value !== undefined || !isQuestion(block))) {
-      out.answers.push({ ...row, answer: said(block, answer), ...comment });
+      out.answers.push({ ...row, answer: said(block, answer), ...chosen(block, answer), ...comment });
     }
     if (isQuestion(block) && (answer?.stale || answer?.value === undefined)) {
       // A comment without a choice stays with the open question.
@@ -396,31 +421,61 @@ export function stateOf(blocks: Block[], answers: Answers): 'open' | 'answered' 
   return questions.length && questions.every(done) ? 'answered' : 'open';
 }
 
-/** Plain text any AI can continue from, without a connection to Arc Todo. */
-export function copyText(discussion: DiscussionContent): string {
+/** Where the page belongs. A pasted text arrives in a chat that knows nothing about it. */
+export interface CopySource {
+  id: string;
+  revision: number;
+  project: { name: string; acronym: string };
+  system?: string;
+  goals: { displayId: string; title: string }[];
+}
+
+const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
+
+/** Plain text any AI can continue from, without a connection to Arc Todo and without guessing. */
+export function copyText(discussion: DiscussionContent, source: CopySource): string {
   const { answers, open, stale } = summarize(discussion);
-  const lines = [discussion.title];
-  const comment = (c?: string) => (c ? [`  Comment: ${c}`] : []);
+  const { id, revision, project, system, goals } = source;
+  const questions = discussion.blocks.filter(isQuestion).length;
+  const lines = [
+    'My answers to an Arc Todo discussion page',
+    '',
+    `Page: ${oneLine(discussion.title)}`,
+    `Page id: ${id} (version ${revision})`,
+    `Project: ${oneLine(project.name)} (${project.acronym})`,
+    ...(system ? [`System: ${oneLine(system)}`] : []),
+    ...(goals.length ? ['Goals:', ...goals.map((g) => `- ${g.displayId} ${oneLine(g.title)}`)] : []),
+    ...(questions ? [`Decided: ${questions - open.length} of ${questions}`] : []),
+  ];
+  const comment = (c?: string) => (c ? [`  My comment: ${c}`] : []);
   if (answers.length) {
     lines.push('', 'Answers');
     for (const a of answers) {
-      lines.push(`- ${a.question}${a.answer ? `: ${a.answer}` : ''}`, ...comment(a.comment));
+      lines.push(`- ${a.question} [${a.block_id}]`);
+      if (a.option_id) {
+        lines.push(`  I chose: ${a.answer} [${a.option_id}]${a.recommended ? ' (recommended)' : ''}`);
+        if (a.means) lines.push(`  It means: ${a.means}`);
+        if (a.not_chosen?.length) lines.push(`  Not chosen: ${a.not_chosen.join(' | ')}`);
+      } else if (a.answer) lines.push(`  ${a.answer}`);
+      lines.push(...comment(a.comment));
     }
   }
   if (stale.length) {
     lines.push('', 'Changed since I answered, ask me again');
     for (const s of stale) {
-      lines.push(`- ${s.question}${s.earlier ? ` (earlier answer: ${s.earlier})` : ''}`, ...comment(s.comment));
+      lines.push(`- ${s.question} [${s.block_id}]${s.earlier ? ` (earlier answer: ${s.earlier})` : ''}`, ...comment(s.comment));
     }
   }
   if (open.length) {
     lines.push('', 'Still open');
     for (const q of open) {
-      lines.push(`- ${q.question} (options: ${q.options.join(' | ')})`, ...comment(q.comment));
+      lines.push(`- ${q.question} [${q.block_id}] (options: ${q.options.join(' | ')})`, ...comment(q.comment));
     }
   }
   const body = lines.join('\n');
-  const end = '\n\nContinue from these answers.';
+  const end = '\n\nContinue from these answers. Use the arc-todo-discussion skill and ' +
+    `get_discussion(discussion_id="${id}") for the newest version; without Arc Todo, this text is enough. ` +
+    'What I answered is decided: do not ask it again.';
   if (body.length + end.length <= MAX_COPY_CHARS) return body + end;
   const cut = '\n[Text cut: too long]';
   return body.slice(0, MAX_COPY_CHARS - end.length - cut.length) + cut + end;
@@ -506,13 +561,23 @@ function demo() {
     m: { comment: 'Not sure' },
   });
   assert.equal(stateOf(page, answers), 'open');
-  const open = copyText({ title: 'Repeat', blocks: page, answers });
-  assert.ok(open.startsWith('Repeat\n'));
-  assert.ok(open.includes('- Missed?: Send it\n  Comment: Please'));
+  const source = {
+    id: 'd-1', revision: 3, project: { name: 'Post', acronym: 'pos' }, system: 'Calendar',
+    goals: [{ displayId: '#pos-4', title: 'Repeat\nposts' }],
+  };
+  const open = copyText({ title: 'Repeat', blocks: page, answers }, source);
+  assert.ok(open.startsWith([
+    'My answers to an Arc Todo discussion page', '', 'Page: Repeat', 'Page id: d-1 (version 3)',
+    'Project: Post (pos)', 'System: Calendar', 'Goals:', '- #pos-4 Repeat posts', 'Decided: 1 of 2', '',
+  ].join('\n')));
+  assert.ok(open.includes('- Missed? [c]\n  I chose: Send it [a] (recommended)\n  It means: Late\n  Not chosen: Skip it\n  My comment: Please'));
+  assert.ok(open.includes('get_discussion(discussion_id="d-1")'));
+  const compared = copyText({ title: 'Repeat', blocks: page, answers: patch({}, { m: { value: 'g' } }) }, source);
+  assert.ok(compared.includes('- m [m]\n  I chose: Grid [g] (recommended)\n  It means: Good: x\n'));
   assert.ok(open.includes('Order: 1. Repeat; 2. Calendar. Calendar: change it. Repeat: later. Comment on Calendar: Smaller'));
-  assert.ok(open.includes('- Anything else?: And dark mode'));
-  assert.ok(open.includes('Still open\n- m (options: Grid)\n  Comment: Not sure'));
-  assert.ok(open.endsWith('Continue from these answers.'));
+  assert.ok(open.includes('- Anything else? [o]\n  And dark mode'));
+  assert.ok(open.includes('Still open\n- m [m] (options: Grid)\n  My comment: Not sure'));
+  assert.ok(open.endsWith('do not ask it again.'));
   assert.equal(stateOf(page, patch(answers, { m: { value: 'g' } })), 'answered');
 
   const next = page.map((b) => (b.id === 'c' ? { ...b, question: 'Late post?' } : b)).filter((b) => b.id !== 'o');
@@ -521,15 +586,15 @@ function demo() {
   assert.equal(carried.c.value, 'a');
   assert.equal(carried.s.stale, undefined);
   assert.equal(carried.o, undefined);
-  const stale = copyText({ title: 'Repeat', blocks: next, answers: carried });
-  assert.ok(stale.includes('ask me again\n- Late post? (earlier answer: Send it)\n  Comment: Please'));
-  assert.ok(stale.includes('- Late post? (options: Send it | Skip it)'));
+  const stale = copyText({ title: 'Repeat', blocks: next, answers: carried }, source);
+  assert.ok(stale.includes('ask me again\n- Late post? [c] (earlier answer: Send it)\n  My comment: Please'));
+  assert.ok(stale.includes('- Late post? [c] (options: Send it | Skip it)'));
   assert.equal(patchAnswers(next, carried, { c: { value: 'b' } }, 2).c.stale, undefined);
   assert.equal(patch(answers, { c: null }).c, undefined);
 
-  const long = copyText({ title: 'x'.repeat(9000), blocks: page, answers });
+  const long = copyText({ title: 'x'.repeat(MAX_COPY_CHARS), blocks: page, answers }, source);
   assert.equal(long.length, MAX_COPY_CHARS);
-  assert.ok(long.endsWith('Continue from these answers.'));
+  assert.ok(long.endsWith('do not ask it again.'));
   console.log('discussion-blocks self-check ok');
 }
 

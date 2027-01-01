@@ -62,7 +62,7 @@ withCluster(async (options) => {
     const answerOf = async (need) => (await repo('GoalNeed').findOneByOrFail({ id: need.id })).answer;
 
     const before = await needs.planText(user.id, project.id, system.id);
-    assert.match(before, /- Already\? Ask\n- Drag\? Not decided yet/);
+    assert.match(before, /- Already\?\n  I chose: Ask\n  It means: Good: g\. Bad: b\n  Not chosen: Undo\n- Drag\?\n  Not decided yet \(options: Undo \| Ask\)/);
 
     await assert.rejects(needs.answerAll(stranger.id, project.id, system.id), (e) => [403, 404].includes(e.getStatus()));
     await assert.rejects(needs.answerAll(user.id, project.id, drag.id), (e) => e.getStatus() >= 400, 'a feature is not a system');
@@ -81,23 +81,34 @@ withCluster(async (options) => {
     assert.deepEqual(await needs.answerAll(user.id, project.id, system.id), []);
 
     const { text } = await new GoalPlanController(needs).planText(project.id, system.id, { user });
+    const undo = ['  I chose: Undo (recommended)', '  It means: Good: g. Bad: b', '  Not chosen: Ask'];
+    // Both were answered together, so their rules come in any order.
+    const together = text.split('\n').filter((line) => /^- (Drag|Week)\? Undo\.$/.test(line));
+    assert.equal(together.length, 2);
     assert.equal(text, [
-      'My plan for Calendar (Arc).',
+      'My plan for the system Calendar',
       '',
-      'arc-2 Days',
-      '- Week? Undo',
+      'Arc Todo project: Arc (arc)',
+      `System id: ${system.id}`,
       '',
-      'Move by drag: arc-1 Move a post',
-      '- Already? Ask',
-      '- Drag? Undo',
+      '#arc-2 Days',
+      '- Week?',
+      ...undo,
+      '',
+      'Move by drag: #arc-1 Move a post',
+      '- Already?',
+      '  I chose: Ask',
+      '  It means: Good: g. Bad: b',
+      '  Not chosen: Undo',
+      '- Drag?',
+      ...undo,
       '',
       'Rules of Calendar:',
       '- Already? Ask.',
-      ...text.split('\n').slice(11, 13),
+      ...together,
       '',
-      '/goal Every feature of Calendar has a finish line, jobs and what it waits for. Use these answers and rules and do not ask them again.',
+      '/goal Every feature of Calendar has a finish line, jobs and what it waits for. Use the arc-todo-goals skill in project arc. Use these answers and rules and do not ask them again.',
     ].join('\n'));
-    assert.deepEqual(text.split('\n').slice(11, 13).sort(), ['- Drag? Undo.', '- Week? Undo.']);
 
     // Each answer is undone on its own, and takes its rule with it.
     for (const id of ids) await needs.undo(user.id, id);

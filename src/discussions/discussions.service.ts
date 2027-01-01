@@ -1,8 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, In } from 'typeorm';
+import { formatTaskDisplayId } from '../common/utils/acronym.util';
 import { appError } from '../errors/app-errors';
 import { ProjectSystem } from '../goals/project-system.entity';
+import { Project } from '../projects/project.entity';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { ProjectsService } from '../projects/projects.service';
 import { Task } from '../tasks/task.entity';
@@ -51,10 +53,10 @@ export class DiscussionsService {
   }
 
   async findOne(userId: string, orgId: string, projectId: string, id: string) {
-    await this.projectsService.findOne(userId, orgId, projectId);
+    const project = await this.projectsService.findOne(userId, orgId, projectId);
     const row = await this.repository.findOne({ where: { id, projectId } });
     if (!row) throw appError('DISC_NOT_FOUND');
-    return this.view(row, orgId);
+    return this.view(row, orgId, project);
   }
 
   /** By id alone, for an agent that only has the id. Access is checked on the row's project. */
@@ -62,11 +64,11 @@ export class DiscussionsService {
     const row = await this.repository.findOne({ where: { id } });
     if (!row) throw appError('DISC_NOT_FOUND');
     const project = await this.projectAccessService.assertProjectAccess(userId, row.projectId);
-    return this.view(row, project.organizationId);
+    return this.view(row, project.organizationId, project);
   }
 
   async create(userId: string, orgId: string, projectId: string, dto: CreateDiscussionDto) {
-    await this.projectsService.findOne(userId, orgId, projectId);
+    const project = await this.projectsService.findOne(userId, orgId, projectId);
     const title = this.title(dto.title);
     const blocks = dto.blocks;
     this.check(() => assertBlocks(blocks));
@@ -83,12 +85,12 @@ export class DiscussionsService {
         createdById: userId,
       }),
     );
-    return this.view(row, orgId);
+    return this.view(row, orgId, project);
   }
 
   /** A new revision keeps the answers; a stale base changes nothing. */
   async update(userId: string, orgId: string, projectId: string, id: string, dto: UpdateDiscussionDto) {
-    await this.projectsService.findOne(userId, orgId, projectId);
+    const project = await this.projectsService.findOne(userId, orgId, projectId);
     const title = dto.title === undefined ? undefined : this.title(dto.title);
     const blocks = dto.blocks;
     if (blocks !== undefined) this.check(() => assertBlocks(blocks));
@@ -113,18 +115,18 @@ export class DiscussionsService {
       if (systemId !== undefined) current.systemId = systemId;
       current.revision += 1;
     });
-    return this.view(row, orgId);
+    return this.view(row, orgId, project);
   }
 
   async answer(userId: string, orgId: string, projectId: string, id: string, patch: unknown) {
-    await this.projectsService.findOne(userId, orgId, projectId);
+    const project = await this.projectsService.findOne(userId, orgId, projectId);
     const row = await this.locked(projectId, id, (current) => {
       this.check(() => {
         current.answers = patchAnswers(current.blocks, current.answers, patch, current.revision);
       });
       if (current.state !== 'closed') current.state = stateOf(current.blocks, current.answers);
     });
-    return this.view(row, orgId);
+    return this.view(row, orgId, project);
   }
 
   /** Row lock, so a new revision and a saved answer never overwrite each other. */
@@ -176,7 +178,26 @@ export class DiscussionsService {
     return matches[0].id;
   }
 
-  private view(row: ProjectDiscussion, orgId: string) {
+  private async view(row: ProjectDiscussion, orgId: string, project: Project) {
+    const [goals, system] = await Promise.all([
+      row.taskIds.length
+        ? this.dataSource.getRepository(Task).find({
+            where: { id: In(row.taskIds), projectId: row.projectId },
+            select: ['id', 'taskNumber', 'title'],
+            order: { taskNumber: 'ASC' },
+          })
+        : [],
+      row.systemId
+        ? this.dataSource.getRepository(ProjectSystem).findOneBy({ id: row.systemId, projectId: row.projectId })
+        : null,
+    ]);
+    const source = {
+      id: row.id,
+      revision: row.revision,
+      project,
+      system: system?.name,
+      goals: goals.map((g) => ({ displayId: formatTaskDisplayId(project.acronym, g.taskNumber), title: g.title })),
+    };
     return {
       id: row.id,
       organization_id: orgId,
@@ -189,7 +210,7 @@ export class DiscussionsService {
       answers: row.answers,
       state: row.state,
       updated_at: row.updatedAt,
-      copy_text: copyText(row),
+      copy_text: copyText(row, source),
       summary: summarize(row),
     };
   }
