@@ -1047,6 +1047,17 @@ export const APP_ERRORS = {
     message: 'That page or answer is not valid.',
   },
 
+  NEWS_NOT_FOUND: {
+    code: 'ERR-ARC-NEWS-01',
+    status: HttpStatus.NOT_FOUND,
+    message: 'That news entry was not found, or you cannot open its project.',
+  },
+  NEWS_EDIT_DENIED: {
+    code: 'ERR-ARC-NEWS-02',
+    status: HttpStatus.FORBIDDEN,
+    message: 'Only the person who wrote this or an administrator can change it.',
+  },
+
   SYS_UNEXPECTED: {
     code: 'ERR-ARC-SYS-01',
     status: HttpStatus.INTERNAL_SERVER_ERROR,
