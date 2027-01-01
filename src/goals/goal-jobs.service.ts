@@ -305,7 +305,8 @@ export class GoalJobsService {
       if ('run' in event) return { type: 'run', data: toRunOut(event.run, event.ownerName, userId) };
       if (event.type === 'need') return { type: 'need', data: event.data };
       const goal = await this.dataSource.manager.findOneBy(Task, { id: event.goalId, projectId });
-      if (!goal) return null;
+      // It became a step of a module, or Undo took it back: no card any more.
+      if (!goal || goal.parentTaskId) return { type: 'gone', data: { id: event.goalId, projectId } };
       const [card] = await this.goals.cards([goal], [project]);
       return { type: 'goal', data: card };
     } catch (error) {

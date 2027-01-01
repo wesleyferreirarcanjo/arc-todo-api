@@ -286,6 +286,10 @@ withCluster(async (options) => {
     assert.deepEqual([card.stage, card.displayId], ['done', small.displayId]);
     const live = seen.find((m) => m.type === 'run' && m.data.id === quick.run_id).data;
     assert.deepEqual([live.task_id, live.job_id, live.is_mine, live.state], [small.id, quick.job.id, true, 'working']);
+    // A step is no card: the board is told to let it go.
+    goalsEvents.goal(project.id, (await get(big.id)).jobs[0].id);
+    await wait();
+    assert.equal(seen.at(-1).type, 'gone');
     assert.deepEqual(hidden.map((m) => m.type), ['heartbeat']);
     sub.unsubscribe();
     sub2.unsubscribe();

@@ -132,7 +132,7 @@ export class BacklogService {
   async bulk(userId: string, orgId: string, projectId: string, dto: BulkGoalsDto): Promise<{ changed: Before[] }> {
     const action = parseAction(dto.action);
     if (!action || (action === 'restore') !== !!dto.rows) throw appError('VAL_REQUEST');
-    return this.write(userId, orgId, projectId, async (manager) => {
+    const done = await this.write(userId, orgId, projectId, async (manager) => {
       if (action === 'restore') return this.restore(manager, projectId, dto.rows!);
       const ids = [...new Set(dto.ids)];
       const goals = await this.load(manager, projectId, ids);
@@ -142,6 +142,9 @@ export class BacklogService {
       await this.apply(manager, projectId, goals, changes, ids.map((id) => goals.get(id)!).filter(unsorted), action);
       return changes.commit(manager);
     });
+    // What Undo took away again is not among the changed ones.
+    for (const row of dto.rows ?? []) if (row.created) this.events?.goal(projectId, row.id);
+    return done;
   }
 
   async listTips(userId: string, orgId: string, projectId: string) {
@@ -344,14 +347,8 @@ export class BacklogService {
       await this.lock(manager, projectId);
       return change(manager);
     });
-    // Steps are not cards: only goals are announced.
-    const goals = changed.length
-      ? await this.dataSource.manager.find(Task, {
-          where: { id: In(changed.map((row) => row.id)), parentTaskId: IsNull() },
-          select: { id: true },
-        })
-      : [];
-    for (const goal of goals) this.events?.goal(projectId, goal.id);
+    // The stream says of a card that became a step that it is gone.
+    for (const row of changed) this.events?.goal(projectId, row.id);
     return { changed };
   }
 

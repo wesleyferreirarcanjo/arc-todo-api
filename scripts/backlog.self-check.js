@@ -258,7 +258,7 @@ withCluster(async (options) => {
     assert.deepEqual([await after(x), await after(waiter)], [[m], sorted(m, free)]);
     assert.deepEqual(await linesOf(m), ['M works', 'P works', 'P is fast', 'Q works']);
     assert.deepEqual([await repo('TaskComment').countBy({ taskId: p }), await repo('GoalNote').countBy({ taskId: p })], [1, 1]);
-    assert.deepEqual([...sent].sort(), sorted(m, x, waiter), 'steps are not announced');
+    for (const id of [m, p, q, x, waiter]) assert.ok(sent.includes(id), 'the board hears of every card, also of one that is a step now');
     // The card's own texts are read on its step.
     const steps = (await goals.findOne(...scope, m)).jobs;
     const { card } = steps.find((job) => job.id === p);
