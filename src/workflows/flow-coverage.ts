@@ -35,7 +35,7 @@ interface Flow {
   reason?: string;
   workflows: CoverageWorkflow[];
 }
-interface ModuleCoverage extends Counts {
+export interface ModuleCoverage extends Counts {
   id: string;
   title: string;
   features: { id: string; title: string; flows: Flow[] }[];

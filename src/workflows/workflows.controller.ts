@@ -18,6 +18,7 @@ import { WorkflowImpact } from './impact';
 import { Delivery } from './impact.entity';
 import { WorkflowDraft } from './workflow.entity';
 import type { TestEnvironmentInput } from './test-environment';
+import { FlowCoverageService } from './flow-coverage.service';
 import { WorkflowsService } from './workflows.service';
 
 type AuthRequest = { user: { id: string } };
