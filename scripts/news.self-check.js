@@ -15,6 +15,9 @@ const { TasksService } = require('../dist/tasks/tasks.service');
 const { NewsService } = require('../dist/news/news.service');
 const { ProjectAccessService } = require('../dist/projects/project-access.service');
 
+/** The place of an entry in the list, as the browser sends it. */
+const cursor = (entry) => `${entry.publishedAt.toISOString()}_${entry.id}`;
+
 /** A finished goal is a change, whichever way it was finished, and only once. */
 async function changes({ db, repo, org, access, news, titles, admin, ana, cai, project }) {
   const quiet = { record() {}, async emitTaskIfQueued() {}, async removeTaskFromAllQueues() {} };
@@ -143,7 +146,7 @@ withCluster(async (options) => {
     const visit = await news.list(cai.id, { limit: 1 });
     assert.deepEqual([visit.more, visit.entries[0].isNew, visit.entries[0].canEdit], [true, true, false]);
     assert.deepEqual(await news.seen(cai.id, visit.entries[0].publishedAt.toISOString()), { count: 0 });
-    const older = await news.list(cai.id, { before: visit.entries[0].id, since: visit.since.toISOString() });
+    const older = await news.list(cai.id, { before: cursor(visit.entries[0]), since: visit.since.toISOString() });
     assert.deepEqual(older.entries.map((e) => [e.title, e.isNew]), [['First', true]]);
     assert.ok((await news.list(cai.id, {})).entries.every((e) => !e.isNew));
     await news.seen(cai.id, '2026-12-01T00:00:00.000Z');
@@ -163,7 +166,7 @@ withCluster(async (options) => {
     for (let before, more = true; more; ) {
       const page = await news.list(bia.id, { limit: 2, before });
       seen.push(...page.entries.map((e) => e.id));
-      before = page.entries.at(-1).id;
+      before = cursor(page.entries.at(-1));
       more = page.more;
     }
     assert.equal(seen.length, 6);

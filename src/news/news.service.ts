@@ -60,14 +60,16 @@ export class NewsService {
   async list(userId: string, query: ListNewsDto): Promise<{ since: Date; more: boolean; entries: NewsItem[] }> {
     const since = query.since ? new Date(query.since) : await this.seenAt(userId);
     const limit = query.limit ?? 30;
+    const [beforeDate, beforeId] = query.before?.split('_') ?? [null, null];
+    if (beforeDate && Number.isNaN(Date.parse(beforeDate))) throw appError('VAL_REQUEST');
     const rows = await this.db.query(
       `SELECT ${columns('$2')} ${FROM}
        WHERE ${SHOWN}
          AND ($3::uuid IS NULL OR n.project_id = $3)
          AND ($4::text IS NULL OR n.kind = $4)
-         AND ($5::uuid IS NULL OR (n.published_at, n.id) < (SELECT published_at, id FROM news_entries WHERE id = $5))
-       ORDER BY n.published_at DESC, n.id DESC LIMIT $6`,
-      [userId, since, query.projectId ?? null, query.kind ?? null, query.before ?? null, limit + 1],
+         AND ($5::timestamptz IS NULL OR (n.published_at, n.id) < ($5::timestamptz, $6::uuid))
+       ORDER BY n.published_at DESC, n.id DESC LIMIT $7`,
+      [userId, since, query.projectId ?? null, query.kind ?? null, beforeDate, beforeId, limit + 1],
     );
     return { since, more: rows.length > limit, entries: rows.slice(0, limit).map(view) };
   }
