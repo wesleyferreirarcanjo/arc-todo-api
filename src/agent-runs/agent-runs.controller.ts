@@ -3,6 +3,8 @@ import {
   Controller,
   Get,
   Header,
+  HttpCode,
+  HttpStatus,
   MessageEvent,
   Param,
   ParseUUIDPipe,
@@ -11,13 +13,13 @@ import {
   Sse,
   UseGuards,
 } from '@nestjs/common';
-import { IsIn, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { Request } from 'express';
 import { Observable, from, mergeMap } from 'rxjs';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AgentRunsEventsService } from './agent-runs-events.service';
 import { AgentRunsService } from './agent-runs.service';
-import { AGENT_RUN_TEXT_MAX, type AgentRunMessageKind } from './agent-runs.util';
+import { AGENT_RUN_TEXT_MAX, type AgentRunMessageKind, type AgentSignalKind } from './agent-runs.util';
 
 interface AuthRequest extends Request {
   user: { id: string; username: string };
@@ -36,6 +38,24 @@ export class AgentHeartbeatDto {
 export class AgentRunMessageDto {
   @IsIn(['stop', 'redirect']) kind: AgentRunMessageKind;
   @IsOptional() @IsString() @MaxLength(AGENT_RUN_TEXT_MAX) text?: string;
+}
+
+export class AgentSignalDto {
+  @IsString() @MinLength(1) @MaxLength(100) key: string;
+  @IsIn(['working', 'ended', 'lost']) kind: AgentSignalKind;
+  @IsInt() @Min(1) @Max(Number.MAX_SAFE_INTEGER) seq: number;
+}
+
+/** No login: the key in the body is the only thing it accepts. */
+@Controller('agent-runs')
+export class AgentSignalController {
+  constructor(private readonly agentRuns: AgentRunsService) {}
+
+  @Post('signal')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  signal(@Body() dto: AgentSignalDto): Promise<void> {
+    return this.agentRuns.signal(dto.key, dto.kind, dto.seq);
+  }
 }
 
 @Controller('agent-runs')
