@@ -83,6 +83,25 @@ export function desktopCallbackUrl(code: string, state: string): string {
   return url.toString();
 }
 
+/** Callback on the Arc Hub. `null` when `hubUrl` is not a usable web address. */
+export function liveCallbackUrl(
+  hubUrl: string | undefined,
+  code: string,
+  state: string,
+): string | null {
+  let url: URL;
+  try {
+    // The Hub serves /live at its root, so any path on the configured address is dropped.
+    url = new URL('/live/callback', new URL(hubUrl ?? '').origin);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+  url.searchParams.set('code', code);
+  url.searchParams.set('state', state);
+  return url.toString();
+}
+
 function safeEqual(left: string, right: string): boolean {
   const a = Buffer.from(left);
   const b = Buffer.from(right);
@@ -142,6 +161,18 @@ function selfCheck(): void {
   assert(callback.includes(`code=${encodeURIComponent(code)}`) || callback.includes('code='), 'code param');
   assert(!callback.includes(refresh), 'callback has no refresh credential');
   assert(!callback.includes('accessToken'), 'callback has no access token');
+
+  const expected = `https://hub.example.com/live/callback?code=${code}&state=${state}`;
+  for (const hub of [
+    'https://hub.example.com',
+    'https://hub.example.com/',
+    'https://user:pass@hub.example.com/base/?x=1#y',
+  ]) {
+    assert(liveCallbackUrl(hub, code, state) === expected, `live callback from ${hub}`);
+  }
+  for (const hub of [undefined, '', 'hub.example.com', 'ftp://hub.example.com']) {
+    assert(liveCallbackUrl(hub, code, state) === null, `no live callback from ${hub}`);
+  }
 
   const leaked = redact(`failed for ${code} and ${refresh}`, [code, refresh]);
   assert(!leaked.includes(code) && !leaked.includes(refresh), 'redacted errors');
