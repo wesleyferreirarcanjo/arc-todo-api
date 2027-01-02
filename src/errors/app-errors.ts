@@ -120,6 +120,12 @@ export const APP_ERRORS = {
     status: HttpStatus.UNAUTHORIZED,
     message: 'Arc IDE was disconnected. Sign in again to continue.',
   },
+  AUTH_LIVE_HUB_NOT_CONFIGURED: {
+    code: 'ERR-ARC-AUTH-23',
+    status: HttpStatus.SERVICE_UNAVAILABLE,
+    message:
+      'Live chat sign-in is not set up. Ask an administrator to configure Arc Hub.',
+  },
 
   ACL_ADMIN_REQUIRED: {
     code: 'ERR-ARC-ACL-01',
