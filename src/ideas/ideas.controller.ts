@@ -18,7 +18,7 @@ import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { appError } from '../errors/app-errors';
 import { isPersonRequest } from '../goals/need.util';
 import { PersonOnlyGuard } from '../goals/needs.controller';
-import { CombineIdeasDto, CreateIdeaDto, DeleteIdeaDto, IdeaTurnDto, UpdateIdeaDto } from './dto/idea.dto';
+import { CombineIdeasDto, CreateIdeaDto, DeleteIdeaDto, IdeaTurnDto, TalkTextDto, UpdateIdeaDto } from './dto/idea.dto';
 import { IdeasService, Writer } from './ideas.service';
 
 interface AuthRequest extends Request {
@@ -73,6 +73,17 @@ export class IdeasController {
     @Req() req: AuthRequest,
   ) {
     return this.ideas.combine(writer(req), orgId, projectId, dto);
+  }
+
+  @Post(`${BASE}/talk-text`)
+  @HttpCode(HttpStatus.OK)
+  talkText(
+    @Param('orgId') orgId: string,
+    @Param('projectId') projectId: string,
+    @Body() dto: TalkTextDto,
+    @Req() req: AuthRequest,
+  ) {
+    return this.ideas.talkText(req.user.id, orgId, projectId, dto);
   }
 
   @Post(`${BASE}/:id/goal`)

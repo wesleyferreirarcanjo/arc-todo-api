@@ -13,6 +13,7 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator';
+import { StartTool } from '../../goals/start-text.util';
 
 const trim = (value: unknown) => (typeof value === 'string' ? value.trim() : value);
 /** Trimmed, so text of only spaces is refused. */
@@ -72,4 +73,13 @@ export class CombineIdeasDto {
 
 export class DeleteIdeaDto {
   @IsOptional() @Trim() @IsString() @IsNotEmpty() @MaxLength(500) reason?: string;
+}
+
+export class TalkTextDto {
+  @IsIn(['claude_code', 'codex', 'other']) tool: StartTool;
+  /** One line. */
+  @IsOptional() @Transform(({ value }) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : value))
+  @IsString() @IsNotEmpty() @MaxLength(1000) theme?: string;
+  /** For a second AI that looks for what is wrong with this idea. */
+  @IsOptional() @IsUUID() idea_id?: string;
 }

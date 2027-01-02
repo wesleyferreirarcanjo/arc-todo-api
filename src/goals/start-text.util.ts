@@ -13,7 +13,7 @@ const MAX_TEXT = 2000;
 
 // The text runs our skill, never the `/goal` function of the tool. Claude Code starts a skill with `/name`,
 // Codex with `$name`. Other tools differ, so they get plain words.
-const SKILL: Record<StartTool, string> = {
+export const SKILL: Record<StartTool, string> = {
   claude_code: '/arc-todo-goals',
   codex: '$arc-todo-goals',
   other: 'Use the arc-todo-goals skill:',

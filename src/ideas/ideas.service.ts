@@ -21,8 +21,9 @@ import { GoalsService } from '../goals/goals.service';
 import { Project } from '../projects/project.entity';
 import { canReadProject } from '../projects/project-access.service';
 import { Task } from '../tasks/task.entity';
-import { CombineIdeasDto, CreateIdeaDto, FindingDto, IdeaTurnDto, UpdateIdeaDto } from './dto/idea.dto';
+import { CombineIdeasDto, CreateIdeaDto, FindingDto, IdeaTurnDto, TalkTextDto, UpdateIdeaDto } from './dto/idea.dto';
 import { Finding, ProjectIdea, ProjectIdeaLink, ProjectIdeaTurn } from './idea.entity';
+import { talkText } from './talk-text.util';
 
 /** Who writes. Without `person` it is an AI, named by the body's `agent`. */
 export interface Writer { id: string; username: string; person: boolean }
@@ -278,6 +279,14 @@ export class IdeasService {
       await this.project(manager, userId, projectId, orgId);
       const ideas = await manager.find(ProjectIdea, { where: { projectId, state: 'deleted' }, order: { updatedAt: 'DESC' } });
       return { items: ideas.map((idea) => ({ title: idea.title, reason: idea.deleteReason })) };
+    });
+  }
+
+  talkText(userId: string, orgId: string, projectId: string, dto: TalkTextDto) {
+    return this.dataSource.transaction(async (manager) => {
+      const { acronym } = await this.project(manager, userId, projectId, orgId);
+      const idea = dto.idea_id ? await this.idea(manager, { id: dto.idea_id, projectId }) : undefined;
+      return { text: talkText({ project: acronym, tool: dto.tool, theme: dto.theme, idea }) };
     });
   }
 

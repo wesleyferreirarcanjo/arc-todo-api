@@ -9,7 +9,7 @@ const { withCluster } = require('./pg-cluster');
 const { entities } = require('../dist/database/database.config');
 const { Ideas1790902171000 } = require('../dist/migrations/1790902171000-Ideas');
 const { DesignOrganization1790900900000 } = require('../dist/migrations/1790900900000-DesignOrganization');
-const { CreateIdeaDto, UpdateIdeaDto, IdeaTurnDto } = require('../dist/ideas/dto/idea.dto');
+const { CreateIdeaDto, UpdateIdeaDto, IdeaTurnDto, TalkTextDto } = require('../dist/ideas/dto/idea.dto');
 const { IdeasService } = require('../dist/ideas/ideas.service');
 const { GoalsEventsService } = require('../dist/goals/goals-events.service');
 const { GoalJobsService } = require('../dist/goals/goal-jobs.service');
@@ -319,6 +319,17 @@ withCluster(async (options) => {
     const bigger = await service.create(ai, ...scope, { title: 'Bigger', points: { for: many.for.map((p) => `b${p}`) } });
     await assert.rejects(combine(big.id, bigger.id), code(5));
     assert.equal(await repo('ProjectIdea').count(), count + 2);
+
+    // The texts to start a talk, and a second AI on one idea.
+    const { text } = await service.talkText(user.id, ...scope, { tool: 'codex', theme: 'Night' });
+    assert.ok(text.startsWith('$arc-todo-goals talk about an idea in Arc Todo project arc\n') && text.includes('\nThe idea: Night\n'));
+    const wrong = await service.talkText(user.id, ...scope, { tool: 'other', idea_id: joined.id });
+    assert.ok(wrong.text.includes(`get_idea(idea_id="${joined.id}") first. Idea: Joined\n`));
+    await assert.rejects(service.talkText(user.id, ...scope, { tool: 'codex', idea_id: elsewhere.id }), code(1));
+    await assert.rejects(service.talkText(stranger.id, ...scope, { tool: 'codex' }), code(1));
+    assert.equal(await refused(TalkTextDto, { tool: 'codex', theme: 'a\nb' }), 0);
+    assert.equal(await refused(TalkTextDto, { tool: 'codex', theme: 'x'.repeat(1001) }), 1);
+    assert.equal(await refused(TalkTextDto, { tool: 'vim' }), 1);
 
     await db.query('DELETE FROM projects WHERE id=$1', [project.id]);
     assert.equal(await repo('ProjectIdea').countBy({ projectId: project.id }), 0);
