@@ -138,6 +138,13 @@ withCluster(async (options) => {
     assert.equal((await cardOf(b.id)).discussionId, talk.id);
     await repo('ProjectDiscussion').update(closed.id, { state: 'answered' });
     assert.equal((await cardOf(b.id)).discussionId, closed.id);
+    // It says how many questions are left: none, some, or nothing when the page asks nothing.
+    assert.equal((await cardOf(b.id)).toAnswer, 0);
+    const ask = (id) => ({ id, kind: 'choice', question: id, options: [{ id: 'y', label: 'Y' }, { id: 'n', label: 'N' }] });
+    await repo('ProjectDiscussion').update(closed.id, { state: 'open', blocks: [ask('p'), ask('q')], answers: { p: { value: 'y' } } });
+    assert.equal((await cardOf(b.id)).toAnswer, 1);
+    await repo('ProjectDiscussion').update(closed.id, { blocks: [{ id: 't', kind: 'text', text: 'x' }], answers: {} });
+    assert.equal('toAnswer' in (await cardOf(b.id)), false);
 
     // Removing a line, and letting a stopped goal carry on.
     const [line] = (await get(a.id)).lines;

@@ -1,5 +1,6 @@
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
   ArrayMinSize,
   Equals,
   IsArray,
@@ -12,6 +13,7 @@ import {
   IsString,
   IsUUID,
   Max,
+  MaxLength,
   Min,
   ValidateIf,
   ValidateNested,
@@ -50,6 +52,26 @@ export class GoalJobDto {
   @IsArray()
   @IsString({ each: true })
   touches?: string[];
+
+  /** Ids of the written rules it will change. */
+  @Given()
+  @IsArray()
+  @IsString({ each: true })
+  @IsNotEmpty({ each: true })
+  rules?: string[];
+}
+
+export class AgreementPointDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(300)
+  text: string;
+
+  /** `person`, `lead`, or a step of the goal by title, number or id. */
+  @Given()
+  @IsString()
+  @IsNotEmpty()
+  owner?: string;
 }
 
 export class SaveGoalDto {
@@ -118,6 +140,14 @@ export class SaveGoalDto {
   @ValidateNested({ each: true })
   @Type(() => GoalJobDto)
   jobs?: GoalJobDto[];
+
+  /** Replaces the whole list. */
+  @Given()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @ValidateNested({ each: true })
+  @Type(() => AgreementPointDto)
+  agreement?: AgreementPointDto[];
 
   @Given()
   @IsArray()

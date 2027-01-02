@@ -129,6 +129,18 @@ export class Task {
   @Column({ name: 'goal_agents', type: 'smallint', nullable: true })
   goalAgents: number | null;
 
+  /** Who decides each point, agreed before the helpers start. `owner` is 'person', 'lead' or a step's id. */
+  @Column({ name: 'goal_agreement', type: 'jsonb', default: [] })
+  goalAgreement: { text: string; owner: string }[];
+
+  /** When an agent first took the goal; cleared when done. The earliest owns a rule two goals name. */
+  @Column({ name: 'goal_started_at', type: 'timestamptz', nullable: true })
+  goalStartedAt: Date | null;
+
+  /** Ids of the written rules a step will change. */
+  @Column({ name: 'job_rules', type: 'text', array: true, default: '{}' })
+  jobRules: string[];
+
   @Column({ name: 'goal_suggestion', type: 'jsonb', nullable: true })
   goalSuggestion: { place: Place; size: Size; systemId?: string; featureId?: string; why: string } | null;
 

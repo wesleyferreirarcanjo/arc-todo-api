@@ -10108,6 +10108,22 @@
             "type": "array",
             "description": "The steps."
           },
+          "agreement": {
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "type": "array",
+            "description": "{text, owner: person|lead|step}; replaces."
+          },
+          "agents": {
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer",
+            "description": "Agents working at once."
+          },
           "after": {
             "items": {
               "type": "string"
@@ -10120,12 +10136,6 @@
               "type": "string"
             },
             "type": "array"
-          },
-          "agents": {
-            "maximum": 100,
-            "minimum": 1,
-            "type": "integer",
-            "description": "Agents working at once."
           }
         },
         "type": "object"
@@ -10154,6 +10164,13 @@
             },
             "type": "array",
             "description": "Parts it changes."
+          },
+          "rules": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "description": "Rule ids to change."
           }
         },
         "required": [
@@ -10408,6 +10425,23 @@
       "commit": {
         "type": "string",
         "description": "Needed to finish a coding job."
+      },
+      "learned": {
+        "items": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "type": "array",
+        "description": "Rules {op: add|change|remove, rule, page, code, before, text, proof}"
+      },
+      "checked": {
+        "items": {
+          "type": "object"
+        },
+        "type": "array",
+        "description": "{id, ok, why}"
       }
     },
     "required": [

@@ -569,12 +569,16 @@ export function summarize({ blocks, answers }: Pick<DiscussionContent, 'blocks' 
   return out;
 }
 
-export function stateOf(blocks: Block[], answers: Answers): 'open' | 'answered' {
+/** How many questions the person sees and still has to answer. Undefined for a page that asks nothing. */
+export function toAnswer(blocks: Block[], answers: Answers): number | undefined {
   const questions = visibleBlocks(blocks, answers).filter(isQuestion);
   const done = (b: Block) =>
     answers[b.id]?.value !== undefined && !answers[b.id].stale && !answers[b.id].unclear;
-  return questions.length && questions.every(done) ? 'answered' : 'open';
+  return questions.length ? questions.filter((b) => !done(b)).length : undefined;
 }
+
+export const stateOf = (blocks: Block[], answers: Answers): 'open' | 'answered' =>
+  toAnswer(blocks, answers) === 0 ? 'answered' : 'open';
 
 /** Where the page belongs. A pasted text arrives in a chat that knows nothing about it. */
 export interface CopySource {

@@ -1747,7 +1747,7 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     group: 'goals',
     displayName: 'Save goals',
     description: 
-      'Create goals, or change those sent with an id: fields replace, but lines and jobs only add, never remove or reset. A goal is one whole module; its jobs are the steps. Steps without `after` between them run side by side; `agents` is how many work at once. An existing job title sent with after/touches updates only those.',
+      'Create goals, or change those with an id: fields replace, lines and jobs only add, never remove or reset. A goal is one whole module; its jobs are the steps, side by side unless `after` orders them. `agents` work at once. An existing job title updates only its after/touches/rules.',
     defaultEnabled: true,
     sortOrder: 37,
   },

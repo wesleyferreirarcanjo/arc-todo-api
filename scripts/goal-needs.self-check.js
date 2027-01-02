@@ -199,6 +199,18 @@ withCluster(async (options) => {
     await assert.rejects(needs.answer(user.id, stale, { ok: true, build: 'c3' }), code('ERR-ARC-GOAL-11'));
     await needs.answer(user.id, goal.need.id, { ok: true, build: 'c4' });
     assert.equal((await get(c.id)).stage, 'done');
+
+    // A yes does not finish a goal whose learned note nobody checked.
+    const [d] = await goals.save(...scope, [{ title: 'Learned', systemId: system.id, stage: 'ready', jobs: [{ title: 'Draw' }] }]);
+    const learned = await repo('GoalNote').save({ taskId: d.id, kind: 'learned', agent: 'Claude', body: { op: 'add', text: 't', proof: 'p', state: 'unchecked' } });
+    const say = async (build) => {
+      const need = await needs.open(d.id, 'approve', { ask: 'Right?', url: 'https://test.local', checked: ['Phone'], build }, 'Claude');
+      await needs.answer(user.id, need.id, { ok: true, build });
+      return (await get(d.id)).stage;
+    };
+    assert.equal(await say('d1'), 'running');
+    await repo('GoalNote').update(learned.id, { body: { ...learned.body, state: 'checked' } });
+    assert.equal(await say('d2'), 'done');
     console.log('goal needs: ok');
   } finally {
     await db.destroy();

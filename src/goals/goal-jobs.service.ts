@@ -2,7 +2,7 @@ import { Injectable, Logger, MessageEvent } from '@nestjs/common';
 import { randomBytes } from 'crypto';
 import { Observable, merge, timer } from 'rxjs';
 import { concatMap, filter, map } from 'rxjs/operators';
-import { DataSource, EntityManager, In, IsNull } from 'typeorm';
+import { DataSource, EntityManager, In, IsNull, Not } from 'typeorm';
 import { AgentRun } from '../agent-runs/agent-run.entity';
 import { AgentRunsEventsService, type RunEvent } from '../agent-runs/agent-runs-events.service';
 import { hashSignalKey, messageText, takeUndelivered, toRunOut, type AgentRunMessage } from '../agent-runs/agent-runs.util';
@@ -16,14 +16,14 @@ import { Task } from '../tasks/task.entity';
 import { TaskStatus } from '../tasks/task.enums';
 import { User } from '../users/user.entity';
 import type { ReportJobDto, TakeJobDto } from './dto/goal-job.dto';
-import { applyStop, releaseHolds, withJobTitles } from './goal-hold';
+import { applyStop, releaseHolds, ruleHolds, withJobTitles } from './goal-hold';
 import { assertOnGoals } from './on-goals';
 import { HOLD_MS, isHeld, meets, nextJob, STOPPED_REASON } from './goal-jobs.util';
 import { goalAndSteps } from './goal-links.service';
 import { GoalLine } from './goal-line.entity';
 import { GoalNeed } from './goal-need.entity';
 import { GoalNote } from './goal-note.entity';
-import { Job, Line, Note, Rule, toGoal, toJob } from './goal-view.util';
+import { Goal, Job, Line, Note, Rule, toGoal, toJob } from './goal-view.util';
 import { GoalsEventsService, type GoalsEvent } from './goals-events.service';
 import { attachmentsOf, GoalsService, type Moved } from './goals.service';
 import { NeedsService, type Asked } from './needs.service';
@@ -31,7 +31,14 @@ import { SystemRule } from './system-rule.entity';
 
 export type Caller = { id: string; username: string };
 
-type Context = { lines: Line[]; rules: Rule[]; notes: Note[]; run_id: string };
+type Context = {
+  lines: Line[];
+  rules: Rule[];
+  notes: Note[];
+  agreement: Goal['agreement'];
+  learned: Goal['learned'];
+  run_id: string;
+};
 
 /** `signal` is the key the agent's computer sends its signs with. */
 export type TakeResult =
@@ -121,7 +128,7 @@ export class GoalJobsService {
           return none('all_held', { holder: await this.holderOf(manager, [goal]) });
         }
         const signal = await this.startRun(manager, run, goal.id, goal.id);
-        return { result: { check: true as const, run_id: run.id, signal, ...(await this.context(manager, project, goal)) }, changed };
+        return { result: { check: true as const, run_id: run.id, signal, ...(await this.context(manager, project, goal, jobs)) }, changed };
       }
 
       // A goal saved without jobs gets one, named like the goal.
@@ -135,6 +142,9 @@ export class GoalJobsService {
       const elsewhere = await this.heldElsewhere(manager, goal);
       // Two goals that touch the same files are never worked on at the same time: such a step is passed over.
       const heldTouches = [...others.flatMap((job) => job.touches), ...elsewhere.touches];
+      // Nor is a rule changed by two goals at once.
+      const ruled = await ruleHolds(manager, goal);
+      const heldRules = [...ruled.keys()];
       let found: Task | string;
       if (dto.job_id) {
         const job = jobs.find((row) => row.id === dto.job_id);
@@ -142,21 +152,25 @@ export class GoalJobsService {
         if (job.goalStage === 'done') return none('done');
         // Asking again for the job this run already holds is fine.
         const row = job.heldByRunId === run.id ? ({ ...job, heldByRunId: null } as Task) : job;
-        const free = nextJob({ stopped: false, waitsFor }, [row], heldTouches, now, jobs);
+        const free = nextJob({ stopped: false, waitsFor }, [row], heldTouches, now, jobs, heldRules);
         found = typeof free === 'string' ? free : job;
       } else {
         // A job this run just gave up as stuck is not picked again for it.
         const left = holding ? jobs.filter((job) => job.id !== holding.id) : jobs;
-        found = nextJob({ stopped: false, waitsFor }, left, heldTouches, now, jobs);
+        found = nextJob({ stopped: false, waitsFor }, left, heldTouches, now, jobs, heldRules);
       }
       // What the goal itself touches counts for each of its steps.
       if (typeof found !== 'string' && meets(goal.touches ?? [], elsewhere.touches)) found = 'touches';
       if (typeof found === 'string') {
         if (found === 'waits') return none(found, { for: waitsFor });
+        const waiting = jobs.filter((job) =>
+          dto.job_id ? job.id === dto.job_id : job.goalStage !== 'done' && !isHeld(job, now),
+        );
+        if (found === 'rule_held') {
+          const owners = waiting.flatMap((job) => job.jobRules).flatMap((rule) => ruled.get(rule) ?? []);
+          return none(found, { for: [...new Set(owners)].map((number) => formatTaskDisplayId(project.acronym, number)) });
+        }
         if (found === 'step_waits') {
-          const waiting = jobs.filter((job) =>
-            dto.job_id ? job.id === dto.job_id : job.goalStage !== 'done' && !isHeld(job, now),
-          );
           return none(found, { for: [...new Set(waiting.flatMap((job) => toJob(job, project.acronym, jobs).waitsFor))] });
         }
         if (found === 'all_held') return none(found, { holder: await this.holderOf(manager, others) });
@@ -177,15 +191,20 @@ export class GoalJobsService {
       }
       const signal = await this.startRun(manager, run, goal.id, found.id);
 
+      const unstarted = !goal.goalStartedAt;
+      goal.goalStartedAt ??= now;
       if (goal.goalStage === 'ready') {
         const before = goal.status;
         await this.goals.applyStage(manager, goal, 'running');
         await manager.save(goal);
         if (goal.status !== before) changed.moved.push({ task: goal, previous: before });
+      } else if (unstarted) {
+        // Only this column: the row read above can be older than a hold given back since.
+        await manager.update(Task, goal.id, { goalStartedAt: now });
       }
       const job = await manager.findOneByOrFail(Task, { id: found.id });
       return {
-        result: { job: toJob(job, project.acronym, jobs, await attachmentsOf(manager, [job.id])), run_id: run.id, signal, ...(await this.context(manager, project, goal)) },
+        result: { job: toJob(job, project.acronym, jobs, await attachmentsOf(manager, [job.id])), run_id: run.id, signal, ...(await this.context(manager, project, goal, jobs)) },
         changed,
       };
     });
@@ -251,6 +270,11 @@ export class GoalJobsService {
           : { done: `Finished: ${job.title}`.slice(0, 1000), next: '', code: commit };
         await this.addNote(manager, goal.id, agent, body);
       }
+      for (const note of dto.learned ?? []) {
+        await this.addNote(manager, goal.id, agent, { ...note, state: 'unchecked', runId: run.id }, 'learned');
+      }
+      if (dto.checked?.length) await this.judge(manager, run, goal, check, dto.checked);
+      if (check && finished && (await this.unchecked(manager, goal.id))) throw appError('JOB_NOTE_UNCHECKED');
 
       if (commit) {
         const before = goal.status;
@@ -379,7 +403,7 @@ export class GoalJobsService {
     await manager.update(AgentRun, previous.id, { jobId: null });
     previous.jobId = null;
     const agent = agentOf(previous);
-    if (await manager.existsBy(GoalNote, { taskId: goal.id, agent })) return previous;
+    if (await manager.existsBy(GoalNote, { taskId: goal.id, agent, kind: Not('learned') })) return previous;
     const step = job.jobStepAt === null ? '' : ` It was at step ${job.jobStepAt + 1}: ${job.jobSteps[job.jobStepAt] ?? ''}`;
     await this.addNote(manager, goal.id, agent, {
       done: `The agent stopped answering without a note.${step}`.slice(0, 1000),
@@ -400,7 +424,8 @@ export class GoalJobsService {
       if (!run?.messages.some((m) => m.kind === 'stop' && m.delivered_at === null)) continue;
       run.messages = takeUndelivered(run.messages, new Date()).messages;
       const agent = agentOf(run);
-      await applyStop(manager, run, goal.id, agent, await manager.existsBy(GoalNote, { taskId: goal.id, agent }));
+      const noted = await manager.existsBy(GoalNote, { taskId: goal.id, agent, kind: Not('learned') });
+      await applyStop(manager, run, goal.id, agent, noted);
       await manager.save(run);
       stopped.push(run);
     }
@@ -424,7 +449,11 @@ export class GoalJobsService {
     const taken = siblings.some(
       (other) => other.id !== job.id && other.goalStage !== 'done' && isHeld(other, new Date()) && meets(other.touches, job.touches),
     );
-    if (taken || meets([...(goal.touches ?? []), ...(job.touches ?? [])], (await this.heldElsewhere(manager, goal)).touches)) {
+    if (
+      taken ||
+      meets([...(goal.touches ?? []), ...(job.touches ?? [])], (await this.heldElsewhere(manager, goal)).touches) ||
+      meets(job.jobRules ?? [], [...(await ruleHolds(manager, goal)).keys()])
+    ) {
       throw appError('JOB_NOT_HELD');
     }
     return false;
@@ -441,6 +470,30 @@ export class GoalJobsService {
       .getMany();
     const goals = jobs.length ? await manager.findBy(Task, { id: In(jobs.map((job) => job.parentTaskId)) }) : [];
     return { jobs, touches: [...jobs, ...goals].flatMap((row) => row.touches ?? []) };
+  }
+
+  /** The second check's word on each learned note: never from the run that wrote it or built the goal. */
+  private async judge(
+    manager: EntityManager,
+    run: AgentRun,
+    goal: Task,
+    check: boolean,
+    verdicts: NonNullable<ReportJobDto['checked']>,
+  ) {
+    if (!check || run.builtGoalIds.includes(goal.id)) throw appError('JOB_VERDICT_REFUSED');
+    for (const { id, ok, why } of verdicts) {
+      const note = await manager.findOneBy(GoalNote, { id, taskId: goal.id, kind: 'learned' });
+      if (!note) throw appError('JOB_NOTE_UNKNOWN');
+      if (note.body.runId === run.id) throw appError('JOB_VERDICT_REFUSED');
+      note.body = { ...note.body, state: ok ? 'checked' : 'refused', why: why ?? null };
+      await manager.save(note);
+    }
+  }
+
+  private unchecked(manager: EntityManager, goalId: string): Promise<boolean> {
+    return manager.createQueryBuilder(GoalNote, 'note')
+      .where(`note.taskId = :goalId AND note.kind = 'learned' AND note.body->>'state' = 'unchecked'`, { goalId })
+      .getExists();
   }
 
   /** The check found a false line: it opens again and the last job waits with that note. */
@@ -474,20 +527,21 @@ export class GoalJobsService {
   }
 
   /**
-   * Done when every line is proved and no question is open.
+   * Done when every line is proved, no question is open and every learned note is checked.
    * A goal with something to look at asks for the approval instead.
    */
   private async finishIfProved(manager: EntityManager, goalId: string, agent: string, changed: Changed) {
     const goal = await manager.findOneByOrFail(Task, { id: goalId });
     if (goal.goalStage === 'done') return;
-    const [openJobs, openLines, openNeed] = await Promise.all([
+    const [openJobs, openLines, openNeed, openNote] = await Promise.all([
       manager.createQueryBuilder(Task, 'task')
         .where('task.parentTaskId = :goalId AND task.goalStage <> :done', { goalId, done: 'done' })
         .getCount(),
       manager.countBy(GoalLine, { taskId: goalId, done: false }),
       manager.existsBy(GoalNeed, { taskId: goalId, state: 'open' }),
+      this.unchecked(manager, goalId),
     ]);
-    if (openJobs || openLines || openNeed) return;
+    if (openJobs || openLines || openNeed || openNote) return;
     const previous = goal.status;
     const asked = await this.needs.askApproval(manager, goal, agent);
     if (asked) changed.asked = asked;
@@ -498,10 +552,14 @@ export class GoalJobsService {
     if (goal.status !== previous) changed.moved.push({ task: goal, previous });
   }
 
-  private async addNote(manager: EntityManager, taskId: string, agent: string, body: object) {
-    await manager.save(
-      manager.create(GoalNote, { taskId, kind: 'handoff', agent, body: { ...body } as Record<string, unknown> }),
-    );
+  private async addNote(
+    manager: EntityManager,
+    taskId: string,
+    agent: string,
+    body: object,
+    kind: GoalNote['kind'] = 'handoff',
+  ) {
+    await manager.save(manager.create(GoalNote, { taskId, kind, agent, body: { ...body } as Record<string, unknown> }));
   }
 
   private async waitsFor(manager: EntityManager, project: Project, goal: Task): Promise<string[]> {
@@ -513,7 +571,7 @@ export class GoalJobsService {
   }
 
   /** What an agent reads with its job, in the shapes of the goal routes. */
-  private async context(manager: EntityManager, project: Project, goal: Task) {
+  private async context(manager: EntityManager, project: Project, goal: Task, jobs: Task[]) {
     const where = { taskId: goal.id };
     const all = { taskId: In(await goalAndSteps(manager, goal.id)) };
     const [lines, notes, rules] = await Promise.all([
@@ -529,7 +587,7 @@ export class GoalJobsService {
     ]);
     const view = toGoal(goal, {
       acronym: project.acronym,
-      jobs: [],
+      jobs,
       lines,
       needs: [],
       notes,
@@ -541,7 +599,14 @@ export class GoalJobsService {
     });
     // The agent now has these answers and rules: they can no longer be undone.
     await this.needs.markRead({ id: goal.id, rules: view.rules }, manager);
-    return { lines: view.lines, rules: view.rules, notes: view.notes };
+    return {
+      lines: view.lines,
+      rules: view.rules,
+      notes: view.notes,
+      agreement: view.agreement,
+      // A refused note goes no further.
+      learned: view.learned.filter((note) => note.state !== 'refused'),
+    };
   }
 
   /** After the commit: the stream, and the same effects as any other stage change. */

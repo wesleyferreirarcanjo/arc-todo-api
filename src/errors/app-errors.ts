@@ -290,6 +290,21 @@ export const APP_ERRORS = {
     status: HttpStatus.BAD_REQUEST,
     message: 'That finish line is not part of this goal.',
   },
+  JOB_NOTE_UNCHECKED: {
+    code: 'ERR-ARC-JOB-05',
+    status: HttpStatus.CONFLICT,
+    message: 'A learned note is not checked yet. Send a verdict for each in `checked`; another agent judges your own.',
+  },
+  JOB_VERDICT_REFUSED: {
+    code: 'ERR-ARC-JOB-06',
+    status: HttpStatus.CONFLICT,
+    message: 'Only the second check judges a learned note, and never the run that wrote it or built the goal.',
+  },
+  JOB_NOTE_UNKNOWN: {
+    code: 'ERR-ARC-JOB-07',
+    status: HttpStatus.BAD_REQUEST,
+    message: 'That learned note is not part of this goal.',
+  },
   GOAL_OLD_BOARD: {
     code: 'ERR-ARC-GOAL-15',
     status: HttpStatus.CONFLICT,

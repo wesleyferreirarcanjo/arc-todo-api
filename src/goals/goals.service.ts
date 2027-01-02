@@ -3,6 +3,7 @@ import { isUUID } from 'class-validator';
 import { ArrayOverlap, DataSource, EntityManager, In, IsNull, Not, type SelectQueryBuilder } from 'typeorm';
 import { formatTaskDisplayId, parseTaskDisplayId } from '../common/utils/acronym.util';
 import { appError } from '../errors/app-errors';
+import { toAnswer } from '../discussions/discussion-blocks.util';
 import { ProjectDiscussion } from '../discussions/discussion.entity';
 import { publishChange } from '../news/goal-change';
 import { Project } from '../projects/project.entity';
@@ -22,6 +23,7 @@ import { UserActivityService } from '../user-activity/user-activity.service';
 import { agentModelsOf } from './agent-models.service';
 import { CreateSystemDto, ListGoalsQueryDto, SaveGoalDto, UpdateLineDto, UpdateSystemDto, type GoalKind } from './dto/goal.dto';
 import { GoalBatch } from './goal-batch.entity';
+import { ruleHolds } from './goal-hold';
 import { isHeld } from './goal-jobs.util';
 import { GoalLine } from './goal-line.entity';
 import { designsOf, goalAndSteps, linksOf } from './goal-links.service';
@@ -237,6 +239,8 @@ export class GoalsService {
         notes,
         rules,
         links,
+        // Only a goal that could be worked on waits for a rule.
+        taken: task.goalStage === 'ready' || task.goalStage === 'running' ? await ruleHolds(manager, task) : undefined,
         attached: await attachmentsOf(manager, jobs.map((job) => job.id)),
         waitsFor: waits.get(task.id) ?? [],
         hasComments: comments > 0,
@@ -291,6 +295,8 @@ export class GoalsService {
       if (task.status !== previous) moved.push({ task, previous });
       await this.addLines(manager, task.id, item.lines ?? []);
       await this.addJobs(manager, userId, orgId, task, item.jobs ?? []);
+      // After the steps, so a point can name one of this same save.
+      if (item.agreement !== undefined) await this.setAgreement(manager, task, item.agreement);
     }
     await this.checkAfter(manager, projectId, saved);
     return { saved, created, moved };
@@ -477,6 +483,8 @@ export class GoalsService {
     }
     // A goal reopened after the week comes back to the wall.
     if (stage !== 'done') task.archivedInCycleId = null;
+    // A finished goal owns no rule, and a reopened one starts again.
+    else task.goalStartedAt = null;
     const openApprove = await manager.existsBy(GoalNeed, { taskId: task.id, kind: 'approve', state: 'open' });
     const status = statusOfStage(stage, openApprove);
     task.goalStage = stage;
@@ -520,8 +528,8 @@ export class GoalsService {
       sent.add(job.title);
       let step = steps.find((row) => row.title === job.title);
       if (step) {
-        // Of a step already there only what it waits for and touches can change, while nobody works on it.
-        if (job.after === undefined && job.touches === undefined) continue;
+        // Of a step already there only what it waits for, touches and its rules can change, while nobody works on it.
+        if (job.after === undefined && job.touches === undefined && job.rules === undefined) continue;
         if (step.goalStage === 'done' || isHeld(step, now)) continue;
       } else {
         const done = goal.goalStage === 'done';
@@ -536,32 +544,43 @@ export class GoalsService {
         steps.push(step);
       }
       if (job.touches !== undefined) step.touches = job.touches;
+      if (job.rules !== undefined) step.jobRules = [...new Set(job.rules)];
       await manager.save(step);
       if (job.after !== undefined) waits.push([step, job.after]);
     }
     await this.linkSteps(manager, goal.projectId, steps, waits);
   }
 
+  /** The id of the step named by id, title or number; refuses a name no step has. */
+  private async stepIds(manager: EntityManager, projectId: string, steps: Task[]) {
+    const { acronym } = await manager.findOneByOrFail(Project, { id: projectId });
+    return (ref: string): string => {
+      const number = parseTaskDisplayId(ref);
+      const found =
+        steps.find((step) => step.id === ref) ??
+        steps.find((step) => step.title === ref) ??
+        (number?.acronym === acronym ? steps.find((step) => step.taskNumber === number.taskNumber) : undefined);
+      if (!found) throw appError('GOAL_STEP_UNKNOWN');
+      return found.id;
+    };
+  }
+
+  /** Replaces the whole agreement. */
+  private async setAgreement(manager: EntityManager, goal: Task, points: NonNullable<SaveGoalDto['agreement']>) {
+    const steps = await manager.find(Task, { where: { parentTaskId: goal.id } });
+    const idOf = await this.stepIds(manager, goal.projectId, steps);
+    goal.goalAgreement = points.map(({ text, owner = 'lead' }) => ({
+      text,
+      owner: owner === 'person' || owner === 'lead' ? owner : idOf(owner),
+    }));
+    await manager.save(goal);
+  }
+
   /** Once every step exists: finds the ones named in `after` and refuses a circle. */
   private async linkSteps(manager: EntityManager, projectId: string, steps: Task[], waits: Array<[Task, string[]]>) {
     if (waits.length === 0) return;
-    const { acronym } = await manager.findOneByOrFail(Project, { id: projectId });
-    const find = (ref: string) => {
-      const number = parseTaskDisplayId(ref);
-      return (
-        steps.find((step) => step.id === ref) ??
-        steps.find((step) => step.title === ref) ??
-        (number?.acronym === acronym ? steps.find((step) => step.taskNumber === number.taskNumber) : undefined)
-      );
-    };
-    for (const [step, refs] of waits) {
-      const ids = refs.map((ref) => {
-        const found = find(ref);
-        if (!found) throw appError('GOAL_STEP_UNKNOWN');
-        return found.id;
-      });
-      step.afterIds = [...new Set(ids)];
-    }
+    const idOf = await this.stepIds(manager, projectId, steps);
+    for (const [step, refs] of waits) step.afterIds = [...new Set(refs.map(idOf))];
     const after = new Map(steps.map((step) => [step.id, step.afterIds ?? []]));
     for (const [step] of waits) {
       const seen = new Set<string>();
@@ -632,14 +651,29 @@ export class GoalsService {
         .getMany(),
       manager.find(ProjectDiscussion, {
         where: { taskIds: ArrayOverlap(all), state: Not('closed') },
-        select: { id: true, taskIds: true },
+        select: { id: true, taskIds: true, state: true },
         order: { createdAt: 'ASC' },
       }),
       userId ? designsOf(manager, userId, all) : [],
     ]);
     const designOf = groupBy(designs, (design) => goalOf.get(design.goalId)!);
     // Oldest first, so the newest page of a goal is the one that stays.
-    const pageOf = new Map(pages.flatMap((page) => page.taskIds.map((id) => [goalOf.get(id) ?? id, page.id] as const)));
+    const pageOf = new Map(pages.flatMap((page) => page.taskIds.map((id) => [goalOf.get(id) ?? id, page] as const)));
+    // ponytail: reads the blocks of every open page shown; store the count on the page when boards get slow.
+    const open = goals.flatMap((goal) => {
+      const page = goal.goalStage === 'done' ? undefined : pageOf.get(goal.id);
+      return page?.state === 'open' ? [page.id] : [];
+    });
+    const asked = open.length
+      ? await manager.find(ProjectDiscussion, { where: { id: In(open) }, select: { id: true, blocks: true, answers: true } })
+      : [];
+    const left = new Map(asked.map((page) => [page.id, toAnswer(page.blocks, page.answers)]));
+    const discussionOf = (goal: Task): Pick<GoalCard, 'discussionId' | 'toAnswer'> => {
+      const page = pageOf.get(goal.id);
+      if (!page) return {};
+      const count = page.state === 'answered' ? 0 : left.get(page.id);
+      return { discussionId: page.id, ...(count !== undefined && { toAnswer: count }) };
+    };
     const queued = new Set(batches.flatMap((batch) => batch.taskIds));
     const jobsOf = groupBy(jobs, (job) => job.parentTaskId!);
     const linesOf = groupBy(lines, (line) => line.taskId);
@@ -654,7 +688,7 @@ export class GoalsService {
         waitsFor: waits.get(goal.id) ?? [],
       }),
       ...(goal.goalStage === 'ready' && queued.has(goal.id) && { queued: true as const }),
-      ...(pageOf.has(goal.id) && { discussionId: pageOf.get(goal.id) }),
+      ...discussionOf(goal),
       ...(designOf.has(goal.id) && {
         design: { url: designOf.get(goal.id)![0].url, toReview: designOf.get(goal.id)![0].review === 'waiting' },
       }),
