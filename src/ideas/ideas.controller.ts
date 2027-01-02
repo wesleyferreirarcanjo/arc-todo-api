@@ -1,9 +1,24 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Query,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 import { Request } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { appError } from '../errors/app-errors';
 import { isPersonRequest } from '../goals/need.util';
-import { CreateIdeaDto, IdeaTurnDto, UpdateIdeaDto } from './dto/idea.dto';
+import { PersonOnlyGuard } from '../goals/needs.controller';
+import { CombineIdeasDto, CreateIdeaDto, DeleteIdeaDto, IdeaTurnDto, UpdateIdeaDto } from './dto/idea.dto';
 import { IdeasService, Writer } from './ideas.service';
 
 interface AuthRequest extends Request {
@@ -42,6 +57,58 @@ export class IdeasController {
     @Req() req: AuthRequest,
   ) {
     return this.ideas.create(writer(req), orgId, projectId, dto);
+  }
+
+  // Before `:id`, or the word would be read as one.
+  @Get(`${BASE}/refused`)
+  refused(@Param('orgId') orgId: string, @Param('projectId') projectId: string, @Req() req: AuthRequest) {
+    return this.ideas.refused(req.user.id, orgId, projectId);
+  }
+
+  @Post(`${BASE}/combine`)
+  combine(
+    @Param('orgId') orgId: string,
+    @Param('projectId') projectId: string,
+    @Body() dto: CombineIdeasDto,
+    @Req() req: AuthRequest,
+  ) {
+    return this.ideas.combine(writer(req), orgId, projectId, dto);
+  }
+
+  @Post(`${BASE}/:id/goal`)
+  @UseGuards(PersonOnlyGuard)
+  goal(
+    @Param('orgId') orgId: string,
+    @Param('projectId') projectId: string,
+    @Param('id', ideaId) id: string,
+    @Req() req: AuthRequest,
+  ) {
+    return this.ideas.goal(writer(req), orgId, projectId, id);
+  }
+
+  @Delete(`${BASE}/:id`)
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @UseGuards(PersonOnlyGuard)
+  remove(
+    @Param('orgId') orgId: string,
+    @Param('projectId') projectId: string,
+    @Param('id', ideaId) id: string,
+    @Body() dto: DeleteIdeaDto,
+    @Req() req: AuthRequest,
+  ) {
+    return this.ideas.remove(writer(req), orgId, projectId, id, dto.reason);
+  }
+
+  @Post(`${BASE}/:id/restore`)
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(PersonOnlyGuard)
+  restore(
+    @Param('orgId') orgId: string,
+    @Param('projectId') projectId: string,
+    @Param('id', ideaId) id: string,
+    @Req() req: AuthRequest,
+  ) {
+    return this.ideas.restore(writer(req), orgId, projectId, id);
   }
 
   @Get(`${BASE}/:id`)

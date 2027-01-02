@@ -2,6 +2,7 @@ import { DesignOrganizationService } from './design-organization.service';
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ProjectsModule } from '../projects/projects.module';
+import { AgentRunsModule } from '../agent-runs/agent-runs.module';
 import { User } from '../users/user.entity';
 import { DesignCommentsService } from './design-comments.service';
 import { ProjectDesignPresentationLink } from './design-presentation-link.entity';
@@ -45,6 +46,7 @@ import { ProjectDesign } from './project-design.entity';
       User,
     ]),
     ProjectsModule,
+    AgentRunsModule,
   ],
   exports: [DesignService],
   controllers: [

@@ -1,12 +1,14 @@
 import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
+  ArrayMinSize,
   IsArray,
   IsIn,
   IsInt,
   IsNotEmpty,
   IsOptional,
   IsString,
+  IsUUID,
   MaxLength,
   Min,
   ValidateNested,
@@ -59,4 +61,15 @@ export class IdeaTurnDto {
   @Trim() @IsString() @IsNotEmpty() @MaxLength(4000) text: string;
   @IsOptional() @Trim() @IsString() @IsNotEmpty() @MaxLength(60) agent?: string;
   @IsOptional() @IsIn(['builds', 'doubts']) role?: 'builds' | 'doubts';
+}
+
+export class CombineIdeasDto {
+  /** The first one gives the new idea its page. */
+  @IsArray() @ArrayMinSize(2) @ArrayMaxSize(20) @IsUUID(undefined, { each: true }) idea_ids: string[];
+  @Trim() @IsString() @IsNotEmpty() @MaxLength(200) title: string;
+  @IsOptional() @Trim() @IsString() @IsNotEmpty() @MaxLength(60) agent?: string;
+}
+
+export class DeleteIdeaDto {
+  @IsOptional() @Trim() @IsString() @IsNotEmpty() @MaxLength(500) reason?: string;
 }

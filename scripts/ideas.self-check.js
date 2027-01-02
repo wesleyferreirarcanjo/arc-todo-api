@@ -1,4 +1,5 @@
-// Ideas against a real database: the migration, the routes' service, the talk, access and the live event.
+// Ideas against a real database: the migration, the routes' service, the talk, access, the live event,
+// and what a person decides: goal, delete, restore and combine.
 const assert = require('node:assert/strict');
 const { randomUUID: uuid } = require('node:crypto');
 const { plainToInstance } = require('class-transformer');
@@ -7,6 +8,7 @@ const { DataSource } = require('typeorm');
 const { withCluster } = require('./pg-cluster');
 const { entities } = require('../dist/database/database.config');
 const { Ideas1790902171000 } = require('../dist/migrations/1790902171000-Ideas');
+const { DesignOrganization1790900900000 } = require('../dist/migrations/1790900900000-DesignOrganization');
 const { CreateIdeaDto, UpdateIdeaDto, IdeaTurnDto } = require('../dist/ideas/dto/idea.dto');
 const { IdeasService } = require('../dist/ideas/ideas.service');
 const { GoalsEventsService } = require('../dist/goals/goals-events.service');
@@ -14,6 +16,13 @@ const { GoalJobsService } = require('../dist/goals/goal-jobs.service');
 const { GoalsService } = require('../dist/goals/goals.service');
 const { ProjectAccessService } = require('../dist/projects/project-access.service');
 const { ProjectsService } = require('../dist/projects/projects.service');
+const { TasksService } = require('../dist/tasks/tasks.service');
+const { linksOf } = require('../dist/goals/goal-links.service');
+const { PersonOnlyGuard } = require('../dist/goals/needs.controller');
+const { IdeasController } = require('../dist/ideas/ideas.controller');
+const { WireframesService } = require('../dist/wireframes/wireframes.service');
+const { DesignService } = require('../dist/design/design.service');
+const { DesignOrganizationService } = require('../dist/design/design-organization.service');
 
 const choice = {
   id: 'c',
@@ -44,10 +53,17 @@ withCluster(async (options) => {
     await repo('ProjectMember').save({ userId: user.id, projectId: project.id });
 
     const events = new GoalsEventsService();
-    const service = new IdeasService(db, events);
+    const access = new ProjectAccessService(repo('User'), repo('ProjectMember'), repo('Project'), repo('Organization'));
+    const projects = new ProjectsService(repo('Project'), access, db, {});
+    const recorded = [];
+    const quiet = { record(row) { recorded.push(row); }, async notifyUser() {}, async emitTaskIfQueued() {}, async removeTaskFromAllQueues() {} };
+    const tasks = new TasksService(repo('Task'), repo('TaskHistoryEntry'), repo('TaskEvidence'),
+      projects, access, db, {}, quiet, quiet, quiet, quiet, { attach: async () => {} }, { get: () => undefined });
+    const goals = new GoalsService(db, projects, access, tasks, quiet, quiet, events);
+    const service = new IdeasService(db, events, goals);
     // Read on another connection at the moment of the event: only committed rows show.
     const seen = [];
-    events.events$.subscribe((event) =>
+    events.events$.subscribe((event) => event.type === 'idea' &&
       seen.push(db.query('SELECT revision, updated_at FROM project_ideas WHERE id=$1', [event.ideaId]).then((rows) => ({ event, rows }))));
 
     const person = { id: user.id, username: 'wes', person: true };
@@ -153,8 +169,6 @@ withCluster(async (options) => {
     assert.equal(await refused(IdeaTurnDto, { text: 'x'.repeat(4001) }), 1);
 
     // An idea is not a goal: not on the board, not in the backlog.
-    const access = new ProjectAccessService(repo('User'), repo('ProjectMember'), repo('Project'), repo('Organization'));
-    const goals = new GoalsService(db, new ProjectsService(repo('Project'), access, db, {}), access, {}, {}, {});
     assert.deepEqual((await goals.list(user.id, { projectId: project.id })).items, []);
     assert.deepEqual((await goals.list(user.id, { stage: 'backlog' })).items, []);
     assert.equal(await repo('Task').count(), 0);
@@ -177,8 +191,137 @@ withCluster(async (options) => {
     assert.deepEqual(await toMessage(user.id), { type: 'idea', data: { type: 'idea', projectId: project.id, ideaId: made.id } });
     assert.equal(await toMessage(stranger.id), null);
 
+    // What only a person may do.
+    const allows = (headers) => new PersonOnlyGuard().canActivate({ switchToHttp: () => ({ getRequest: () => ({ headers }) }) });
+    const origin = process.env.CORS_ORIGIN ?? 'http://localhost:5173';
+    assert.ok(allows({ origin }));
+    assert.throws(() => allows({ origin, 'x-arc-source': 'mcp' }));
+    assert.throws(() => allows({}));
+    const routes = Object.getOwnPropertyNames(IdeasController.prototype);
+    for (const route of ['goal', 'remove', 'restore']) {
+      assert.deepEqual(Reflect.getMetadata('__guards__', IdeasController.prototype[route]), [PersonOnlyGuard], route);
+    }
+    assert.ok(routes.indexOf('refused') < routes.indexOf('findOne'), 'refused is not an id');
+
+    // An idea with a page, a second discussion page, a wireframe and a design page of a design project.
+    await db.query('DROP TABLE IF EXISTS project_design_page_tasks, project_design_page_tags, project_design_tags, project_design_folders CASCADE');
+    await db.query('ALTER TABLE project_design_pages DROP COLUMN IF EXISTS folder_id');
+    await new DesignOrganization1790900900000().up(runner);
+    const studio = await repo('Project').save({ organizationId: org.id, name: 'Draw', acronym: 'drw', nextTaskNumber: 1 });
+    await repo('ProjectMember').save({ userId: user.id, projectId: studio.id });
+    await repo('ProjectDesign').save({ projectId: studio.id, title: 'Design' });
+    const wireframes = new WireframesService(repo('ProjectWireframe'), projects, events);
+    const designs = new DesignService(repo('ProjectDesign'), repo('ProjectDesignPage'), repo('ProjectDesignAsset'),
+      repo('ProjectDesignComponent'), repo('User'), db, projects, new DesignOrganizationService(db), {}, events);
+    const full = await service.create(ai, ...scope, {
+      title: 'Search', summary: 'Find it fast', blocks: [choice],
+      points: { for: ['Quick'], against: ['Costs'], open: ['Which index?'] },
+      findings: [{ text: 'Seen', source_url: 'https://example.com/a' }, { text: 'A hunch' }],
+    });
+    await repo('ProjectDiscussion').update(full.page.id, { answers: { c: { value: 'a', revision: 1 } } });
+    const more = await repo('ProjectDiscussion').save({ projectId: project.id, title: 'More', blocks: [], taskIds: [uuid()], createdById: user.id });
+    const kept = more.taskIds[0];
+    await repo('ProjectIdeaLink').insert({ ideaId: full.id, kind: 'discussion', refId: more.id });
+    const drawn = await wireframes.create(user.id, ...scope, { title: 'Wire', idea_id: full.id });
+    const design = await designs.createPage(user.id, org.id, studio.id, { name: 'Board', idea_id: full.id });
+    assert.deepEqual((await service.findById(user.id, full.id)).links.map((l) => l.kind).sort(), ['design', 'discussion', 'wireframe']);
+    await assert.rejects(wireframes.create(user.id, org.id, studio.id, { title: 'Wrong', idea_id: full.id }), code(1));
+    await assert.rejects(wireframes.create(user.id, ...scope, { title: 'Wrong', idea_id: uuid() }), code(1));
+    await assert.rejects(wireframes.create(user.id, ...scope, { title: 'Wrong', idea_id: made.id }), code(1));
+    assert.equal(await repo('ProjectWireframe').count(), 1);
+
+    // A failure inside the goal leaves the idea open and says nothing.
+    const broken = new IdeasService(db, events, Object.assign(Object.create(goals), {
+      write: async (...args) => {
+        await goals.write(...args);
+        throw new Error('boom');
+      },
+    }));
+    const quietSince = [seen.length, recorded.length];
+    await assert.rejects(broken.goal(person, ...scope, full.id), /boom/);
+    assert.deepEqual([seen.length, recorded.length], quietSince);
+    assert.equal(await repo('Task').count(), 0);
+    assert.equal((await service.findById(user.id, full.id)).state, 'open');
+    assert.deepEqual((await goals.list(user.id, { projectId: project.id })).items, []);
+
+    // Two requests at once give one goal.
+    const [one, two] = await Promise.all([service.goal(person, ...scope, full.id), service.goal(person, ...scope, full.id)]);
+    assert.deepEqual(one.goal, two.goal);
+    assert.equal(await repo('Task').count(), 1);
+    assert.deepEqual([one.idea.state, one.idea.goal], ['goal', one.goal]);
+    assert.deepEqual((await service.goal(person, ...scope, full.id)).goal, one.goal);
+    assert.equal(recorded.length, quietSince[1] + 1);
+    const [listed] = (await goals.list(user.id, { projectId: project.id })).items;
+    assert.deepEqual([listed.id, listed.stage, listed.addedBy], [one.goal.id, 'backlog', 'person']);
+    const task = await repo('Task').findOneByOrFail({ id: one.goal.id });
+    assert.deepEqual([task.title, task.goalObjective], ['Search', 'Find it fast']);
+    assert.deepEqual(task.goalLimits, [
+      'Decided: Where? Menu', 'Speaks for it: Quick', 'Speaks against it: Costs', 'Still open: Which index?',
+      'Found: Seen (https://example.com/a)', 'Guess, no source: A hunch',
+    ]);
+    const links = (await linksOf(db.manager, task, org.id, user.id)).map((l) => `${l.kind} ${l.refId}`).sort();
+    assert.deepEqual(links, [`design ${design.id}`, `discussion ${full.page.id}`, `discussion ${more.id}`, `wireframe ${drawn.id}`].sort());
+    assert.deepEqual((await repo('ProjectDiscussion').findOneByOrFail({ id: more.id })).taskIds, [kept, task.id]);
+
+    // A chosen idea is closed to every write.
+    await assert.rejects(service.turn(person, ...scope, full.id, { text: 'x' }), code(3));
+    await assert.rejects(service.remove(person, ...scope, full.id), code(3));
+    await assert.rejects(wireframes.create(user.id, ...scope, { title: 'Late', idea_id: full.id }), code(3));
+    await assert.rejects(designs.createPage(user.id, org.id, studio.id, { name: 'Late', idea_id: full.id }), code(3));
+    assert.equal(await repo('ProjectDesignPage').count(), 1);
+
+    // Delete keeps title and reason for the AIs; restore brings everything back.
+    const gone = await service.create(ai, ...scope, { title: 'Gone', summary: 'Secret', text: 'Why not', blocks: [choice] });
+    await wireframes.create(user.id, ...scope, { title: 'Kept', idea_id: gone.id });
+    const was = await service.findById(user.id, gone.id);
+    await assert.rejects(service.restore(person, ...scope, gone.id), code(5));
+    await service.remove(person, ...scope, gone.id);
+    assert.ok(!(await service.findAll(user.id, ...scope)).items.some((i) => i.id === gone.id));
+    await service.remove(person, ...scope, gone.id, 'Too big');
+    assert.deepEqual(await service.refused(user.id, ...scope), {
+      items: [{ title: 'Gone', reason: 'Too big' }, { title: 'Dark', reason: null }],
+    });
+    await assert.rejects(service.refused(stranger.id, ...scope), code(1));
+    const back = await service.restore(person, ...scope, gone.id);
+    for (const key of ['title', 'summary', 'state', 'turns', 'links', 'page']) assert.deepEqual(back[key], was[key], key);
+
+    // Combine: the first page, everything both say, and the originals stay readable.
+    const left = await service.create(ai, ...scope, {
+      title: 'Left', summary: 'L', blocks: [choice], points: { for: ['Same', 'Left'] }, findings: [{ text: 'Both' }],
+    });
+    await repo('ProjectDiscussion').update(left.page.id, { answers: { c: { value: 'a', revision: 1 } } });
+    const right = await service.create(ai, ...scope, {
+      title: 'Right', summary: 'R', points: { for: ['Same'] }, findings: [{ text: 'Both' }, { text: 'Right only' }],
+    });
+    const joined = await service.combine(ai, ...scope, { idea_ids: [left.id, right.id], title: 'Joined', agent: 'codex' });
+    assert.deepEqual([joined.title, joined.summary, joined.working_agent], ['Joined', 'L\n\nR', 'codex']);
+    assert.deepEqual(joined.points.for, ['Same', 'Left']);
+    assert.deepEqual(joined.findings.map((f) => f.text), ['Both', 'Right only']);
+    assert.ok(!joined.findings.some((f) => [...left.findings, ...right.findings].some((old) => old.id === f.id)));
+    assert.deepEqual([joined.page.blocks, joined.page.answers, joined.page.state], [left.page.blocks, { c: { value: 'a', revision: 1 } }, 'answered']);
+    assert.deepEqual(joined.originals.map((o) => o.title), ['Left', 'Right']);
+    assert.deepEqual(joined.links.map((l) => l.ref_id).sort(), [left.page.id, right.page.id].sort());
+    const open = (await service.findAll(user.id, ...scope)).items.map((i) => i.id);
+    assert.ok(open.includes(joined.id) && !open.includes(left.id) && !open.includes(right.id));
+    for (const id of [left.id, right.id]) {
+      const original = await service.findById(user.id, id);
+      assert.deepEqual([original.state, original.combined_into_id], ['combined', joined.id]);
+    }
+    const elsewhere = await service.create(ai, org.id, studio.id, { title: 'Elsewhere' });
+    const count = await repo('ProjectIdea').count();
+    const combine = (...idea_ids) => service.combine(person, ...scope, { idea_ids, title: 'No' });
+    await assert.rejects(combine(joined.id), code(5));
+    await assert.rejects(combine(joined.id, joined.id), code(5));
+    await assert.rejects(combine(joined.id, elsewhere.id), code(1));
+    await assert.rejects(combine(joined.id, left.id), code(3));
+    const many = { for: Array.from({ length: 11 }, (_, i) => `a${i}`) };
+    const big = await service.create(ai, ...scope, { title: 'Big', points: many });
+    const bigger = await service.create(ai, ...scope, { title: 'Bigger', points: { for: many.for.map((p) => `b${p}`) } });
+    await assert.rejects(combine(big.id, bigger.id), code(5));
+    assert.equal(await repo('ProjectIdea').count(), count + 2);
+
     await db.query('DELETE FROM projects WHERE id=$1', [project.id]);
-    assert.equal(await repo('ProjectIdea').count(), 0);
+    assert.equal(await repo('ProjectIdea').countBy({ projectId: project.id }), 0);
     await migration.down(runner);
     console.log('ideas self-check ok');
   } finally {

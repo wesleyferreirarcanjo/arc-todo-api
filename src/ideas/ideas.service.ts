@@ -12,13 +12,16 @@ import {
   stateOf,
   summarize,
 } from '../discussions/discussion-blocks.util';
+import { SaveGoalDto } from '../goals/dto/goal.dto';
 import { ProjectDiscussion } from '../discussions/discussion.entity';
 import { appError } from '../errors/app-errors';
 import { linkUrl } from '../goals/goal-links.service';
 import { GoalsEventsService } from '../goals/goals-events.service';
+import { GoalsService } from '../goals/goals.service';
+import { Project } from '../projects/project.entity';
 import { canReadProject } from '../projects/project-access.service';
 import { Task } from '../tasks/task.entity';
-import { CreateIdeaDto, FindingDto, IdeaTurnDto, UpdateIdeaDto } from './dto/idea.dto';
+import { CombineIdeasDto, CreateIdeaDto, FindingDto, IdeaTurnDto, UpdateIdeaDto } from './dto/idea.dto';
 import { Finding, ProjectIdea, ProjectIdeaLink, ProjectIdeaTurn } from './idea.entity';
 
 /** Who writes. Without `person` it is an AI, named by the body's `agent`. */
@@ -29,6 +32,8 @@ interface ReadableProject { id: string; organizationId: string; name: string; ac
 const DRAWINGS = ['sketch', 'flow', 'lanes', 'picture'];
 const TURNS_PER_ROLE = 3;
 const MAX_FINDINGS = 50;
+const MAX_POINTS = 20;
+const MAX_SUMMARY = 2000;
 
 /** Removed by `remove`, replaced by id, added without id. */
 function mergeFindings(current: Finding[], given?: FindingDto[], remove?: string[]): Finding[] {
@@ -59,6 +64,17 @@ function webAddress(value?: string): string | null {
   return url.href;
 }
 
+/** What the person decided and what was found, as the limits of the goal. */
+function goalLimits(idea: ProjectIdea, page: ProjectDiscussion): string[] {
+  return [
+    ...summarize(page).answers.map((a) => `Decided: ${a.question} ${a.answer}`),
+    ...idea.points.for.map((point) => `Speaks for it: ${point}`),
+    ...idea.points.against.map((point) => `Speaks against it: ${point}`),
+    ...idea.points.open.map((point) => `Still open: ${point}`),
+    ...idea.findings.map((f) => (f.source_url ? `Found: ${f.text} (${f.source_url})` : `Guess, no source: ${f.text}`)),
+  ];
+}
+
 const whenIds = (value: unknown): string[] =>
   value && typeof value === 'object'
     ? Object.entries(value).flatMap(([key, child]) => (key === 'when' ? Object.keys(child as object) : whenIds(child)))
@@ -78,6 +94,7 @@ export class IdeasService {
   constructor(
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly events: GoalsEventsService,
+    private readonly goals: GoalsService,
   ) {}
 
   /** Open ideas of every project the person can read, or of one. */
@@ -131,8 +148,7 @@ export class IdeasService {
   async update(writer: Writer, orgId: string, projectId: string, id: string, dto: UpdateIdeaDto) {
     const saved = await this.dataSource.transaction(async (manager) => {
       const project = await this.project(manager, writer.id, projectId, orgId);
-      const idea = await this.idea(manager, { id, projectId }, true);
-      if (idea.state !== 'open') throw appError('IDEA_NOT_OPEN');
+      const idea = await this.openIdea(manager, id, projectId);
       if (dto.base_revision !== idea.revision) {
         throw appError(
           'IDEA_STALE_REVISION',
@@ -162,13 +178,158 @@ export class IdeasService {
   async turn(writer: Writer, orgId: string, projectId: string, id: string, dto: IdeaTurnDto) {
     const saved = await this.dataSource.transaction(async (manager) => {
       const project = await this.project(manager, writer.id, projectId, orgId);
-      const idea = await this.idea(manager, { id, projectId }, true);
+      const idea = await this.openIdea(manager, id, projectId);
       await this.addTurn(manager, id, writer, dto);
       await manager.update(ProjectIdea, id, { updatedAt: new Date(), ...this.working(writer, dto.agent) });
       return this.view(manager, writer.id, project, await manager.findOneByOrFail(ProjectIdea, { id: idea.id }));
     });
     this.events.idea(projectId, id);
     return saved;
+  }
+
+  /** One goal per idea: the row lock makes a second request wait and answer with the first one's goal. */
+  async goal(writer: Writer, orgId: string, projectId: string, id: string) {
+    const made = await this.dataSource.transaction(async (manager) => {
+      const readable = await this.project(manager, writer.id, projectId, orgId);
+      const idea = await this.idea(manager, { id, projectId }, true);
+      let written: Awaited<ReturnType<GoalsService['write']>> | undefined;
+      if (!idea.goalId) {
+        if (idea.state !== 'open') throw appError('IDEA_NOT_OPEN');
+        const page = await manager.findOneByOrFail(ProjectDiscussion, { id: idea.discussionId });
+        written = await this.goals.write(manager, writer.id, orgId, projectId, [{
+          title: idea.title,
+          objective: idea.summary,
+          stage: 'backlog',
+          addedBy: 'person',
+          limits: goalLimits(idea, page),
+        } satisfies SaveGoalDto]);
+        idea.goalId = written.saved[0].id;
+        idea.state = 'goal';
+        await manager.save(idea);
+        await this.linkGoal(manager, idea, orgId);
+      }
+      const view = await this.view(manager, writer.id, readable, idea);
+      // The goal was deleted since; the idea cannot make another one.
+      if (!view.goal) throw appError('IDEA_NOT_OPEN');
+      return { written, body: { goal: view.goal, idea: view } };
+    });
+    if (made.written) {
+      const project = await this.dataSource.manager.findOneByOrFail(Project, { id: projectId });
+      await this.goals.afterWrite(writer.id, orgId, project, made.written);
+      this.events.idea(projectId, id);
+    }
+    return made.body;
+  }
+
+  /** The idea's own page, and its linked pages, wireframes and designs, now work for the goal. */
+  private async linkGoal(manager: EntityManager, idea: ProjectIdea, orgId: string) {
+    const links = await manager.findBy(ProjectIdeaLink, { ideaId: idea.id });
+    const of = (kind: ProjectIdeaLink['kind']) => links.filter((l) => l.kind === kind).map((l) => l.refId);
+    // One page of a discussion is enough: the goal finds the others by their thread.
+    await manager.query(
+      `UPDATE project_discussions SET task_ids=array_append(task_ids, $1::uuid)
+       WHERE project_id=$2 AND id::text=ANY($3::text[]) AND NOT task_ids @> ARRAY[$1::uuid]`,
+      [idea.goalId, idea.projectId, [idea.discussionId, ...of('discussion')]],
+    );
+    // A target that is gone, or moved out of reach, is skipped.
+    await manager.query(
+      `INSERT INTO goal_links(task_id, kind, ref_id) SELECT $1::uuid, 'wireframe', id::text FROM project_wireframes
+       WHERE project_id=$2 AND id::text=ANY($3::text[]) ON CONFLICT DO NOTHING`,
+      [idea.goalId, idea.projectId, of('wireframe')],
+    );
+    await manager.query(
+      `INSERT INTO project_design_page_tasks(page_id, task_id) SELECT p.id, $1::uuid FROM project_design_pages p
+       JOIN project_designs d ON d.id=p.design_id JOIN projects home ON home.id=d.project_id
+       WHERE home.organization_id=$2 AND p.id::text=ANY($3::text[]) ON CONFLICT DO NOTHING`,
+      [idea.goalId, orgId, of('design')],
+    );
+  }
+
+  /** On a deleted idea only the reason changes. */
+  async remove(writer: Writer, orgId: string, projectId: string, id: string, reason?: string) {
+    await this.dataSource.transaction(async (manager) => {
+      await this.project(manager, writer.id, projectId, orgId);
+      const idea = await this.idea(manager, { id, projectId }, true, true);
+      if (idea.state !== 'open' && idea.state !== 'deleted') throw appError('IDEA_NOT_OPEN');
+      idea.state = 'deleted';
+      idea.deleteReason = reason ?? idea.deleteReason;
+      await manager.save(idea);
+    });
+    this.events.idea(projectId, id);
+  }
+
+  async restore(writer: Writer, orgId: string, projectId: string, id: string) {
+    const restored = await this.dataSource.transaction(async (manager) => {
+      const project = await this.project(manager, writer.id, projectId, orgId);
+      const idea = await this.idea(manager, { id, projectId }, true, true);
+      if (idea.state !== 'deleted') throw appError('IDEA_INVALID', 'This idea is not deleted.');
+      idea.state = 'open';
+      idea.deleteReason = null;
+      await manager.save(idea);
+      return this.view(manager, writer.id, project, idea);
+    });
+    this.events.idea(projectId, id);
+    return restored;
+  }
+
+  /** What the AIs must not suggest again: only title and reason. */
+  refused(userId: string, orgId: string, projectId: string) {
+    return this.dataSource.transaction(async (manager) => {
+      await this.project(manager, userId, projectId, orgId);
+      const ideas = await manager.find(ProjectIdea, { where: { projectId, state: 'deleted' }, order: { updatedAt: 'DESC' } });
+      return { items: ideas.map((idea) => ({ title: idea.title, reason: idea.deleteReason })) };
+    });
+  }
+
+  /** A new idea from the first one's page and everything the others add. The originals stay readable. */
+  async combine(writer: Writer, orgId: string, projectId: string, dto: CombineIdeasDto) {
+    const ids = dto.idea_ids;
+    if (ids.length < 2 || new Set(ids).size !== ids.length) {
+      throw appError('IDEA_INVALID', 'Combine takes two or more different ideas.');
+    }
+    const made = await this.dataSource.transaction(async (manager) => {
+      const project = await this.project(manager, writer.id, projectId, orgId);
+      // Locked in id order, so two requests for the same ideas cannot wait for each other.
+      for (const id of [...ids].sort()) await this.openIdea(manager, id, projectId);
+      const found = new Map((await manager.findBy(ProjectIdea, { id: In(ids) })).map((i) => [i.id, i]));
+      const originals = ids.map((id) => found.get(id)!);
+      const merged = (list: 'for' | 'against' | 'open') => {
+        const points = [...new Set(originals.flatMap((i) => i.points[list]))];
+        if (points.length > MAX_POINTS) {
+          throw appError('IDEA_INVALID', `Together these ideas have more than ${MAX_POINTS} points "${list}". Shorten one first.`);
+        }
+        return points;
+      };
+      const findings = new Map(originals.flatMap((i) => i.findings).map((f) => [JSON.stringify([f.text, f.source_url]), f]));
+      const idea = manager.create(ProjectIdea, {
+        projectId,
+        title: dto.title,
+        // ponytail: cut to the summary limit; each original keeps its whole text.
+        summary: originals.map((i) => i.summary).filter(Boolean).join('\n\n').slice(0, MAX_SUMMARY),
+        points: { for: merged('for'), against: merged('against'), open: merged('open') },
+        findings: mergeFindings([], [...findings.values()].map((f) => ({
+          text: f.text,
+          source_label: f.source_label ?? undefined,
+          source_url: f.source_url ?? undefined,
+        }))),
+        state: 'open',
+        revision: 1,
+        createdById: writer.id,
+        ...this.working(writer, dto.agent),
+      });
+      const first = await manager.findOneByOrFail(ProjectDiscussion, { id: originals[0].discussionId });
+      await this.writePage(manager, idea, undefined, writer.id, first);
+      await manager.save(idea);
+      const links = await manager.findBy(ProjectIdeaLink, { ideaId: In(ids) });
+      await manager.createQueryBuilder().insert().into(ProjectIdeaLink).values([
+        ...links.map(({ kind, refId }) => ({ ideaId: idea.id, kind, refId })),
+        ...originals.map((i) => ({ ideaId: idea.id, kind: 'discussion' as const, refId: i.discussionId })),
+      ]).orIgnore().execute();
+      await manager.update(ProjectIdea, { id: In(ids) }, { state: 'combined', combinedIntoId: idea.id });
+      return this.view(manager, writer.id, project, idea);
+    });
+    for (const id of [made.id, ...ids]) this.events.idea(projectId, id);
+    return made;
   }
 
   private working(writer: Writer, agent?: string) {
@@ -196,10 +357,17 @@ export class IdeasService {
   }
 
   /**
-   * The only writer of an idea's page: makes it for a new idea, else renames it and replaces its blocks.
+   * The only writer of an idea's page: makes it for a new idea (with `copy`, as a copy of that page),
+   * else renames it and replaces its blocks.
    * The caller holds the idea's row lock; the page's row is locked here, after it.
    */
-  private async writePage(manager: EntityManager, idea: ProjectIdea, blocks: unknown[] | undefined, userId: string) {
+  private async writePage(
+    manager: EntityManager,
+    idea: ProjectIdea,
+    blocks: unknown[] | undefined,
+    userId: string,
+    copy?: ProjectDiscussion,
+  ) {
     if (blocks) {
       try {
         assertBlocks(blocks);
@@ -214,11 +382,12 @@ export class IdeasService {
         manager.create(ProjectDiscussion, {
           projectId: idea.projectId,
           title: idea.title,
-          blocks: next ?? [],
+          blocks: copy?.blocks ?? next ?? [],
           taskIds: [],
-          revision: 1,
-          answers: {},
-          state: 'open',
+          // The answers name the revision they were given on.
+          revision: copy?.revision ?? 1,
+          answers: copy?.answers ?? {},
+          state: copy ? stateOf(copy.blocks, copy.answers) : 'open',
           createdById: userId,
         }),
       );
@@ -254,10 +423,22 @@ export class IdeasService {
     );
   }
 
-  /** A deleted idea is gone for every reader. */
-  private async idea(manager: EntityManager, where: { id: string; projectId?: string }, lock = false): Promise<ProjectIdea> {
+  /** Locked for a write. */
+  private async openIdea(manager: EntityManager, id: string, projectId: string): Promise<ProjectIdea> {
+    const idea = await this.idea(manager, { id, projectId }, true);
+    if (idea.state !== 'open') throw appError('IDEA_NOT_OPEN');
+    return idea;
+  }
+
+  /** A deleted idea is gone for every reader; only delete and restore ask for one. */
+  private async idea(
+    manager: EntityManager,
+    where: { id: string; projectId?: string },
+    lock = false,
+    deleted = false,
+  ): Promise<ProjectIdea> {
     const idea = await manager.findOne(ProjectIdea, { where, ...(lock && { lock: { mode: 'pessimistic_write' as const } }) });
-    if (!idea || idea.state === 'deleted') throw appError('IDEA_NOT_FOUND');
+    if (!idea || (idea.state === 'deleted' && !deleted)) throw appError('IDEA_NOT_FOUND');
     return idea;
   }
 
