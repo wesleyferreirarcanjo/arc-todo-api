@@ -334,6 +334,12 @@ withCluster(async (options) => {
     assert.equal((await take(y, 'y1')).job.title, 'y3');
     assert.deepEqual(await take(y, 'y2'), { none: 'rule_held', for: [x.displayId] });
     assert.equal((await take(x, 'x2')).job.title, 'x2');
+    // X now waits for Y: it owns only what its held steps name, so Y can finish.
+    await save({ id: x.id, after: [y.id] });
+    assert.deepEqual(await take(y, 'y2'), { none: 'rule_held', for: [x.displayId] });
+    for (const step of (await get(x.id)).jobs) await expire(step.id);
+    assert.equal((await get(y.id)).jobs.some((j) => j.ruleWait), false);
+    await save({ id: x.id, after: [] });
     // The rules of a step change like what it touches: not while it is held.
     await save({ id: y.id, jobs: [{ title: 'y1', rules: [] }, { title: 'y3', rules: ['BR-Z-1'] }] });
     assert.deepEqual((await get(y.id)).jobs.map((j) => j.rules), [[], ['BR-X-1'], []]);

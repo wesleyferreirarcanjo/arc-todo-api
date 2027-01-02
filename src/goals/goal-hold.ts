@@ -34,10 +34,14 @@ export async function renewRunHolds(manager: EntityManager, runId: string): Prom
   );
 }
 
-/** The rules this goal's steps may not change now, each with the number of the goal that has it. */
+/**
+ * The rules this goal's steps may not change now, each with the number of the goal that has it.
+ * A goal that waits for another one owns no rule meanwhile: that other goal could need it to finish.
+ */
 export async function ruleHolds(manager: EntityManager, goal: Task): Promise<Map<string, number>> {
   const steps: RuleStep[] = await manager.query(
-    `SELECT g.task_number AS number, g.goal_started_at AS "startedAt", g.goal_stage = 'running' AND NOT g.stopped AS running,
+    `SELECT g.task_number AS number, g.goal_started_at AS "startedAt", g.goal_stage = 'running' AND NOT g.stopped
+         AND NOT EXISTS (SELECT 1 FROM tasks w WHERE w.id = ANY(g.after_ids) AND w.goal_stage <> 'done') AS running,
        s.job_rules AS rules, COALESCE(s.held_until > now() AND s.goal_stage <> 'done', false) AS held
      FROM tasks s JOIN tasks g ON g.id = s.parent_task_id
      WHERE s.project_id = $1 AND g.id <> $2 AND g.goal_stage <> 'done' AND cardinality(s.job_rules) > 0`,

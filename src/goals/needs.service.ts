@@ -224,7 +224,12 @@ export class NeedsService {
       }));
     } else if (value.ok) {
       const lines = await manager.findBy(GoalLine, { taskId: goal.id });
-      if (lines.every((line) => line.done)) await this.moveTo(manager, goal, 'done', false);
+      // A learned note nobody checked keeps the goal open for its second check.
+      const [unchecked] = await manager.query(
+        `SELECT 1 FROM goal_notes WHERE task_id=$1 AND kind='learned' AND body->>'state'='unchecked' LIMIT 1`,
+        [goal.id],
+      );
+      if (!unchecked && lines.every((line) => line.done)) await this.moveTo(manager, goal, 'done', false);
       else await this.moveTo(manager, goal, 'running', false);
     } else {
       said = `Not yet: ${value.note}`;
