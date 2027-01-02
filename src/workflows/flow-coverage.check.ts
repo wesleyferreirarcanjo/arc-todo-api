@@ -62,3 +62,16 @@ const most = buildCoverage(
 );
 assert.deepEqual([most.covered, most.total, most.percent], [199, 200, 99]);
 assert.equal(buildCoverage([], [], [], []).percent, null);
+
+// A module without features is listed and changes no count; a module that only holds modules is not.
+const holes = buildCoverage(
+  [
+    { id: 'area', kind: 'module', parentId: null, title: 'Area' },
+    { id: 'full', kind: 'module', parentId: 'area', title: 'Full' },
+    { id: 'hole', kind: 'module', parentId: null, title: 'Hole' },
+    feature('f', 'full'),
+  ],
+  [link('f', '', 'w')], [], [workflow('w', 'passed')],
+);
+assert.deepEqual(holes.modules.map((m) => [m.title, m.total, m.features.length]), [['Full', 1, 1], ['Hole', 0, 0]]);
+assert.deepEqual([holes.total, holes.percent], [1, 100]);
