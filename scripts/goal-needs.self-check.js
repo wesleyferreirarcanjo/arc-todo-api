@@ -200,6 +200,22 @@ withCluster(async (options) => {
     await needs.answer(user.id, goal.need.id, { ok: true, build: 'c4' });
     assert.equal((await get(c.id)).stage, 'done');
 
+    // A look the person does not like, said to an agent: the goal is a bug in Ready that can start,
+    // both when it was done and when it still waits for "Looks right".
+    const dislike = async (text) => {
+      const [card] = await goals.save(...scope, [{ id: c.id, kind: 'bug', stage: 'ready', lines: [text], jobs: [{ title: text }] }]);
+      assert.deepEqual([card.stage, card.kind, card.need, card.canStart], ['ready', 'bug', null, true], text);
+      const { jobs: steps, lines } = await get(c.id);
+      assert.deepEqual([steps.at(-1).title, steps.at(-1).state, lines.at(-1).done], [text, 'waiting', false], text);
+      assert.ok(steps.slice(0, -1).every((step) => step.state === 'done'), text);
+    };
+    await dislike('Header is lighter');
+    await finish('c5');
+    const waiting = (await get(c.id)).need;
+    assert.equal(waiting.kind, 'approve');
+    await dislike('Header is smaller');
+    await assert.rejects(needs.answer(user.id, waiting.id, { ok: true, build: 'c5' }), code('ERR-ARC-GOAL-12'));
+
     // A yes does not finish a goal whose learned note nobody checked.
     const [d] = await goals.save(...scope, [{ title: 'Learned', systemId: system.id, stage: 'ready', jobs: [{ title: 'Draw' }] }]);
     const learned = await repo('GoalNote').save({ taskId: d.id, kind: 'learned', agent: 'Claude', body: { op: 'add', text: 't', proof: 'p', state: 'unchecked' } });

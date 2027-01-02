@@ -481,6 +481,10 @@ export class GoalsService {
     if (stage === 'ready' && (await waitsForDecision(manager, task.id))) {
       throw appError('GOAL_NEEDS_ANSWER');
     }
+    // Sent back to be built again: the look it asked for is out of date, and would keep it from starting.
+    if (stage === 'ready') {
+      await manager.update(GoalNeed, { taskId: task.id, kind: 'approve', state: 'open' }, { state: 'withdrawn' });
+    }
     // A goal reopened after the week comes back to the wall.
     if (stage !== 'done') task.archivedInCycleId = null;
     // A finished goal owns no rule, and a reopened one starts again.
