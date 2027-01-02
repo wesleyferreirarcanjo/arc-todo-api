@@ -287,10 +287,18 @@ async function main(): Promise<void> {
   const base = `${await app.getUrl()}/machines`;
   const chats = `${base}/${MACHINE}/chats`;
 
-  const call = async (method: string, url: string, body?: unknown, user: string = OWNER) => {
+  /** As the web app sends it; an answer and a mode need it. */
+  const ORIGIN = 'http://localhost:5173';
+  const call = async (
+    method: string,
+    url: string,
+    body?: unknown,
+    user: string = OWNER,
+    extra: Record<string, string> = { origin: ORIGIN },
+  ) => {
     const response = await fetch(url, {
       method,
-      headers: { 'x-user': user, 'Content-Type': 'application/json' },
+      headers: { 'x-user': user, 'Content-Type': 'application/json', ...extra },
       body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body),
     });
     return { status: response.status, body: (await response.json()) as any };
@@ -304,6 +312,7 @@ async function main(): Promise<void> {
 
   const open = { chatId: CHAT, project: 'arc', ai: 'claude' };
   const message = { messageId: randomUUID(), text: WORD };
+  const answer = { requestId: randomUUID(), optionId: 'allow' };
   const routes: [string, string, unknown?][] = [
     ['GET', chats],
     ['POST', chats, open],
@@ -311,6 +320,8 @@ async function main(): Promise<void> {
     ['POST', `${chats}/${CHAT}/stop`],
     ['GET', `${chats}/${CHAT}/events?after=0`],
     ['GET', `${chats}/stream?chat=${CHAT}`],
+    ['POST', `${chats}/${CHAT}/answer`, answer],
+    ['POST', `${chats}/${CHAT}/mode`, { mode: 'full' }],
   ];
 
   // Stranger, administrator, unknown PC, revoked PC: nothing reaches the relay.
@@ -338,6 +349,27 @@ async function main(): Promise<void> {
     { op: 'stop', chatId: CHAT },
     { op: 'events', chatId: CHAT, after: 0 },
   ]);
+  // An answer and a mode reach the PC as agreed, from a person only.
+  assert.equal((await call('POST', `${chats}/${CHAT}/answer`, answer)).status, 201);
+  assert.deepEqual(relay.asked.at(-1), { op: 'answer', chatId: CHAT, ...answer });
+  for (const mode of ['full', 'normal']) {
+    assert.equal((await call('POST', `${chats}/${CHAT}/mode`, { mode })).status, 201);
+    assert.deepEqual(relay.asked.at(-1), { op: 'mode', chatId: CHAT, mode });
+  }
+  const askedByPerson = relay.asked.length;
+  const notPersons: Record<string, string>[] = [
+    {},
+    { origin: ORIGIN, 'x-arc-source': 'mcp' },
+    { origin: 'https://evil.example' },
+  ];
+  for (const [method, url, body] of routes.slice(6)) {
+    for (const headers of notPersons) {
+      const got = await call(method, url, body, OWNER, headers);
+      assert.deepEqual([got.status, got.body.code], [403, APP_ERRORS.NEED_PERSON_ONLY.code], url);
+    }
+  }
+  assert.equal(relay.asked.length, askedByPerson);
+
   // The same message id passes through again, and the PC's `duplicate` reaches the caller.
   const again = await call('POST', `${chats}/${CHAT}/messages`, message);
   assert.deepEqual(again.body, { seq: 1, duplicate: true });
@@ -361,10 +393,22 @@ async function main(): Promise<void> {
     ['GET', `${chats}/${CHAT}/events?after=1.5`],
     ['GET', `${chats}/stream?chat=${WORD}`],
     ['GET', `${base}/one/chats`],
+    ['POST', `${chats}/one/answer`, answer],
+    ['POST', `${chats}/${CHAT}/answer`, { ...answer, requestId: 'one' }],
+    ['POST', `${chats}/${CHAT}/answer`, { requestId: answer.requestId }],
+    ['POST', `${chats}/${CHAT}/answer`, { ...answer, optionId: '' }],
+    ['POST', `${chats}/${CHAT}/answer`, { ...answer, optionId: 'a'.repeat(201) }],
+    ['POST', `${chats}/${CHAT}/answer`, { ...answer, optionId: 1 }],
+    ['POST', `${chats}/${CHAT}/answer`, { ...answer, mode: 'full' }],
+    ['POST', `${chats}/one/mode`, { mode: 'full' }],
+    ['POST', `${chats}/${CHAT}/mode`, { mode: 'auto' }],
+    ['POST', `${chats}/${CHAT}/mode`, {}],
+    ['POST', `${chats}/${CHAT}/mode`, { mode: 'full', [WORD]: WORD }],
   ];
   for (const [method, url, body] of bad) {
     const got = await call(method, url, body);
     assert.ok(got.status >= 400, `${method} ${url.slice(-60)} ${got.status}`);
+    if (/\/(answer|mode)$/.test(url)) assert.equal(got.status, 400, url);
   }
   assert.equal(relay.asked.length, before);
   const full = { messageId: randomUUID(), text: 'é'.repeat(32 * 1024) };
@@ -385,7 +429,8 @@ async function main(): Promise<void> {
     [{ code: 'toString' }, 'CHAT_REFUSED_BAD_REQUEST'],
     ...[
       'paused', 'too_old', 'bad_request', 'text_too_long', 'project_not_allowed', 'folder_missing',
-      'ai_missing', 'chat_busy', 'read_only', 'no_stop_key', 'not_saved', 'chat_closed', 'not_taken',
+      'ai_missing', 'chat_busy', 'read_only', 'no_stop_key', 'not_saved', 'question_over', 'mode_not_changed',
+      'chat_closed', 'not_taken',
     ].map((code): [{ code: string }, keyof typeof APP_ERRORS] => [
       { code },
       `CHAT_REFUSED_${code.toUpperCase()}` as keyof typeof APP_ERRORS,

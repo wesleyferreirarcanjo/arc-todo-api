@@ -8,6 +8,7 @@ import {
   IsUUID,
   Matches,
   Max,
+  MaxLength,
   Min,
   ValidateBy,
 } from 'class-validator';
@@ -44,6 +45,22 @@ export class SendChatMessageDto {
   @IsNotEmpty()
   @FitsInBytes(MAX_CHAT_TEXT_BYTES)
   text: string;
+}
+
+export class AnswerChatQuestionDto {
+  @IsUUID()
+  requestId: string;
+
+  /** An id of the AI's adapter, passed on unchanged. */
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(200)
+  optionId: string;
+}
+
+export class SetChatModeDto {
+  @IsIn(['normal', 'full'])
+  mode: 'normal' | 'full';
 }
 
 export class ChatEventsQueryDto {

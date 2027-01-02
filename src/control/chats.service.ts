@@ -29,6 +29,8 @@ const REFUSALS: Record<string, AppErrorKey> = {
   read_only: 'CHAT_REFUSED_READ_ONLY',
   no_stop_key: 'CHAT_REFUSED_NO_STOP_KEY',
   not_saved: 'CHAT_REFUSED_NOT_SAVED',
+  question_over: 'CHAT_REFUSED_QUESTION_OVER',
+  mode_not_changed: 'CHAT_REFUSED_MODE_NOT_CHANGED',
   chat_closed: 'CHAT_REFUSED_CHAT_CLOSED',
   not_taken: 'CHAT_REFUSED_NOT_TAKEN',
 };
