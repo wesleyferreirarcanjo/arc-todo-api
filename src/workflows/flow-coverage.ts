@@ -122,6 +122,20 @@ export function buildCoverage(
     module.features.push({ id: feature.id, title: feature.title, flows });
   }
 
+  // A module with nothing below it has no flows to count, but it is a gap the page must show.
+  const filled = new Set<string>();
+  for (const feature of records) {
+    if (feature.kind !== 'feature') continue;
+    let parent = feature.parentId;
+    while (parent && !filled.has(parent)) {
+      filled.add(parent);
+      parent = byId.get(parent)?.parentId ?? null;
+    }
+  }
+  for (const { id, kind, title } of records)
+    if (kind === 'module' && !filled.has(id))
+      modules.set(id, { id, title, total: 0, covered: 0, skipped: 0, features: [] });
+
   const used = new Set(
     links.filter((l) => live.has(flowKey(l))).map((l) => l.workflowId),
   );

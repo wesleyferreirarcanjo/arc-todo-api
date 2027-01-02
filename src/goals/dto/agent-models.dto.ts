@@ -18,4 +18,10 @@ export class SaveAgentModelsDto {
 
   @IsOptional() @IsObject() @ValidateNested() @Type(() => ModelChoiceDto)
   codex?: ModelChoiceDto | null;
+
+  @IsOptional() @IsObject() @ValidateNested() @Type(() => ModelChoiceDto)
+  claude_code_lead?: ModelChoiceDto | null;
+
+  @IsOptional() @IsObject() @ValidateNested() @Type(() => ModelChoiceDto)
+  codex_lead?: ModelChoiceDto | null;
 }
