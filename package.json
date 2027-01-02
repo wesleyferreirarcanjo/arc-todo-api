@@ -24,6 +24,7 @@
     "test:task-metadata": "npm run build && node dist/tasks/task-metadata.util.js",
     "test:task-hierarchy": "npm run build && node dist/tasks/task-hierarchy.util.js",
     "test:discussions": "npm run build && node dist/discussions/discussion-blocks.util.js && node scripts/discussions.self-check.js",
+    "test:ideas": "npm run build && node scripts/ideas.self-check.js",
     "test:goal-batches": "npm run build && node dist/goals/start-text.util.js && node scripts/goal-batches.self-check.js",
     "test:backlog": "npm run build && node dist/goals/backlog.util.js && node scripts/backlog.self-check.js",
     "test:goal-import": "npm run build && node dist/goals/import/goal-from-task.util.js && node scripts/goal-import.self-check.js",
