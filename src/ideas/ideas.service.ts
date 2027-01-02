@@ -86,14 +86,18 @@ const whenIds = (value: unknown): string[] =>
 
 /**
  * The drawings that can be the one shown (the first visible one, so up to the first without `when`),
- * the questions whose options have a picture, and every question that decides whether those show.
+ * the questions whose options have a picture, the one answered last (it decides which drawing shows),
+ * and every question that decides whether those show.
  */
-function cardBlocks(blocks: Block[]): Block[] {
+function cardBlocks(blocks: Block[], answers: ProjectDiscussion['answers']): Block[] {
+  const at = (b: Block) => answers[b.id]?.at ?? '';
+  const newest = blocks.filter((b) => b.options && at(b)).sort((a, b) => at(b).localeCompare(at(a))).slice(0, 1);
   const drawings = blocks.filter((b) => DRAWINGS.includes(b.kind));
   const always = drawings.findIndex((b) => !b.when);
   const needed = new Set([
     ...(always < 0 ? drawings : drawings.slice(0, always + 1)),
     ...blocks.filter((b) => b.options?.some((o) => o.html || o.design_page_id)),
+    ...newest,
   ]);
   const byId = new Map(blocks.map((b) => [b.id, b]));
   // A Set also walks what is added on the way, so questions of questions come too.
@@ -507,7 +511,7 @@ export class IdeasService {
         questions: summarize(page).open.length,
       },
       comment_waits: commentWaits,
-      page: { id: page.id, blocks: cardBlocks(page.blocks), answers: page.answers },
+      page: { id: page.id, blocks: cardBlocks(page.blocks, page.answers), answers: page.answers },
       working_agent: idea.workingAgent,
       working_at: idea.workingAt,
       created_at: idea.createdAt,
