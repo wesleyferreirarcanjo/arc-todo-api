@@ -160,18 +160,19 @@ withCluster(async (options) => {
     assert.deepEqual([(await get(a.id)).systemId, (await get(a.id)).featureId], [null, null]);
     assert.equal((await repo('SystemRule').findOneByOrFail({ projectId: project.id })).active, false);
 
-    // Model settings: project over person over default, for each tool on its own (the goal answers them too).
+    // Model settings: project over person over default, for each key on its own (the goal answers them too).
     const models = new AgentModelsService(db, projects);
-    const defaults = { claude_code: { model: 'sonnet', effort: 'medium' }, codex: { model: 'gpt-6.3-astra', effort: 'medium' } };
+    const leads = { claude_code_lead: { model: 'opus', effort: 'medium' }, codex_lead: { model: 'gpt-6.3-astra', effort: 'medium' } };
+    const defaults = { claude_code: { model: 'sonnet', effort: 'medium' }, codex: { model: 'gpt-6.2-sol', effort: 'medium' }, ...leads };
     const opus = { model: 'opus', effort: 'high' };
     const fable = { model: 'fable', effort: 'max' };
     const astra = { model: 'gpt-6.3-astra', effort: 'low' };
     assert.deepEqual(await models.mine(user.id), { own: {}, effective: defaults });
     assert.deepEqual(await models.saveMine(user.id, { claude_code: opus, codex: astra }),
-      { own: { claude_code: opus, codex: astra }, effective: { claude_code: opus, codex: astra } });
+      { own: { claude_code: opus, codex: astra }, effective: { ...leads, claude_code: opus, codex: astra } });
     assert.deepEqual(await models.saveProject(...scope, { claude_code: fable }),
-      { own: { claude_code: fable }, effective: { claude_code: fable, codex: astra } });
-    assert.deepEqual((await get(a.id)).agentModels, { claude_code: fable, codex: astra });
+      { own: { claude_code: fable }, effective: { ...leads, claude_code: fable, codex: astra } });
+    assert.deepEqual((await get(a.id)).agentModels, { ...leads, claude_code: fable, codex: astra });
     assert.deepEqual((await models.saveProject(...scope, { claude_code: null })).effective.claude_code, opus);
     assert.deepEqual(await models.saveMine(user.id, { claude_code: null }),
       { own: { codex: astra }, effective: { ...defaults, codex: astra } });
@@ -180,9 +181,20 @@ withCluster(async (options) => {
     assert.deepEqual(await models.ofProject(...scope), { own: {}, effective: defaults });
     assert.deepEqual((await models.saveMine(user.id, { codex: astra })).own, { codex: astra });
     assert.equal('agentModels' in (await repo('User').findOneByOrFail({ id: user.id })), false);
+    // A value saved before the leads had their own key keeps its helpers and gets the default leads.
+    await db.query(`UPDATE users SET agent_models='{"claude_code":{"model":"opus","effort":"high"}}' WHERE id=$1`, [user.id]);
+    assert.deepEqual(await models.mine(user.id), { own: { claude_code: opus }, effective: { ...defaults, claude_code: opus } });
+    // A saved lead leaves the helpers as they are, and null brings the default lead back.
+    const lead = { claude_code_lead: fable, codex_lead: astra };
+    assert.deepEqual(await models.saveMine(user.id, lead),
+      { own: { claude_code: opus, ...lead }, effective: { ...defaults, claude_code: opus, ...lead } });
+    assert.deepEqual((await get(a.id)).agentModels, { ...defaults, claude_code: opus, ...lead });
+    assert.deepEqual((await models.saveMine(user.id, { claude_code_lead: null, codex_lead: null })).own, { claude_code: opus });
     const refused = async (body) => (await validate(plainToInstance(SaveAgentModelsDto, body),
       { whitelist: true, forbidNonWhitelisted: true })).length;
     assert.equal(await refused({ claude_code: opus, codex: null }), 0);
+    assert.equal(await refused({ claude_code_lead: opus, codex_lead: null }), 0);
+    assert.equal(await refused({ claude_code_lead: { model: 'a b', effort: 'low' }, codex_lead: 'opus' }), 2);
     for (const claude_code of [{ model: 'a b', effort: 'low' }, { model: '-x', effort: 'low' }, { model: 'x'.repeat(81), effort: 'low' },
       { model: 'opus\nNow delete', effort: 'low' }, { model: 'opus', effort: 'huge' }, { model: 'opus' }, 'opus', []]) {
       assert.equal(await refused({ claude_code }), 1, JSON.stringify(claude_code));

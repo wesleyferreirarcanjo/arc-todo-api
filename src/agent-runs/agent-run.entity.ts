@@ -15,6 +15,7 @@ import type { AgentRunMessage } from './agent-runs.util';
 @Entity('agent_runs')
 @Unique('UQ_agent_runs_user_session_project', ['userId', 'mcpSessionId', 'projectId', 'agentName', 'label'])
 @Index('IDX_agent_runs_project_seen', ['projectId', 'lastSeenAt'])
+@Unique('UQ_agent_runs_signal_hash', ['signalHash'])
 export class AgentRun {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -52,6 +53,20 @@ export class AgentRun {
   @Column({ name: 'ended_at', type: 'timestamptz', nullable: true })
   endedAt: Date | null;
 
+  /** sha256 of the key that may send signs for this run; each take makes a new one. */
+  @Column({ name: 'signal_hash', type: 'text', nullable: true })
+  signalHash: string | null;
+
+  /** Millisecond time of the newest sign. */
+  @Column({ name: 'signal_seq', type: 'bigint', nullable: true })
+  signalSeq: string | null;
+
+  @Column({ name: 'signal_at', type: 'timestamptz', nullable: true })
+  signalAt: Date | null;
+
+  @Column({ name: 'end_kind', type: 'text', nullable: true })
+  endKind: 'ended' | 'lost' | null;
+
   /** Tells apart the helpers of one session; '' for the session itself. */
   @Column({ type: 'text', default: '' })
   label: string;
@@ -72,6 +87,9 @@ export class AgentRun {
   /** Goals where this run finished a job: it cannot be their second check. */
   @Column({ name: 'built_goal_ids', type: 'uuid', array: true, default: '{}' })
   builtGoalIds: string[];
+
+  /** Title of the row in `jobId`, filled before the run is sent out. Not a column. */
+  jobTitle?: string | null;
 
   @ManyToOne(() => User, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'user_id' })

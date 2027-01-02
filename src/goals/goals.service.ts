@@ -256,41 +256,48 @@ export class GoalsService {
     if (items.length > MAX_ITEMS) throw appError('GOAL_TOO_MANY');
     if (items.some((item) => !item.id && !item.title)) throw appError('VAL_REQUEST');
     const project = await this.projects.findOne(userId, orgId, projectId);
+    const written = await this.dataSource.transaction((manager) => this.write(manager, userId, orgId, projectId, items));
+    await this.afterWrite(userId, orgId, project, written);
+    return this.cards(written.saved, [project], userId);
+  }
 
-    const { saved, created, moved } = await this.dataSource.transaction(async (manager) => {
-      // One writer per project: keeps the loop check and the "only add" rules true.
-      await manager.query('SELECT id FROM projects WHERE id=$1 FOR UPDATE', [projectId]);
-      const systems = await manager.findBy(ProjectSystem, { projectId });
-      const saved: Task[] = [];
-      const created: Task[] = [];
-      const moved: Moved[] = [];
-      for (const item of items) {
-        let task: Task;
-        if (item.id) {
-          task = await this.goalRow(manager, projectId, item.id);
-        } else {
-          ({ saved: task } = await this.tasks.insertTask(manager, userId, orgId, projectId, {
-            title: item.title!,
-            status: statusOfStage(item.stage ?? 'backlog', false),
-          }));
-          task.goalStage = item.stage ?? 'backlog';
-          // Set on create only: who added an item never changes.
-          task.addedBy = item.addedBy ?? 'person';
-          created.push(task);
-        }
-        const previous = task.status;
-        this.applyFields(task, item, systems);
-        if (item.after !== undefined) task.afterIds = [...new Set(item.after)];
-        if (item.id && item.stage !== undefined) await this.applyStage(manager, task, item.stage);
-        saved.push(await manager.save(task));
-        if (task.status !== previous) moved.push({ task, previous });
-        await this.addLines(manager, task.id, item.lines ?? []);
-        await this.addJobs(manager, userId, orgId, task, item.jobs ?? []);
+  /** The part of `save` inside a transaction. The caller runs `afterWrite` once the outermost one committed. */
+  async write(manager: EntityManager, userId: string, orgId: string, projectId: string, items: SaveGoalDto[]) {
+    // One writer per project: keeps the loop check and the "only add" rules true.
+    await manager.query('SELECT id FROM projects WHERE id=$1 FOR UPDATE', [projectId]);
+    const systems = await manager.findBy(ProjectSystem, { projectId });
+    const saved: Task[] = [];
+    const created: Task[] = [];
+    const moved: Moved[] = [];
+    for (const item of items) {
+      let task: Task;
+      if (item.id) {
+        task = await this.goalRow(manager, projectId, item.id);
+      } else {
+        ({ saved: task } = await this.tasks.insertTask(manager, userId, orgId, projectId, {
+          title: item.title!,
+          status: statusOfStage(item.stage ?? 'backlog', false),
+        }));
+        task.goalStage = item.stage ?? 'backlog';
+        // Set on create only: who added an item never changes.
+        task.addedBy = item.addedBy ?? 'person';
+        created.push(task);
       }
-      await this.checkAfter(manager, projectId, saved);
-      return { saved, created, moved };
-    });
+      const previous = task.status;
+      this.applyFields(task, item, systems);
+      if (item.after !== undefined) task.afterIds = [...new Set(item.after)];
+      if (item.id && item.stage !== undefined) await this.applyStage(manager, task, item.stage);
+      saved.push(await manager.save(task));
+      if (task.status !== previous) moved.push({ task, previous });
+      await this.addLines(manager, task.id, item.lines ?? []);
+      await this.addJobs(manager, userId, orgId, task, item.jobs ?? []);
+    }
+    await this.checkAfter(manager, projectId, saved);
+    return { saved, created, moved };
+  }
 
+  /** Activity, old status effects and live events of what `write` changed. Call after the commit. */
+  async afterWrite(userId: string, orgId: string, project: Project, { saved, created, moved }: Awaited<ReturnType<GoalsService['write']>>) {
     for (const task of created) {
       this.activity.record({
         organizationId: orgId,
@@ -299,12 +306,11 @@ export class GoalsService {
         entityType: 'task',
         entityId: task.id,
         summary: `Created task "${task.title}"`,
-        metadata: { displayId: formatTaskDisplayId(project.acronym, task.taskNumber), projectId },
+        metadata: { displayId: formatTaskDisplayId(project.acronym, task.taskNumber), projectId: project.id },
       });
     }
     await this.announce(userId, orgId, project, moved);
-    for (const task of saved) this.events?.goal(projectId, task.id);
-    return this.cards(saved, [project], userId);
+    for (const task of saved) this.events?.goal(project.id, task.id);
   }
 
   /**

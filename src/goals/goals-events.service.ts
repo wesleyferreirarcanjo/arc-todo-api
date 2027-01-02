@@ -3,7 +3,8 @@ import { Subject } from 'rxjs';
 
 export type GoalsEvent =
   | { type: 'goal'; projectId: string; goalId: string }
-  | { type: 'need'; projectId: string; data: Record<string, unknown> };
+  | { type: 'need'; projectId: string; data: Record<string, unknown> }
+  | { type: 'idea'; projectId: string; ideaId: string };
 
 /**
  * What changed, for `GET /goals/stream`. Emit after the commit, never inside the transaction.
@@ -19,5 +20,9 @@ export class GoalsEventsService {
 
   need(projectId: string, data: Record<string, unknown>): void {
     this.events$.next({ type: 'need', projectId, data });
+  }
+
+  idea(projectId: string, ideaId: string): void {
+    this.events$.next({ type: 'idea', projectId, ideaId });
   }
 }
