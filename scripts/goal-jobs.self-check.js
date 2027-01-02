@@ -3,11 +3,15 @@ const assert = require('node:assert/strict');
 const { randomUUID: uuid } = require('node:crypto');
 const { plainToInstance } = require('class-transformer');
 const { validate } = require('class-validator');
+const { ValidationPipe } = require('@nestjs/common');
+const { NestFactory } = require('@nestjs/core');
 const { DataSource } = require('typeorm');
 const { withCluster } = require('./pg-cluster');
 const { entities } = require('../dist/database/database.config');
 const { AgentRunsEventsService } = require('../dist/agent-runs/agent-runs-events.service');
 const { AgentRunsService } = require('../dist/agent-runs/agent-runs.service');
+const { AgentSignalController, AgentSignalDto } = require('../dist/agent-runs/agent-runs.controller');
+const { AgentSignals1790902170000 } = require('../dist/migrations/1790902170000-AgentSignals');
 const { GoalJobs1790902148000 } = require('../dist/migrations/1790902148000-GoalJobs');
 const { ReportJobDto, TakeJobDto } = require('../dist/goals/dto/goal-job.dto');
 const { NeedsService } = require('../dist/goals/needs.service');
@@ -32,6 +36,11 @@ withCluster(async (options) => {
     await migration.up(runner);
     await migration.down(runner);
     await migration.up(runner);
+    const signals = new AgentSignals1790902170000();
+    await signals.down(runner);
+    await signals.up(runner);
+    await signals.down(runner);
+    await signals.up(runner);
     await runner.release();
 
     const repo = (name) => db.getRepository(name);
@@ -279,6 +288,75 @@ withCluster(async (options) => {
     await report(small, quick, { state: 'done', proof: { line_id: quick.lines[0].id, text: 'Checked' } });
     assert.equal((await row(small.id)).goalStage, 'done');
 
+    // Signs: the key of a take speaks for its run only, and an older sign never wins.
+    const signed = await save({ title: 'Signed', stage: 'ready', jobs: [{ title: 'Alpha' }, { title: 'Beta' }] });
+    const a = await take(signed, 'a', {}, 's5');
+    const b = await take(signed, 'b', {}, 's5');
+    assert.match(a.signal, /^[\w-]{43}$/);
+    assert.notEqual(a.signal, b.signal);
+    assert.notEqual((await run(a.run_id)).signalHash, a.signal);
+    const soon = () => db.query(
+      `UPDATE tasks SET held_until = now() + interval '1 minute' WHERE id = ANY($1::uuid[])`, [[a.job.id, b.job.id]]);
+    const left = async (taken) => (await row(taken.job.id)).heldUntil - Date.now();
+    const listed = async () => (await runs.listRecent(user.id)).runs;
+    const out = async (taken) => (await listed()).find((r) => r.id === taken.run_id);
+    const t = Date.now();
+    await soon();
+    await assert.rejects(runs.signal('wrong', 'working', t), code('ERR-ARC-AGENT-01'));
+    assert.ok((await left(a)) < 70_000);
+    await runs.signal(a.signal, 'working', t);
+    assert.ok((await left(a)) > 500_000);
+    assert.ok((await left(b)) < 70_000);
+    let seenA = await out(a);
+    assert.deepEqual([seenA.label, seenA.job_title, seenA.signal, seenA.ended_at, seenA.end_kind, seenA.stopping],
+      ['a', 'Alpha', true, null, null, false]);
+    await runs.signal(b.signal, 'lost', t);
+    await runs.signal(a.signal, 'ended', t + 2);
+    await runs.signal(a.signal, 'working', t + 1);
+    await runs.signal(a.signal, 'working', t + 2);
+    assert.deepEqual([(await out(a)).end_kind, (await out(b)).end_kind, (await out(b)).signal], ['ended', 'lost', false]);
+    await runs.signal(a.signal, 'working', t + 3);
+    assert.deepEqual([(await out(a)).end_kind, (await out(a)).ended_at], [null, null]);
+    // Two signs at once: the higher seq stays.
+    await Promise.all([runs.signal(a.signal, 'ended', t + 5), runs.signal(a.signal, 'working', t + 4)]);
+    assert.deepEqual([(await run(a.run_id)).endKind, (await run(a.run_id)).signalSeq], ['ended', String(t + 5)]);
+    // A stop shows until the agent hears it.
+    await tell(b.run_id, 'stop');
+    assert.equal((await out(b)).stopping, true);
+    await runs.signal(b.signal, 'working', t + 6);
+    assert.equal((await out(b)).stopping, true);
+    assert.equal((await report(signed, b, {})).messages[0].kind, 'stop');
+    assert.equal((await out(b)).stopping, false);
+    await goals.carryOn(user.id, ...scope, signed.id);
+    // An ended run stays listed, however old, until another run takes its job.
+    await db.query(`UPDATE agent_runs SET last_seen_at = now() - interval '1 hour' WHERE id=$1`, [a.run_id]);
+    assert.equal((await out(a)).job_title, 'Alpha');
+    await expire(a.job.id);
+    assert.ok(await out(a));
+    const heir = await take(signed, 'c', { job_id: a.job.id }, 's5');
+    assert.equal(await out(a), undefined);
+    // A new take ends the old key.
+    const newer = await take(signed, 'c', { job_id: a.job.id }, 's5');
+    await assert.rejects(runs.signal(heir.signal, 'working', t), code('ERR-ARC-AGENT-01'));
+    await runs.signal(newer.signal, 'working', 1);
+    await report(signed, newer, { state: 'done' });
+    // A finished step is not held: an ended run goes at once.
+    await runs.signal(newer.signal, 'ended', 2);
+    assert.equal(await out(newer), undefined);
+
+    // The route itself: no login, strict body, 204.
+    const app = await NestFactory.create(
+      { module: class {}, controllers: [AgentSignalController], providers: [{ provide: AgentRunsService, useValue: runs }] },
+      { logger: false },
+    );
+    app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
+    await app.listen(0, '127.0.0.1');
+    const post = async (body) => (await fetch(`${await app.getUrl()}/agent-runs/signal`,
+      { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).status;
+    assert.equal(await post({ key: newer.signal, kind: 'working', seq: 3 }), 204);
+    assert.equal(await post({ key: newer.signal, kind: 'working', seq: '4' }), 400);
+    await app.close();
+
     // The stream: goal cards and runs, only for members.
     await wait();
     assert.equal(seen[0].type, 'heartbeat');
@@ -300,6 +378,10 @@ withCluster(async (options) => {
     const check = async (type, body) => (await validate(plainToInstance(type, body), { whitelist: true, forbidNonWhitelisted: true })).length;
     assert.equal(await check(TakeJobDto, { ...who('a'), job_id: uuid(), check: true }), 0);
     assert.equal(await check(TakeJobDto, who('x'.repeat(61))), 1);
+    assert.equal(await check(AgentSignalDto, { key: 'k', kind: 'lost', seq: t }), 0);
+    for (const bad of [{ key: 'x'.repeat(101) }, { kind: 'dead' }, { seq: 0 }, { seq: 1.5 }, { key: undefined }, { extra: 1 }]) {
+      assert.equal(await check(AgentSignalDto, { key: 'k', kind: 'lost', seq: t, ...bad }), 1);
+    }
     const full = { job_id: uuid(), run_id: uuid(), state: 'done', step: 's', step_at: 0, steps: ['a'], reason: 'r', commit: 'c',
       proof: { line_id: uuid(), text: 't', url: 'u' }, note: { done: 'd', next: 'n', decided: 'd', avoid: 'a', code: 'c' } };
     assert.equal(await check(ReportJobDto, full), 0);

@@ -1,12 +1,12 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomUUID } from 'crypto';
-import { DataSource, In, MoreThanOrEqual, Repository, IsNull } from 'typeorm';
+import { Brackets, DataSource, In, MoreThanOrEqual, Repository, IsNull } from 'typeorm';
 import { parseTaskDisplayId } from '../common/utils/acronym.util';
 import { ProjectDesign } from '../design/project-design.entity';
 import { ProjectDesignPage } from '../design/project-design-page.entity';
 import { appError } from '../errors/app-errors';
-import { applyStop, heldGoal, renewHolds } from '../goals/goal-hold';
+import { applyStop, heldGoal, renewHolds, renewRunHolds, withJobTitles } from '../goals/goal-hold';
 import { GoalsEventsService } from '../goals/goals-events.service';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { Project } from '../projects/project.entity';
@@ -19,12 +19,14 @@ import {
   AGENT_RUN_ACTIVE_MS,
   AGENT_RUN_RECENT_MS,
   applyHeartbeat,
+  hashSignalKey,
   isActiveRun,
   messageText,
   takeUndelivered,
   toRunOut,
   type AgentRunMessageKind,
   type AgentRunOut,
+  type AgentSignalKind,
 } from './agent-runs.util';
 
 const UUID_RE =
@@ -145,6 +147,7 @@ export class AgentRunsService {
       relations: { user: true },
       order: { lastSeenAt: 'DESC' },
     });
+    await withJobTitles(this.runs.manager, rows);
     return {
       runs: rows
         .filter((run) => isActiveRun(run, now))
@@ -152,19 +155,30 @@ export class AgentRunsService {
     };
   }
 
-  /** Agents seen lately in every project the person can read, on a goal or not (BR-AGENT-05). */
+  /**
+   * Agents seen lately in every project the person can read, on a goal or not (BR-AGENT-05),
+   * and, however old or ended, the ones that still hold an unfinished job.
+   */
   async listRecent(userId: string): Promise<{ runs: AgentRunOut[] }> {
     const projects = await this.projectAccess.listAccessibleProjects(userId);
     if (!projects.length) return { runs: [] };
-    const rows = await this.runs.find({
-      where: {
-        projectId: In(projects.map((project) => project.id)),
-        endedAt: IsNull(),
-        lastSeenAt: MoreThanOrEqual(new Date(Date.now() - AGENT_RUN_RECENT_MS)),
-      },
-      relations: { user: true },
-      order: { lastSeenAt: 'DESC' },
-    });
+    const rows = await this.runs
+      .createQueryBuilder('run')
+      .leftJoinAndSelect('run.user', 'user')
+      .where({ projectId: In(projects.map((project) => project.id)) })
+      .andWhere(
+        new Brackets((any) =>
+          any
+            .where({ endedAt: IsNull(), lastSeenAt: MoreThanOrEqual(new Date(Date.now() - AGENT_RUN_RECENT_MS)) })
+            .orWhere(
+              `EXISTS (SELECT 1 FROM tasks job
+                WHERE job.id = run.job_id AND job.held_by_run_id = run.id AND job.goal_stage <> 'done')`,
+            ),
+        ),
+      )
+      .orderBy('run.lastSeenAt', 'DESC')
+      .getMany();
+    await withJobTitles(this.runs.manager, rows);
     return { runs: rows.map((run) => toRunOut(run, run.user?.username ?? 'Someone', userId)) };
   }
 
@@ -210,7 +224,36 @@ export class AgentRunsService {
     return { id };
   }
 
+  /**
+   * A sign from the agent's computer, without a login: the key names the one run it may touch.
+   * Signs can arrive out of order, so only a higher `seq` counts.
+   */
+  async signal(key: string, kind: AgentSignalKind, seq: number): Promise<void> {
+    const hash = hashSignalKey(key);
+    const run = await this.dataSource.transaction(async (manager) => {
+      // One conditional write, so two signs at once cannot both pass the seq check.
+      const [rows] = await manager.query(
+        `UPDATE agent_runs SET signal_seq = $2,
+           end_kind = $3::text,
+           ended_at = CASE WHEN $3::text IS NULL THEN NULL ELSE now() END,
+           last_seen_at = CASE WHEN $3::text IS NULL THEN now() ELSE last_seen_at END,
+           signal_at = CASE WHEN $3::text IS NULL THEN now() ELSE signal_at END
+         WHERE signal_hash = $1 AND (signal_seq IS NULL OR signal_seq < $2)
+         RETURNING id`,
+        [hash, seq, kind === 'working' ? null : kind],
+      );
+      if (!rows.length) {
+        if (await manager.existsBy(AgentRun, { signalHash: hash })) return null;
+        throw appError('AGENT_RUN_NOT_FOUND');
+      }
+      if (kind === 'working') await renewRunHolds(manager, rows[0].id);
+      return manager.findOneByOrFail(AgentRun, { id: rows[0].id });
+    });
+    if (run) await this.publish(run);
+  }
+
   private async publish(run: AgentRun): Promise<void> {
+    await withJobTitles(this.dataSource.manager, [run]);
     const owner = await this.users.findOne({
       where: { id: run.userId },
       select: { id: true, username: true },
