@@ -13,7 +13,9 @@ const { AgentRunsService } = require('../dist/agent-runs/agent-runs.service');
 const { AgentSignalController, AgentSignalDto } = require('../dist/agent-runs/agent-runs.controller');
 const { AgentSignals1790902170000 } = require('../dist/migrations/1790902170000-AgentSignals');
 const { GoalJobs1790902148000 } = require('../dist/migrations/1790902148000-GoalJobs');
+const { GoalAgreement1790902173000 } = require('../dist/migrations/1790902173000-GoalAgreement');
 const { ReportJobDto, TakeJobDto } = require('../dist/goals/dto/goal-job.dto');
+const { SaveGoalsDto } = require('../dist/goals/dto/goal.dto');
 const { NeedsService } = require('../dist/goals/needs.service');
 const { GoalJobsService } = require('../dist/goals/goal-jobs.service');
 const { GoalsEventsService } = require('../dist/goals/goals-events.service');
@@ -41,6 +43,13 @@ withCluster(async (options) => {
     await signals.up(runner);
     await signals.down(runner);
     await signals.up(runner);
+    // synchronize writes no check: the old one is put back, as the goals migration named it.
+    await runner.query(`ALTER TABLE tasks DROP goal_agreement, DROP job_rules, DROP goal_started_at`);
+    await runner.query(`ALTER TABLE goal_notes ADD CONSTRAINT goal_notes_kind_check CHECK (kind IN ('handoff','step','reply'))`);
+    const agreed = new GoalAgreement1790902173000();
+    await agreed.up(runner);
+    await agreed.down(runner);
+    await agreed.up(runner);
     await runner.release();
 
     const repo = (name) => db.getRepository(name);
@@ -287,6 +296,128 @@ withCluster(async (options) => {
     assert.equal(quick.job.title, 'Small');
     await report(small, quick, { state: 'done', proof: { line_id: quick.lines[0].id, text: 'Checked' } });
     assert.equal((await row(small.id)).goalStage, 'done');
+
+    // Rules: another goal's step that names one is passed over, and its other step is given.
+    const ruled = (title, ...rules) => ({ title, rules });
+    const owner = await save({ title: 'Owner', stage: 'ready', size: 'small', jobs: [ruled('Price', 'BR-A-1'), ruled('Again', 'BR-A-1')] });
+    const asker = await save({ title: 'Asker', stage: 'ready', jobs: [ruled('Same rule', 'BR-A-1'), { title: 'Apart' }] });
+    const price = await take(owner, 'o1');
+    assert.deepEqual([price.job.rules, price.agreement, price.learned], [['BR-A-1'], [], []]);
+    // Steps of one goal never block each other.
+    const twin = await take(owner, 'o2');
+    assert.equal(twin.job.title, 'Again');
+    assert.equal((await take(asker, 'a1')).job.title, 'Apart');
+    const blocked = { none: 'rule_held', for: [owner.displayId] };
+    const [same] = (await get(asker.id)).jobs;
+    assert.deepEqual(await take(asker, 'a2'), blocked);
+    assert.deepEqual(await take(asker, 'a2', { job_id: same.id }), blocked);
+    assert.deepEqual(same.ruleWait, { rule: 'BR-A-1', goal: owner.displayId });
+    assert.equal((await get(owner.id)).jobs.some((j) => j.ruleWait), false);
+    // The rule stays the goal's until the whole goal is done; stopped, it is free.
+    await report(owner, price, { state: 'done' });
+    assert.deepEqual(await take(asker, 'a2'), blocked);
+    await db.query('UPDATE tasks SET stopped=true WHERE id=$1', [owner.id]);
+    // A held step still keeps it.
+    assert.deepEqual(await take(asker, 'a2'), blocked);
+    await expire(twin.job.id);
+    assert.equal((await get(asker.id)).jobs[0].ruleWait, undefined);
+    await goals.carryOn(user.id, ...scope, owner.id);
+    assert.deepEqual(await take(asker, 'a2'), blocked);
+    await report(owner, await take(owner, 'o2'), { state: 'done' });
+    assert.equal((await row(owner.id)).goalStage, 'done');
+    assert.equal((await take(asker, 'a2')).job.title, 'Same rule');
+
+    // Two rules crosswise: the goal that started first gets both, so they never wait for each other.
+    const x = await save({ title: 'X', stage: 'ready', jobs: [ruled('x1', 'BR-X-1'), ruled('x2', 'BR-Y-1')] });
+    const y = await save({ title: 'Y', stage: 'ready', jobs: [ruled('y1', 'BR-Y-1'), ruled('y2', 'BR-X-1'), { title: 'y3' }] });
+    assert.equal((await take(x, 'x1')).job.title, 'x1');
+    assert.equal((await take(y, 'y1')).job.title, 'y3');
+    assert.deepEqual(await take(y, 'y2'), { none: 'rule_held', for: [x.displayId] });
+    assert.equal((await take(x, 'x2')).job.title, 'x2');
+    // The rules of a step change like what it touches: not while it is held.
+    await save({ id: y.id, jobs: [{ title: 'y1', rules: [] }, { title: 'y3', rules: ['BR-Z-1'] }] });
+    assert.deepEqual((await get(y.id)).jobs.map((j) => j.rules), [[], ['BR-X-1'], []]);
+
+    // The agreement: saved with the steps it names, read with numbers, replaced whole.
+    const team = await save({ title: 'Team', stage: 'ready', size: 'small', lines: ['Agreed'],
+      jobs: [{ title: 'Api' }, { title: 'Web' }],
+      agreement: [{ text: 'Names', owner: 'Api' }, { text: 'Colors', owner: 'person' }, { text: 'Order' }] });
+    const [api, web] = (await get(team.id)).jobs;
+    assert.deepEqual((await get(team.id)).agreement,
+      [{ text: 'Names', owner: api.displayId }, { text: 'Colors', owner: 'person' }, { text: 'Order', owner: 'lead' }]);
+    await save({ id: team.id, agreement: [{ text: 'Shapes', owner: web.displayId }, { text: 'Sizes', owner: api.id }] });
+    const shapes = [{ text: 'Shapes', owner: web.displayId }, { text: 'Sizes', owner: api.displayId }];
+    assert.deepEqual((await get(team.id)).agreement, shapes);
+    await assert.rejects(save({ id: team.id, title: 'Renamed', agreement: [{ text: 'x', owner: 'Nobody' }] }), code('ERR-ARC-GOAL-06'));
+    assert.deepEqual([(await get(team.id)).title, (await get(team.id)).agreement], ['Team', shapes]);
+    const points = async (agreement) => (await validate(plainToInstance(SaveGoalsDto, { items: [{ title: 't', agreement }] }),
+      { whitelist: true, forbidNonWhitelisted: true })).length;
+    assert.equal(await points(Array.from({ length: 20 }, () => ({ text: 'x'.repeat(300) }))), 0);
+    for (const bad of [Array.from({ length: 21 }, () => ({ text: 'x' })), [{ text: 'x'.repeat(301) }], [{ text: '' }]]) {
+      assert.equal(await points(bad), 1);
+    }
+
+    // Learned notes: kept for this goal, judged by another agent.
+    const added = { op: 'add', rule: 'BR-A', page: '/concepts/domain.md', code: '`a.ts` -> `f`', text: 'New rule', proof: 'Test' };
+    const changed = { op: 'change', rule: 'BR-A-1', before: 'Old', text: 'Newer', proof: 'Test' };
+    const first_ = await take(team, 'api');
+    assert.deepEqual(first_.agreement, shapes);
+    await report(team, first_, { state: 'done', learned: [added, changed] });
+    const second_ = await take(team, 'web');
+    assert.deepEqual(second_.learned.map((n) => n.state), ['unchecked', 'unchecked']);
+    const noteOf = (list, op) => list.find((n) => n.op === op);
+    const one_ = noteOf(second_.learned, 'add');
+    assert.deepEqual({ ...one_, id: 0, createdAt: 0 },
+      { ...added, id: 0, createdAt: 0, before: null, state: 'unchecked', why: null, by: 'Claude Code (api)' });
+    assert.equal(second_.notes.some((n) => n.kind === 'learned'), false);
+    // Not a note for the next agent: an agent that left only this still gets the automatic one.
+    await expire(second_.job.id);
+    await report(team, second_, { learned: [{ op: 'remove', rule: 'BR-A-2', before: 'Gone', text: 'No code left', proof: 'Search' }] });
+    await expire(second_.job.id);
+    const third_ = await take(team, 'web2');
+    assert.match(third_.notes.at(-1).body.done, /without a note/);
+    const other_ = await save({ title: 'Other', stage: 'ready', jobs: [{ title: 'A' }] });
+    assert.deepEqual((await take(other_, 'n')).learned, []);
+    // A builder cannot judge, and a small goal with an unchecked note waits for the second check.
+    const yes = { id: one_.id, ok: true };
+    await assert.rejects(report(team, third_, { checked: [yes] }), code('ERR-ARC-JOB-06'));
+    await report(team, third_, { state: 'done', proof: { line_id: third_.lines[0].id, text: 'Seen' } });
+    assert.deepEqual([(await get(team.id)).stage, (await get(team.id)).reason], ['running', 'Waiting for a second check']);
+    assert.equal((await take(team, 'api', { check: true })).none, 'built_by_you');
+    const judge = await take(team, 'judge', { check: true });
+    await assert.rejects(report(team, judge, { state: 'done' }), code('ERR-ARC-JOB-05'));
+    await assert.rejects(report(team, judge, { checked: [{ id: uuid(), ok: true }] }), code('ERR-ARC-JOB-07'));
+    const own = { op: 'change', rule: 'BR-A-3', before: 'a', text: 'b', proof: 'c' };
+    await report(team, judge, { learned: [own] });
+    const notes_ = (await get(team.id)).learned;
+    await assert.rejects(report(team, judge, { checked: [{ id: notes_.find((n) => n.rule === 'BR-A-3').id, ok: true }] }),
+      code('ERR-ARC-JOB-06'));
+    await report(team, judge, { checked: [yes, { id: noteOf(notes_, 'remove').id, ok: false, why: 'Still used' }] });
+    await assert.rejects(report(team, judge, { state: 'done' }), code('ERR-ARC-JOB-05'));
+    assert.equal((await get(team.id)).stage, 'running');
+    // Another agent judges the rest, once the first one's hold ran out.
+    await expire(team.id);
+    const judge2 = await take(team, 'judge2', { check: true });
+    assert.deepEqual(judge2.learned.map((n) => n.rule).sort(), ['BR-A', 'BR-A-1', 'BR-A-3']);
+    const rest = judge2.learned.filter((n) => n.state === 'unchecked').map((n) => ({ id: n.id, ok: true }));
+    await report(team, judge2, { state: 'done', checked: rest });
+    const final_ = await get(team.id);
+    assert.deepEqual([final_.stage, final_.learned.map((n) => n.state).sort(), noteOf(final_.learned, 'remove').why],
+      ['done', ['checked', 'checked', 'checked', 'refused'], 'Still used']);
+
+    // A learned note and a verdict need their fields.
+    const learn = async (more) => (await validate(plainToInstance(ReportJobDto, { job_id: uuid(), run_id: uuid(), state: 'working', ...more }),
+      { whitelist: true, forbidNonWhitelisted: true })).length;
+    const remove = { op: 'remove', rule: 'BR-A-1', before: 'b', text: 't', proof: 'p' };
+    assert.equal(await learn({ learned: [added, changed, remove, { ...added, rule: undefined }] }), 0);
+    for (const [note, field] of [[added, 'page'], [added, 'code'], [added, 'text'], [added, 'proof'],
+      [changed, 'rule'], [changed, 'before'], [remove, 'rule'], [remove, 'before']]) {
+      assert.equal(await learn({ learned: [{ ...note, [field]: undefined }] }), 1, field);
+    }
+    assert.equal(await learn({ learned: [{ ...added, text: 'x'.repeat(1001) }] }), 1);
+    assert.equal(await learn({ learned: Array.from({ length: 21 }, () => added) }), 1);
+    assert.equal(await learn({ checked: [{ id: uuid(), ok: false }] }), 1);
+    assert.equal(await learn({ checked: [{ id: uuid(), ok: false, why: 'no' }, { id: uuid(), ok: true }] }), 0);
 
     // Signs: the key of a take speaks for its run only, and an older sign never wins.
     const signed = await save({ title: 'Signed', stage: 'ready', jobs: [{ title: 'Alpha' }, { title: 'Beta' }] });

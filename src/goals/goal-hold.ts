@@ -2,7 +2,8 @@
 // so it takes the transaction and imports no service.
 import { EntityManager } from 'typeorm';
 import type { AgentRun } from '../agent-runs/agent-run.entity';
-import { HOLD_MS, STOPPED_REASON } from './goal-jobs.util';
+import type { Task } from '../tasks/task.entity';
+import { HOLD_MS, STOPPED_REASON, takenRules, type RuleStep } from './goal-jobs.util';
 
 /** The goal of the job, or of the second check, this run holds. */
 export async function heldGoal(manager: EntityManager, runId: string): Promise<string | null> {
@@ -31,6 +32,19 @@ export async function renewRunHolds(manager: EntityManager, runId: string): Prom
      WHERE held_by_run_id = $1 AND held_until > now()`,
     [runId, HOLD_MS],
   );
+}
+
+/** The rules this goal's steps may not change now, each with the number of the goal that has it. */
+export async function ruleHolds(manager: EntityManager, goal: Task): Promise<Map<string, number>> {
+  const steps: RuleStep[] = await manager.query(
+    `SELECT g.task_number AS number, g.goal_started_at AS "startedAt", g.goal_stage = 'running' AND NOT g.stopped AS running,
+       s.job_rules AS rules, COALESCE(s.held_until > now() AND s.goal_stage <> 'done', false) AS held
+     FROM tasks s JOIN tasks g ON g.id = s.parent_task_id
+     WHERE s.project_id = $1 AND g.id <> $2 AND g.goal_stage <> 'done' AND cardinality(s.job_rules) > 0`,
+    [goal.projectId, goal.id],
+  );
+  const mine = { number: goal.taskNumber, startedAt: goal.goalStartedAt, running: goal.goalStage === 'running' };
+  return takenRules(mine, steps);
 }
 
 /** Fills `jobTitle`, which a run carries when it is sent out. */

@@ -57,6 +57,10 @@ export type Job = {
   touches: string[];
   /** Numbers of the steps it waits for that are not done. */
   waitsFor: string[];
+  /** Ids of the written rules it will change. */
+  rules: string[];
+  /** Only while it waits for a rule another goal is changing. */
+  ruleWait?: { rule: string; goal: string };
   /** Set while an agent run holds the job. */
   runId?: string;
   /** The texts of a step that was a card of its own before. */
@@ -94,9 +98,25 @@ export type Need = {
 
 export type Note = {
   id: string;
-  kind: GoalNote['kind'];
+  kind: Exclude<GoalNote['kind'], 'learned'>;
   agent: string;
   body: Record<string, unknown>;
+  createdAt: string;
+};
+
+/** A fact about the project's written rules, and what the second check said of it. */
+export type Learned = {
+  id: string;
+  op: 'add' | 'change' | 'remove';
+  rule: string | null;
+  page: string | null;
+  code: string | null;
+  before: string | null;
+  text: string;
+  proof: string;
+  state: 'unchecked' | 'checked' | 'refused';
+  why: string | null;
+  by: string;
   createdAt: string;
 };
 
@@ -121,6 +141,9 @@ export type Goal = Omit<GoalCard, 'jobs' | 'lines'> & {
   jobs: Job[];
   needs: Need[];
   notes: Note[];
+  /** `owner` is `person`, `lead` or a step's number. */
+  agreement: { text: string; owner: string }[];
+  learned: Learned[];
   rules: Rule[];
   links: GoalLink[];
   old: {
@@ -207,8 +230,18 @@ function cardOf(task: Task, attached?: Attachments): Job['card'] {
   return any ? card : undefined;
 }
 
-export function toJob(task: Task, acronym: string, siblings: Task[] = [], attached?: Attachments, now = new Date()): Job {
+/** `taken` are the rules other goals have now, each with that goal's number. */
+export function toJob(
+  task: Task,
+  acronym: string,
+  siblings: Task[] = [],
+  attached?: Attachments,
+  now = new Date(),
+  taken?: Map<string, number>,
+): Job {
   const card = cardOf(task, attached);
+  const held = !!task.heldByRunId && !!task.heldUntil && task.heldUntil > now;
+  const rule = task.goalStage !== 'done' && !held ? task.jobRules?.find((id) => taken?.has(id)) : undefined;
   return {
     id: task.id,
     displayId: formatTaskDisplayId(acronym, task.taskNumber),
@@ -220,8 +253,28 @@ export function toJob(task: Task, acronym: string, siblings: Task[] = [], attach
     waitsFor: siblings
       .filter((other) => other.goalStage !== 'done' && task.afterIds?.includes(other.id))
       .map((other) => formatTaskDisplayId(acronym, other.taskNumber)),
-    ...(task.heldByRunId && task.heldUntil && task.heldUntil > now && { runId: task.heldByRunId }),
+    rules: task.jobRules ?? [],
+    ...(rule && { ruleWait: { rule, goal: formatTaskDisplayId(acronym, taken!.get(rule)!) } }),
+    ...(held && { runId: task.heldByRunId! }),
     ...(card && { card }),
+  };
+}
+
+function toLearned(note: GoalNote): Learned {
+  const body = note.body as Partial<Learned>;
+  return {
+    id: note.id,
+    op: body.op!,
+    rule: body.rule ?? null,
+    page: body.page ?? null,
+    code: body.code ?? null,
+    before: body.before ?? null,
+    text: body.text!,
+    proof: body.proof!,
+    state: body.state!,
+    why: body.why ?? null,
+    by: note.agent ?? '',
+    createdAt: note.createdAt.toISOString(),
   };
 }
 
@@ -233,6 +286,7 @@ export function toGoal(
     rules: SystemRule[];
     links: GoalLink[];
     attached?: Attachments;
+    taken?: Map<string, number>;
     hasComments: boolean;
     hasEvidence: boolean;
   },
@@ -244,7 +298,7 @@ export function toGoal(
     limits: task.goalLimits,
     agents: task.goalAgents ?? null,
     lines: context.lines.map(({ id, position, text, done, proof, source }) => ({ id, position, text, done, proof, source })),
-    jobs: context.jobs.map((job) => toJob(job, context.acronym, context.jobs, context.attached)),
+    jobs: context.jobs.map((job) => toJob(job, context.acronym, context.jobs, context.attached, undefined, context.taken)),
     needs: context.needs.map((need) => ({
       id: need.id,
       kind: need.kind,
@@ -256,13 +310,20 @@ export function toGoal(
       createdAt: need.createdAt.toISOString(),
       answeredAt: need.answeredAt?.toISOString() ?? null,
     })),
-    notes: context.notes.map((note) => ({
+    notes: context.notes.flatMap((note) => note.kind === 'learned' ? [] : [{
       id: note.id,
       kind: note.kind,
       agent: note.agent ?? '',
       body: note.body,
       createdAt: note.createdAt.toISOString(),
-    })),
+    }]),
+    agreement: (task.goalAgreement ?? []).map(({ text, owner }) => {
+      if (owner === 'person' || owner === 'lead') return { text, owner };
+      const step = context.jobs.find((job) => job.id === owner);
+      // A step that was deleted leaves its points to the lead.
+      return { text, owner: step ? formatTaskDisplayId(context.acronym, step.taskNumber) : 'lead' };
+    }),
+    learned: context.notes.filter((note) => note.kind === 'learned').map(toLearned),
     rules: context.rules.map((rule) => ({
       id: rule.id,
       projectId: rule.projectId,

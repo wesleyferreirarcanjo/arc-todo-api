@@ -76,7 +76,7 @@ export class NeedsService {
    */
   async askApproval(manager: EntityManager, goal: Task, agent: string): Promise<Asked | null> {
     const [note] = await manager.query(
-      `SELECT body->>'code' AS code FROM goal_notes WHERE task_id=$1 AND body->>'code' <> ''
+      `SELECT body->>'code' AS code FROM goal_notes WHERE task_id=$1 AND kind <> 'learned' AND body->>'code' <> ''
        ORDER BY created_at DESC LIMIT 1`,
       [goal.id],
     );
