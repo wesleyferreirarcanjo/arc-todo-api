@@ -79,6 +79,27 @@ withCluster(async (options) => {
     });
     assert.deepEqual((await call('GET', `${base}/${made.id}`)).links.map((l) => l.ref_id), [wireframe.id]);
 
+    // Question pages name their idea, and an answer given there reaches it.
+    const pages = `/organizations/${org.id}/projects/${project.id}/discussions`;
+    const question = { id: 'q', kind: 'choice', question: 'Where?', options: [{ id: 'a', label: 'Menu' }] };
+    const asked = await call('POST', pages, { ...ai, body: { title: 'Where', blocks: [question], idea_ids: [made.id] } });
+    assert.deepEqual(asked.idea_ids, [made.id]);
+    const events = [];
+    const listening = bus.events$.subscribe((event) => events.push(event));
+    await call('PATCH', `${pages}/${asked.id}/answers`, { body: { q: { value: 'a' } } });
+    assert.deepEqual(events, [{ type: 'idea', projectId: project.id, ideaId: made.id }]);
+    const off = await call('PUT', `${pages}/${asked.id}`, { ...ai, body: { base_revision: 1, idea_ids: [other.id] } });
+    assert.deepEqual(off.idea_ids, [other.id]);
+    await call('PUT', `${pages}/${asked.id}`, { ...ai, body: { base_revision: 2, idea_ids: [] } });
+
+    const own = (await call('GET', `${base}/${made.id}`)).page.id;
+    await call('PUT', `${pages}/${own}`, { ...ai, body: { base_revision: 1, blocks: [question] } });
+    events.length = 0;
+    await call('PATCH', `${pages}/${own}/answers`, { body: { q: { value: 'a' } } });
+    assert.deepEqual(events.map((e) => e.ideaId), [made.id]);
+    assert.deepEqual((await call('GET', `/ideas/${made.id}`)).page.summary.answers.map((a) => a.answer), ['Menu']);
+    listening.unsubscribe();
+
     // Only a person ends an idea.
     for (const [method, path] of [['POST', '/goal'], ['DELETE', ''], ['POST', '/restore']]) {
       assert.equal(await call(method, `${base}/${made.id}${path}`, { ...ai, ok: false }), 403);

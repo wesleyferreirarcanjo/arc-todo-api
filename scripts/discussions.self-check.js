@@ -6,6 +6,7 @@ const { withCluster } = require('./pg-cluster');
 const { DiscussionsService } = require('../dist/discussions/discussions.service');
 const { Discussions1790902149000 } = require('../dist/migrations/1790902149000-Discussions');
 const { DiscussionPages1790902157000 } = require('../dist/migrations/1790902157000-DiscussionPages');
+const { Ideas1790902171000 } = require('../dist/migrations/1790902171000-Ideas');
 const { ProjectSystem } = require('../dist/goals/project-system.entity');
 const { entities } = require('../dist/database/database.config');
 
@@ -33,6 +34,8 @@ withCluster(async (options) => {
     await db.query('INSERT INTO users VALUES ($1)', [user]);
     await new Discussions1790902149000().up(runner);
     await new DiscussionPages1790902157000().up(runner);
+    // A page reads which ideas it belongs to.
+    await new Ideas1790902171000().up(runner);
     const system = await db.getRepository(ProjectSystem).save({ projectId, name: 'Calendar' });
 
     const goal = uuid();
@@ -115,6 +118,7 @@ withCluster(async (options) => {
     assert.ok(last.copy_text.includes(`read it again: Plan (${made.id})`));
     assert.equal(last.answers.a, undefined);
     await assert.rejects(service.create(user, org, projectId, { title: 'x', blocks, follows: uuid() }), code('ERR-ARC-DISC-01'));
+    await new Ideas1790902171000().down(runner);
     await new DiscussionPages1790902157000().down(runner);
     await new Discussions1790902149000().down(runner);
     console.log('discussions self-check ok');

@@ -11,6 +11,8 @@ const { Ideas1790902171000 } = require('../dist/migrations/1790902171000-Ideas')
 const { DesignOrganization1790900900000 } = require('../dist/migrations/1790900900000-DesignOrganization');
 const { CreateIdeaDto, UpdateIdeaDto, IdeaTurnDto, TalkTextDto } = require('../dist/ideas/dto/idea.dto');
 const { IdeasService } = require('../dist/ideas/ideas.service');
+const { DiscussionsService } = require('../dist/discussions/discussions.service');
+const { CreateDiscussionDto, UpdateDiscussionDto } = require('../dist/discussions/dto/discussion.dto');
 const { GoalsEventsService } = require('../dist/goals/goals-events.service');
 const { GoalJobsService } = require('../dist/goals/goal-jobs.service');
 const { GoalsService } = require('../dist/goals/goals.service');
@@ -330,6 +332,111 @@ withCluster(async (options) => {
     assert.equal(await refused(TalkTextDto, { tool: 'codex', theme: 'a\nb' }), 0);
     assert.equal(await refused(TalkTextDto, { tool: 'codex', theme: 'x'.repeat(1001) }), 1);
     assert.equal(await refused(TalkTextDto, { tool: 'vim' }), 1);
+
+    // The drawing of a card: every drawing that can be the visible one, and every question that decides it.
+    const ask = (id, when) => ({ id, kind: 'choice', question: `${id}?`, options: [{ id: 'y', label: 'Y' }], ...(when && { when }) });
+    const drawn2 = (id, when) => ({ id, kind: 'sketch', html: '<p>x</p>', ...(when && { when }) });
+    const chain = [ask('q1'), ask('q2', { q1: ['y'] }), ask('free'), drawn2('s1', { q2: ['y'] }), drawn2('s2'), drawn2('s3')];
+    const chained = await service.create(ai, ...scope, { title: 'Chain', blocks: chain });
+    assert.deepEqual(chained.page.blocks.length, 6);
+    const chainCard = async () => (await service.findAll(user.id, ...scope)).items.find((i) => i.id === chained.id);
+    assert.deepEqual((await chainCard()).page.blocks.map((b) => b.id), ['q1', 'q2', 's1', 's2']);
+    // A hidden question is not counted.
+    assert.equal((await chainCard()).counts.questions, 2);
+
+    // Question pages name their ideas.
+    const pages = new DiscussionsService(db, projects, access, events);
+    const told = [];
+    events.events$.subscribe((event) => event.type === 'idea' && told.push(event.ideaId));
+    const heard = () => told.splice(0).sort();
+    const sorted = (...list) => list.map((i) => i.id).sort();
+
+    await pages.answer(user.id, ...scope, chained.page.id, { q1: { value: 'y' } });
+    assert.deepEqual(heard(), [chained.id]);
+    assert.equal((await chainCard()).counts.questions, 2);
+    assert.deepEqual((await service.findById(user.id, chained.id)).page.summary.answers.map((a) => a.answer), ['Y']);
+    assert.deepEqual((await pages.findById(user.id, chained.page.id)).idea_ids, [chained.id]);
+
+    const [a, b, closed] = await Promise.all(['A', 'B', 'Closed'].map((title) => service.create(ai, ...scope, { title })));
+    const page = { title: 'More', blocks: [ask('m')] };
+    const total = await repo('ProjectDiscussion').count();
+    await repo('ProjectIdea').update(closed.id, { state: 'goal' });
+    await assert.rejects(pages.create(user.id, ...scope, { ...page, idea_ids: [a.id, closed.id] }), code(3));
+    for (const id of [elsewhere.id, uuid()]) {
+      await assert.rejects(pages.create(user.id, ...scope, { ...page, idea_ids: [a.id, id] }), code(1));
+    }
+    assert.equal(await repo('ProjectDiscussion').count(), total);
+    assert.equal(await repo('ProjectIdeaLink').countBy({ ideaId: a.id }), 0);
+
+    heard();
+    const asked = await pages.create(user.id, ...scope, { ...page, idea_ids: [a.id, b.id.toUpperCase(), a.id] });
+    assert.deepEqual([asked.idea_ids, heard()], [sorted(a, b), sorted(a, b)]);
+    assert.deepEqual((await service.findById(user.id, a.id)).links.map((l) => l.ref_id), [asked.id]);
+
+    const next = await pages.create(user.id, ...scope, { ...page, follows: asked.id });
+    assert.deepEqual(next.idea_ids, sorted(a, b));
+    assert.deepEqual((await pages.create(user.id, ...scope, { ...page, follows: asked.id, idea_ids: [] })).idea_ids, []);
+    // The next page of an idea's own page belongs to that idea.
+    const after = await pages.create(user.id, ...scope, { ...page, follows: a.page.id });
+    assert.deepEqual([after.idea_ids, (await service.findById(user.id, a.id)).links.length], [[a.id], 3]);
+
+    // Left out changes nothing; a closed idea stays linked, can be taken off and cannot come back.
+    await repo('ProjectIdea').update(b.id, { state: 'goal' });
+    let revision = asked.revision;
+    const save = async (body) => {
+      const saved = await pages.update(user.id, ...scope, asked.id, { base_revision: revision, ...body });
+      revision = saved.revision;
+      return saved;
+    };
+    heard();
+    assert.deepEqual((await save({ title: 'Renamed' })).idea_ids, sorted(a, b));
+    assert.deepEqual(heard(), sorted(a, b));
+    assert.deepEqual((await save({ idea_ids: [a.id, b.id] })).idea_ids, sorted(a, b));
+    heard();
+    assert.deepEqual((await save({ idea_ids: [a.id] })).idea_ids, [a.id]);
+    assert.deepEqual(heard(), sorted(a, b), 'the idea taken off is told too');
+    await assert.rejects(save({ idea_ids: [a.id, b.id] }), code(3));
+    await assert.rejects(save({ idea_ids: [elsewhere.id] }), code(1));
+    await assert.rejects(pages.update(user.id, ...scope, asked.id, { base_revision: 1, idea_ids: [] }),
+      (error) => error.getResponse().code === 'ERR-ARC-DISC-02');
+    assert.deepEqual((await pages.findById(user.id, asked.id)).idea_ids, [a.id]);
+
+    // A deleted idea is not shown, and its link waits for a restore.
+    await service.remove(person, ...scope, a.id);
+    assert.deepEqual((await save({ idea_ids: [] })).idea_ids, []);
+    await service.restore(person, ...scope, a.id);
+    assert.deepEqual((await pages.findById(user.id, asked.id)).idea_ids, [a.id]);
+
+    // An idea's own page is never linked to it.
+    const own = await pages.update(user.id, ...scope, chained.page.id, { base_revision: 1, idea_ids: [chained.id] });
+    assert.deepEqual(own.idea_ids, [chained.id]);
+    assert.equal(await repo('ProjectIdeaLink').countBy({ ideaId: chained.id }), 0);
+
+    // An ordinary page says nothing.
+    heard();
+    const ordinary = await pages.create(user.id, ...scope, page);
+    await pages.answer(user.id, ...scope, ordinary.id, { m: { value: 'y' } });
+    await pages.update(user.id, ...scope, ordinary.id, { base_revision: 1, title: 'Still ordinary' });
+    assert.deepEqual([ordinary.idea_ids, heard()], [[], []]);
+
+    // The idea and its page saved at the same moments do not block each other.
+    const fresh = await service.create(ai, ...scope, { title: 'Race', blocks: [ask('r')] });
+    for (let i = 0; i < 5; i++) {
+      const now = await service.findById(user.id, fresh.id);
+      const results = await Promise.allSettled([
+        service.update(ai, ...scope, fresh.id, { base_revision: now.revision, blocks: [ask('r')] }),
+        pages.update(user.id, ...scope, fresh.page.id, { base_revision: now.page.revision, idea_ids: [a.id, fresh.id] }),
+        pages.answer(user.id, ...scope, fresh.page.id, { r: { value: 'y' } }),
+      ]);
+      for (const { reason } of results) assert.ok(!reason || reason.getResponse().code === 'ERR-ARC-DISC-02', reason);
+    }
+
+    for (const Dto of [CreateDiscussionDto, UpdateDiscussionDto]) {
+      const body = Dto === CreateDiscussionDto ? page : { base_revision: 1 };
+      assert.equal(await refused(Dto, { ...body, idea_ids: [a.id] }), 0);
+      assert.equal(await refused(Dto, { ...body, idea_ids: ['x'] }), 1);
+      assert.equal(await refused(Dto, { ...body, idea_ids: Array(21).fill(a.id) }), 1);
+    }
 
     await db.query('DELETE FROM projects WHERE id=$1', [project.id]);
     assert.equal(await repo('ProjectIdea').countBy({ projectId: project.id }), 0);

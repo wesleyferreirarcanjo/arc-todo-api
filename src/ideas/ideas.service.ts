@@ -81,13 +81,23 @@ const whenIds = (value: unknown): string[] =>
     ? Object.entries(value).flatMap(([key, child]) => (key === 'when' ? Object.keys(child as object) : whenIds(child)))
     : [];
 
-/** The drawing, the questions it follows and the questions whose options have a picture. */
+/**
+ * The drawings that can be the one shown (the first visible one, so up to the first without `when`),
+ * the questions whose options have a picture, and every question that decides whether those show.
+ */
 function cardBlocks(blocks: Block[]): Block[] {
-  const drawing = blocks.find((b) => DRAWINGS.includes(b.kind));
-  const followed = new Set(whenIds(drawing));
-  return blocks.filter(
-    (b) => b === drawing || followed.has(b.id) || b.options?.some((o) => o.html || o.design_page_id),
-  );
+  const drawings = blocks.filter((b) => DRAWINGS.includes(b.kind));
+  const always = drawings.findIndex((b) => !b.when);
+  const needed = new Set([
+    ...(always < 0 ? drawings : drawings.slice(0, always + 1)),
+    ...blocks.filter((b) => b.options?.some((o) => o.html || o.design_page_id)),
+  ]);
+  const byId = new Map(blocks.map((b) => [b.id, b]));
+  // A Set also walks what is added on the way, so questions of questions come too.
+  for (const block of needed) {
+    for (const id of whenIds(block)) if (byId.has(id)) needed.add(byId.get(id)!);
+  }
+  return blocks.filter((b) => needed.has(b));
 }
 
 @Injectable()
