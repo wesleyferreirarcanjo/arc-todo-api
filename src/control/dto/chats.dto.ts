@@ -11,6 +11,7 @@ import {
   MaxLength,
   Min,
   ValidateBy,
+  ValidateIf,
 } from 'class-validator';
 
 /** Of one message of the owner, in UTF-8 (`MAX_TEXT_BYTES` of the PC). */
@@ -28,10 +29,11 @@ export class OpenChatDto {
   @IsUUID()
   chatId: string;
 
-  /** The acronym of a project; the PC decides whether it is allowed there. */
+  /** The acronym of a project; the PC decides whether it is allowed there. None: a chat without one. */
+  @ValidateIf((_, value) => value !== undefined)
   @IsString()
   @Matches(/^[A-Za-z0-9]{1,8}$/)
-  project: string;
+  project?: string;
 
   @IsIn(['claude', 'codex'])
   ai: 'claude' | 'codex';

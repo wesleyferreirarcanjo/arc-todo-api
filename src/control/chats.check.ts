@@ -349,6 +349,10 @@ async function main(): Promise<void> {
     { op: 'stop', chatId: CHAT },
     { op: 'events', chatId: CHAT, after: 0 },
   ]);
+  // Without a project the PC is not told one.
+  const withoutProject = { chatId: CHAT, ai: 'claude' };
+  assert.equal((await call('POST', chats, withoutProject)).status, 201);
+  assert.deepEqual(relay.asked.at(-1), { op: 'open', ...withoutProject });
   // An answer and a mode reach the PC as agreed, from a person only.
   assert.equal((await call('POST', `${chats}/${CHAT}/answer`, answer)).status, 201);
   assert.deepEqual(relay.asked.at(-1), { op: 'answer', chatId: CHAT, ...answer });
@@ -381,6 +385,8 @@ async function main(): Promise<void> {
     ['POST', chats, { ...open, folder: 'C:\\' }],
     ['POST', chats, { ...open, ai: 'other' }],
     ['POST', chats, { ...open, project: 'a b' }],
+    ['POST', chats, { ...open, project: '' }],
+    ['POST', chats, { ...open, project: null }],
     ['POST', chats, { ...open, chatId: 'one' }],
     ['POST', `${chats}/one/messages`, message],
     ['POST', `${chats}/${CHAT}/messages`, { ...message, messageId: WORD }],

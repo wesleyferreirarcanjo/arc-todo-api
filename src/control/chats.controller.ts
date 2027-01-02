@@ -48,7 +48,7 @@ export class ChatsController {
   @Post()
   open(@Param('id', ParseUUIDPipe) id: string, @Req() req: AuthRequest, @Body() dto: OpenChatDto) {
     const { chatId, project, ai } = dto;
-    return this.chats.ask(id, req.user.id, { op: 'open', chatId, project, ai });
+    return this.chats.ask(id, req.user.id, { op: 'open', chatId, ...(project && { project }), ai });
   }
 
   @Get('stream')
