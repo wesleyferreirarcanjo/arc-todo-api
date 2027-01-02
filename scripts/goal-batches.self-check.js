@@ -109,6 +109,7 @@ withCluster(async (options) => {
     assert.equal(won.agents, 62);
     assert.equal((await batches.findOne(user.id, ...scope, made.id)).agents, 62);
     assert.deepEqual(won.agentModels.claude_code, { model: 'sonnet', effort: 'medium' });
+    assert.deepEqual(won.agentModels.claude_code_lead, { model: 'opus', effort: 'medium' });
     assert.ok(made.text.includes('Run as many helpers side by side as the steps allow.'));
     assert.deepEqual(won.now, [[first.displayId], [upload.displayId]]);
     assert.deepEqual(won.later, [{ goal: after.displayId, waitsFor: [first.displayId] }]);
