@@ -15,6 +15,7 @@ import {
   desktopCallbackUrl,
   inspectCode,
   inspectRefresh,
+  liveCallbackUrl,
   pkceMatches,
   sha256Hex,
 } from './desktop-auth.util';
@@ -119,6 +120,13 @@ export class AuthService {
 
   async authorizeDesktop(userId: string, dto: DesktopAuthorizeDto) {
     const code = randomBytes(32).toString('base64url');
+    const callbackUrl =
+      dto.target === 'live'
+        ? liveCallbackUrl(this.configService.get<string>('ARC_HUB_URL'), code, dto.state)
+        : desktopCallbackUrl(code, dto.state);
+    if (!callbackUrl) {
+      throw appError('AUTH_LIVE_HUB_NOT_CONFIGURED');
+    }
     const now = Date.now();
     const row = this.desktopSessions.create({
       userId,
@@ -133,7 +141,7 @@ export class AuthService {
       revokedAt: null,
     });
     await this.desktopSessions.save(row);
-    return { callbackUrl: desktopCallbackUrl(code, dto.state) };
+    return { callbackUrl };
   }
 
   async exchangeDesktopCode(dto: DesktopTokenDto) {
