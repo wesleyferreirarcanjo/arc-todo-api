@@ -1,9 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
-import { DataSource, In } from 'typeorm';
+import { DataSource, EntityManager, In } from 'typeorm';
 import { formatTaskDisplayId } from '../common/utils/acronym.util';
 import { appError } from '../errors/app-errors';
+import { GoalsEventsService } from '../goals/goals-events.service';
 import { ProjectSystem } from '../goals/project-system.entity';
+import { ProjectIdeaLink } from '../ideas/idea.entity';
+import { linkIdea } from '../ideas/idea-link';
 import { Project } from '../projects/project.entity';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { ProjectsService } from '../projects/projects.service';
@@ -28,6 +31,7 @@ export class DiscussionsService {
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly projectsService: ProjectsService,
     private readonly projectAccessService: ProjectAccessService,
+    private readonly events?: GoalsEventsService,
   ) {}
 
   private get repository() {
@@ -76,21 +80,34 @@ export class DiscussionsService {
       ? await this.repository.findOne({ where: { id: dto.follows, projectId }, select: ['id', 'threadId', 'taskIds', 'systemId'] })
       : null;
     if (dto.follows && !before) throw appError('DISC_NOT_FOUND');
-    const row = await this.repository.save(
-      this.repository.create({
-        projectId,
-        title,
-        blocks: blocks as ProjectDiscussion['blocks'],
-        threadId: before && (before.threadId ?? before.id),
-        taskIds: dto.goal_ids ? await this.goals(projectId, dto.goal_ids) : (before?.taskIds ?? []),
-        systemId: dto.system ? await this.system(projectId, dto.system) : (before?.systemId ?? null),
-        revision: 1,
-        answers: {},
-        state: 'open',
-        createdById: userId,
-      }),
-    );
-    return this.view(row, orgId, project);
+    const taskIds = dto.goal_ids ? await this.goals(projectId, dto.goal_ids) : (before?.taskIds ?? []);
+    const systemId = dto.system ? await this.system(projectId, dto.system) : (before?.systemId ?? null);
+    const row = await this.dataSource.transaction(async (manager) => {
+      const made = await manager.save(
+        manager.create(ProjectDiscussion, {
+          projectId,
+          title,
+          blocks: blocks as ProjectDiscussion['blocks'],
+          threadId: before && (before.threadId ?? before.id),
+          taskIds,
+          systemId,
+          revision: 1,
+          answers: {},
+          state: 'open',
+          createdById: userId,
+        }),
+      );
+      if (dto.idea_ids) {
+        await this.relink(manager, userId, orgId, made, dto.idea_ids);
+      } else if (before) {
+        // As they are, whatever became of the ideas since.
+        for (const { id } of await this.ideasOf(manager, projectId, before.id)) {
+          await manager.insert(ProjectIdeaLink, { ideaId: id, kind: 'discussion', refId: made.id });
+        }
+      }
+      return made;
+    });
+    return this.told(await this.view(row, orgId, project));
   }
 
   /** A new revision keeps the answers; a stale base changes nothing. */
@@ -101,50 +118,105 @@ export class DiscussionsService {
     if (blocks !== undefined) this.check(() => assertBlocks(blocks));
     const goals = dto.goal_ids === undefined ? undefined : await this.goals(projectId, dto.goal_ids);
     const systemId = dto.system ? await this.system(projectId, dto.system) : undefined;
-    const row = await this.locked(projectId, id, (current) => {
-      if (dto.base_revision !== current.revision) {
-        throw appError(
-          'DISC_STALE_REVISION',
-          `This page changed since your last read and is now at revision ${current.revision}. Read it again and retry.`,
-          { revision: current.revision },
-        );
+    let unlinked: string[] = [];
+    const row = await this.dataSource.transaction(async (manager) => {
+      // Idea rows first, in id order, then the page: the order every writer of an idea keeps.
+      if (dto.idea_ids?.length) {
+        await manager.query('SELECT 1 FROM project_ideas WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE', [dto.idea_ids]);
       }
-      if (blocks !== undefined) {
-        const next = blocks as ProjectDiscussion['blocks'];
-        current.answers = carryAnswers(current.blocks, next, current.answers);
-        current.blocks = next;
-        if (current.state !== 'closed') current.state = stateOf(next, current.answers);
-      }
-      if (title !== undefined) current.title = title;
-      if (goals !== undefined) current.taskIds = goals;
-      if (systemId !== undefined) current.systemId = systemId;
-      current.revision += 1;
+      const saved = await this.locked(manager, projectId, id, (current) => {
+        if (dto.base_revision !== current.revision) {
+          throw appError(
+            'DISC_STALE_REVISION',
+            `This page changed since your last read and is now at revision ${current.revision}. Read it again and retry.`,
+            { revision: current.revision },
+          );
+        }
+        if (blocks !== undefined) {
+          const next = blocks as ProjectDiscussion['blocks'];
+          current.answers = carryAnswers(current.blocks, next, current.answers);
+          current.blocks = next;
+          if (current.state !== 'closed') current.state = stateOf(next, current.answers);
+        }
+        if (title !== undefined) current.title = title;
+        if (goals !== undefined) current.taskIds = goals;
+        if (systemId !== undefined) current.systemId = systemId;
+        current.revision += 1;
+      });
+      if (dto.idea_ids) unlinked = await this.relink(manager, userId, orgId, saved, dto.idea_ids);
+      return saved;
     });
-    return this.view(row, orgId, project);
+    return this.told(await this.view(row, orgId, project), unlinked);
   }
 
   async answer(userId: string, orgId: string, projectId: string, id: string, patch: unknown) {
     const project = await this.projectsService.findOne(userId, orgId, projectId);
-    const row = await this.locked(projectId, id, (current) => {
-      this.check(() => {
-        current.answers = patchAnswers(current.blocks, current.answers, patch, current.revision);
-      });
-      if (current.state !== 'closed') current.state = stateOf(current.blocks, current.answers);
-    });
-    return this.view(row, orgId, project);
+    const row = await this.dataSource.transaction((manager) =>
+      this.locked(manager, projectId, id, (current) => {
+        this.check(() => {
+          const before = current.answers;
+          current.answers = patchAnswers(current.blocks, before, patch, current.revision);
+          for (const id of Object.keys(patch as object)) {
+            const next = current.answers[id];
+            if (next?.value === undefined) continue;
+            const same = JSON.stringify(next.value) === JSON.stringify(before[id]?.value);
+            next.at = same ? before[id].at : new Date().toISOString();
+          }
+        });
+        if (current.state !== 'closed') current.state = stateOf(current.blocks, current.answers);
+      }),
+    );
+    return this.told(await this.view(row, orgId, project));
   }
 
   /** Row lock, so a new revision and a saved answer never overwrite each other. */
-  private locked(projectId: string, id: string, change: (row: ProjectDiscussion) => void) {
-    return this.dataSource.transaction(async (manager) => {
-      const row = await manager.findOne(ProjectDiscussion, {
-        where: { id, projectId },
-        lock: { mode: 'pessimistic_write' },
-      });
-      if (!row) throw appError('DISC_NOT_FOUND');
-      change(row);
-      return manager.save(row);
+  private async locked(
+    manager: EntityManager,
+    projectId: string,
+    id: string,
+    change: (row: ProjectDiscussion) => void,
+  ) {
+    const row = await manager.findOne(ProjectDiscussion, {
+      where: { id, projectId },
+      lock: { mode: 'pessimistic_write' },
     });
+    if (!row) throw appError('DISC_NOT_FOUND');
+    change(row);
+    return manager.save(row);
+  }
+
+  /** The ideas a page belongs to: the one that owns it and those linked to it. */
+  private ideasOf(manager: EntityManager, projectId: string, pageId: string): Promise<{ id: string; state: string }[]> {
+    return manager.query(
+      `SELECT i.id, i.state FROM project_ideas i WHERE i.project_id=$1 AND (i.discussion_id::text=$2 OR EXISTS (
+         SELECT 1 FROM project_idea_links l WHERE l.idea_id=i.id AND l.kind='discussion' AND l.ref_id=$2)) ORDER BY i.id`,
+      [projectId, pageId],
+    );
+  }
+
+  /**
+   * Makes `ideaIds` the ideas linked to the page and returns those taken off.
+   * A new one must be open. The page's own idea is never linked, and the link of a deleted idea, which no reader sees, stays.
+   */
+  private async relink(manager: EntityManager, userId: string, orgId: string, page: ProjectDiscussion, ideaIds: string[]) {
+    const { id: refId, projectId } = page;
+    const wanted = new Set(ideaIds.map((id) => id.toLowerCase()));
+    const current = await this.ideasOf(manager, projectId, refId);
+    const removed = current.filter((i) => i.state !== 'deleted' && !wanted.has(i.id)).map((i) => i.id);
+    if (removed.length) {
+      await manager.delete(ProjectIdeaLink, { kind: 'discussion', refId, ideaId: In(removed) });
+    }
+    for (const { id } of current) wanted.delete(id);
+    for (const ideaId of [...wanted].sort()) {
+      await linkIdea(manager, userId, { ideaId, kind: 'discussion', refId }, { orgId, projectId });
+    }
+    return removed;
+  }
+
+  /** After the commit: the open pages of these ideas read them again. */
+  private told<T extends { project_id: string; idea_ids: string[] }>(view: T, also: string[] = []): T {
+    for (const id of new Set([...view.idea_ids, ...also])) this.events?.idea(view.project_id, id);
+    return view;
   }
 
   private check(run: () => void) {
@@ -202,7 +274,7 @@ export class DiscussionsService {
   }
 
   private async view(row: ProjectDiscussion, orgId: string, project: Project) {
-    const [goals, system, pages] = await Promise.all([
+    const [goals, system, pages, ideas] = await Promise.all([
       row.taskIds.length
         ? this.dataSource.getRepository(Task).find({
             where: { id: In(row.taskIds), projectId: row.projectId },
@@ -214,6 +286,7 @@ export class DiscussionsService {
         ? this.dataSource.getRepository(ProjectSystem).findOneBy({ id: row.systemId, projectId: row.projectId })
         : null,
       this.pages(row),
+      this.ideasOf(this.dataSource.manager, row.projectId, row.id),
     ]);
     const source = {
       id: row.id,
@@ -229,6 +302,7 @@ export class DiscussionsService {
       project_id: row.projectId,
       system_id: row.systemId,
       task_ids: row.taskIds,
+      idea_ids: ideas.filter((i) => i.state !== 'deleted').map((i) => i.id),
       title: row.title,
       blocks: row.blocks,
       revision: row.revision,

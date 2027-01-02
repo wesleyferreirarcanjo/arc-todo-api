@@ -2,6 +2,8 @@ import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { appError } from '../errors/app-errors';
+import { GoalsEventsService } from '../goals/goals-events.service';
+import { linkIdea } from '../ideas/idea-link';
 import { ProjectsService } from '../projects/projects.service';
 import {
   DEFAULT_WIREFRAME_HTML,
@@ -45,6 +47,7 @@ export class WireframesService {
     @InjectRepository(ProjectWireframe)
     private readonly wireframeRepository: Repository<ProjectWireframe>,
     private readonly projectsService: ProjectsService,
+    private readonly events?: GoalsEventsService,
   ) {}
 
   private requireTitle(title: string): string {
@@ -96,7 +99,15 @@ export class WireframesService {
       createdById: userId,
     });
 
-    return this.wireframeRepository.save(wireframe);
+    const ideaId = dto.idea_id;
+    if (!ideaId) return this.wireframeRepository.save(wireframe);
+    const saved = await this.wireframeRepository.manager.transaction(async (manager) => {
+      const made = await manager.save(wireframe);
+      await linkIdea(manager, userId, { ideaId, kind: 'wireframe', refId: made.id }, { orgId, projectId });
+      return made;
+    });
+    this.events?.idea(projectId, ideaId);
+    return saved;
   }
 
   async findOne(

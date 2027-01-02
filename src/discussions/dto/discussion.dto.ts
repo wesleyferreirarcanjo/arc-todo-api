@@ -16,7 +16,9 @@ export class CreateDiscussionDto {
   @IsOptional() @IsArray() @ArrayMaxSize(100) @IsString({ each: true }) goal_ids?: string[];
   /** System id or name. */
   @IsOptional() @IsString() @MaxLength(200) system?: string;
-  /** Any page of a discussion: the new one becomes its next page. Goals and system come along unless given. */
+  /** Ideas of the project this page asks about. */
+  @IsOptional() @IsArray() @ArrayMaxSize(20) @IsUUID(undefined, { each: true }) idea_ids?: string[];
+  /** Any page of a discussion: the new one becomes its next page. Goals, system and ideas come along unless given. */
   @IsOptional() @IsUUID() follows?: string;
 }
 
@@ -26,4 +28,6 @@ export class UpdateDiscussionDto {
   @IsOptional() @IsArray() blocks?: unknown[];
   @IsOptional() @IsArray() @ArrayMaxSize(100) @IsString({ each: true }) goal_ids?: string[];
   @IsOptional() @IsString() @MaxLength(200) system?: string;
+  /** Replaces the ideas linked to this page. */
+  @IsOptional() @IsArray() @ArrayMaxSize(20) @IsUUID(undefined, { each: true }) idea_ids?: string[];
 }
