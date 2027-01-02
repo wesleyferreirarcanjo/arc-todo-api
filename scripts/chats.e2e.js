@@ -370,10 +370,10 @@ net.Socket.prototype.connect = function (...args) {
           }),
         );
 
-        set.call = async (method, route, body, who = 'owner') => {
+        set.call = async (method, route, body, who = 'owner', headers = { Origin: process.env.CORS_ORIGIN ?? 'http://localhost:5173' }) => {
           const response = await fetch(`${apiUrl}${route}`, {
             method,
-            headers: { ...(who ? set.auth[who] : {}), 'Content-Type': 'application/json' },
+            headers: { ...(who ? set.auth[who] : {}), 'Content-Type': 'application/json', ...headers },
             body: body && JSON.stringify(body),
           });
           return { status: response.status, body: await response.json() };
@@ -424,7 +424,7 @@ net.Socket.prototype.connect = function (...args) {
   }
 }
 
-module.exports = { startSet, Stream, sleep, until, read, uuid };
+module.exports = { startSet, Stream, sleep, until, read, uuid, main };
 
 // ------------------------------------------------------------------------------- proofs
 
@@ -741,7 +741,8 @@ async function proofs(set) {
   });
 }
 
-if (require.main === module) {
+/** Runs `body` on the real programs named in the environment. */
+function main(body) {
   const names = { relayBin: 'ARC_E2E_RELAY', agentBin: 'ARC_E2E_AGENT', fakeJs: 'ARC_E2E_FAKE_ACP' };
   const paths = Object.fromEntries(Object.entries(names).map(([key, name]) => [key, process.env[name]]));
   const missing = Object.entries(names).filter(([key]) => !paths[key] || !fs.existsSync(paths[key])).map(([, name]) => name);
@@ -750,7 +751,7 @@ if (require.main === module) {
     process.exit(2);
   }
   const fakeJs = path.resolve(paths.fakeJs);
-  startSet({ ...paths, adapters: { claude: fakeJs, codex: fakeJs } }, proofs).then(
+  startSet({ ...paths, adapters: { claude: fakeJs, codex: fakeJs } }, body).then(
     () => console.log('chats e2e: all proofs passed'),
     (error) => {
       console.error(error);
@@ -758,3 +759,5 @@ if (require.main === module) {
     },
   );
 }
+
+if (require.main === module) main(proofs);
