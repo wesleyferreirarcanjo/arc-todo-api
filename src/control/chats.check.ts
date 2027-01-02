@@ -385,7 +385,7 @@ async function main(): Promise<void> {
     [{ code: 'toString' }, 'CHAT_REFUSED_BAD_REQUEST'],
     ...[
       'paused', 'too_old', 'bad_request', 'text_too_long', 'project_not_allowed', 'folder_missing',
-      'ai_missing', 'chat_busy', 'read_only', 'no_stop_key', 'not_saved',
+      'ai_missing', 'chat_busy', 'read_only', 'no_stop_key', 'not_saved', 'chat_closed', 'not_taken',
     ].map((code): [{ code: string }, keyof typeof APP_ERRORS] => [
       { code },
       `CHAT_REFUSED_${code.toUpperCase()}` as keyof typeof APP_ERRORS,

@@ -1116,6 +1116,16 @@ export const APP_ERRORS = {
     status: HttpStatus.CONFLICT,
     message: 'The chat could not be saved on this PC, so nothing was started.',
   },
+  CHAT_REFUSED_CHAT_CLOSED: {
+    code: 'ERR-ARC-CTRL-34',
+    status: HttpStatus.CONFLICT,
+    message: 'This chat was closed at the PC. Your message was not sent.',
+  },
+  CHAT_REFUSED_NOT_TAKEN: {
+    code: 'ERR-ARC-CTRL-35',
+    status: HttpStatus.CONFLICT,
+    message: 'The chat at the PC did not take your message. It was not sent.',
+  },
 
   VAL_REQUEST: {
     code: 'ERR-ARC-VAL-01',

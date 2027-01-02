@@ -29,6 +29,8 @@ const REFUSALS: Record<string, AppErrorKey> = {
   read_only: 'CHAT_REFUSED_READ_ONLY',
   no_stop_key: 'CHAT_REFUSED_NO_STOP_KEY',
   not_saved: 'CHAT_REFUSED_NOT_SAVED',
+  chat_closed: 'CHAT_REFUSED_CHAT_CLOSED',
+  not_taken: 'CHAT_REFUSED_NOT_TAKEN',
 };
 
 type RelayAnswer = {
