@@ -326,7 +326,7 @@ withCluster(async (options) => {
     await runs.signal(b.signal, 'working', t + 6);
     assert.equal((await out(b)).stopping, true);
     assert.equal((await report(signed, b, {})).messages[0].kind, 'stop');
-    assert.equal((await out(b)).stopping, false);
+    assert.deepEqual([(await out(b)).stopping, (await out(b)).stopped, (await out(a)).stopped], [false, true, false]);
     await goals.carryOn(user.id, ...scope, signed.id);
     // An ended run stays listed, however old, until another run takes its job.
     await db.query(`UPDATE agent_runs SET last_seen_at = now() - interval '1 hour' WHERE id=$1`, [a.run_id]);

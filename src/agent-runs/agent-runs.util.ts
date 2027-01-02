@@ -1,5 +1,6 @@
 /** Pure agent-run logic shared by the service and its self-check. */
 import { createHash } from 'crypto';
+import { STOPPED_REASON } from '../goals/goal-jobs.util';
 
 export const AGENT_RUN_ACTIVE_MS = 90_000;
 /** An agent may think or edit for minutes between two calls: this long it is still listed, as quiet. */
@@ -33,6 +34,7 @@ export type AgentRunState = {
   jobId?: string | null;
   state?: string | null;
   step?: string | null;
+  reason?: string | null;
   label?: string;
   jobTitle?: string | null;
   signalAt?: Date | null;
@@ -60,6 +62,8 @@ export type AgentRunOut = {
   ended_at: string | null;
   end_kind: 'ended' | 'lost' | null;
   stopping: boolean;
+  /** It heard the person's Stop. Others on the goal may still work. */
+  stopped: boolean;
 };
 
 export type HeartbeatRefs = {
@@ -169,6 +173,7 @@ export function toRunOut(
     ended_at: run.endedAt?.toISOString() ?? null,
     end_kind: run.endKind ?? null,
     stopping: run.messages.some((m) => m.kind === 'stop' && m.delivered_at === null),
+    stopped: run.reason === STOPPED_REASON,
   };
 }
 
