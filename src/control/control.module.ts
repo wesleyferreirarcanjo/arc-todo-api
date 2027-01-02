@@ -7,6 +7,8 @@ import { ControlInternalController } from './control-internal.controller';
 import { ControlInternalGuard } from './control-internal.guard';
 import { ControlSession } from './control-session.entity';
 import { ControlToolCall } from './control-tool-call.entity';
+import { ChatsController } from './chats.controller';
+import { ChatsService } from './chats.service';
 import { ControlController } from './control.controller';
 import { ControlService } from './control.service';
 import { MachineConnectController } from './machine-connect.controller';
@@ -30,10 +32,11 @@ import { TokenUsage } from './token-usage.entity';
   ],
   controllers: [
     ControlController,
+    ChatsController,
     ControlInternalController,
     MachineConnectController,
     MachineGoalsController,
   ],
-  providers: [ControlService, ControlInternalGuard],
+  providers: [ControlService, ChatsService, ControlInternalGuard],
 })
 export class ControlModule {}
