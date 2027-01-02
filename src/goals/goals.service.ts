@@ -3,6 +3,7 @@ import { isUUID } from 'class-validator';
 import { ArrayOverlap, DataSource, EntityManager, In, IsNull, Not, type SelectQueryBuilder } from 'typeorm';
 import { formatTaskDisplayId, parseTaskDisplayId } from '../common/utils/acronym.util';
 import { appError } from '../errors/app-errors';
+import { toAnswer } from '../discussions/discussion-blocks.util';
 import { ProjectDiscussion } from '../discussions/discussion.entity';
 import { publishChange } from '../news/goal-change';
 import { Project } from '../projects/project.entity';
@@ -650,14 +651,29 @@ export class GoalsService {
         .getMany(),
       manager.find(ProjectDiscussion, {
         where: { taskIds: ArrayOverlap(all), state: Not('closed') },
-        select: { id: true, taskIds: true },
+        select: { id: true, taskIds: true, state: true },
         order: { createdAt: 'ASC' },
       }),
       userId ? designsOf(manager, userId, all) : [],
     ]);
     const designOf = groupBy(designs, (design) => goalOf.get(design.goalId)!);
     // Oldest first, so the newest page of a goal is the one that stays.
-    const pageOf = new Map(pages.flatMap((page) => page.taskIds.map((id) => [goalOf.get(id) ?? id, page.id] as const)));
+    const pageOf = new Map(pages.flatMap((page) => page.taskIds.map((id) => [goalOf.get(id) ?? id, page] as const)));
+    // ponytail: reads the blocks of every open page shown; store the count on the page when boards get slow.
+    const open = goals.flatMap((goal) => {
+      const page = goal.goalStage === 'done' ? undefined : pageOf.get(goal.id);
+      return page?.state === 'open' ? [page.id] : [];
+    });
+    const asked = open.length
+      ? await manager.find(ProjectDiscussion, { where: { id: In(open) }, select: { id: true, blocks: true, answers: true } })
+      : [];
+    const left = new Map(asked.map((page) => [page.id, toAnswer(page.blocks, page.answers)]));
+    const discussionOf = (goal: Task): Pick<GoalCard, 'discussionId' | 'toAnswer'> => {
+      const page = pageOf.get(goal.id);
+      if (!page) return {};
+      const count = page.state === 'answered' ? 0 : left.get(page.id);
+      return { discussionId: page.id, ...(count !== undefined && { toAnswer: count }) };
+    };
     const queued = new Set(batches.flatMap((batch) => batch.taskIds));
     const jobsOf = groupBy(jobs, (job) => job.parentTaskId!);
     const linesOf = groupBy(lines, (line) => line.taskId);
@@ -672,7 +688,7 @@ export class GoalsService {
         waitsFor: waits.get(goal.id) ?? [],
       }),
       ...(goal.goalStage === 'ready' && queued.has(goal.id) && { queued: true as const }),
-      ...(pageOf.has(goal.id) && { discussionId: pageOf.get(goal.id) }),
+      ...discussionOf(goal),
       ...(designOf.has(goal.id) && {
         design: { url: designOf.get(goal.id)![0].url, toReview: designOf.get(goal.id)![0].review === 'waiting' },
       }),
