@@ -36,11 +36,14 @@ const MAX_FINDINGS = 50;
 const MAX_POINTS = 20;
 const MAX_SUMMARY = 2000;
 
+/** The name under which an AI writes. A person's write has none. */
+const agentOf = (writer: Writer, agent?: string) => (writer.person ? null : agent || 'AI');
+
 /** Removed by `remove`, replaced by id, added without id. */
-function mergeFindings(current: Finding[], given?: FindingDto[], remove?: string[]): Finding[] {
+function mergeFindings(current: Finding[], given?: FindingDto[], remove?: string[], agent: string | null = null): Finding[] {
   const next = current.filter((f) => !remove?.includes(f.id));
   for (const { id, text, source_label, source_url } of given ?? []) {
-    const finding = { id: id ?? randomUUID(), text, source_label: source_label ?? null, source_url: webAddress(source_url) };
+    const finding = { id: id ?? randomUUID(), text, source_label: source_label ?? null, source_url: webAddress(source_url), agent };
     const at = next.findIndex((f) => f.id === finding.id);
     if (at >= 0) next[at] = finding;
     else if (id) throw appError('IDEA_INVALID', `This idea has no finding "${id}".`);
@@ -140,7 +143,7 @@ export class IdeasService {
         title: dto.title,
         summary: dto.summary ?? '',
         points: { for: dto.points?.for ?? [], against: dto.points?.against ?? [], open: dto.points?.open ?? [] },
-        findings: mergeFindings([], dto.findings?.map(({ id: _, ...finding }) => finding)),
+        findings: mergeFindings([], dto.findings?.map(({ id: _, ...finding }) => finding), [], agentOf(writer, dto.agent)),
         state: 'open',
         revision: 1,
         createdById: writer.id,
@@ -175,7 +178,7 @@ export class IdeasService {
         against: dto.points?.against ?? idea.points.against,
         open: dto.points?.open ?? idea.points.open,
       };
-      idea.findings = mergeFindings(idea.findings, dto.findings, dto.remove_findings);
+      idea.findings = mergeFindings(idea.findings, dto.findings, dto.remove_findings, agentOf(writer, dto.agent));
       Object.assign(idea, this.working(writer, dto.agent));
       idea.revision += 1;
       if (renamed || dto.blocks) await this.writePage(manager, idea, dto.blocks, writer.id);
@@ -296,7 +299,7 @@ export class IdeasService {
     return this.dataSource.transaction(async (manager) => {
       const { acronym } = await this.project(manager, userId, projectId, orgId);
       const idea = dto.idea_id ? await this.idea(manager, { id: dto.idea_id, projectId }) : undefined;
-      return { text: talkText({ project: acronym, tool: dto.tool, theme: dto.theme, idea }) };
+      return { text: talkText({ project: acronym, tool: dto.tool, theme: dto.theme, idea, goOn: dto.go_on }) };
     });
   }
 
@@ -330,7 +333,7 @@ export class IdeasService {
           text: f.text,
           source_label: f.source_label ?? undefined,
           source_url: f.source_url ?? undefined,
-        }))),
+        }))).map((f, at) => ({ ...f, agent: [...findings.values()][at].agent ?? null })),
         state: 'open',
         revision: 1,
         createdById: writer.id,
@@ -352,7 +355,7 @@ export class IdeasService {
   }
 
   private working(writer: Writer, agent?: string) {
-    return writer.person ? {} : { workingAgent: agent || 'AI', workingAt: new Date() };
+    return writer.person ? {} : { workingAgent: agentOf(writer, agent), workingAt: new Date() };
   }
 
   /** The caller holds the idea's row lock, so two turns are counted one after the other. */
@@ -473,12 +476,20 @@ export class IdeasService {
       const pages = new Map(
         (await manager.findBy(ProjectDiscussion, { id: In(ideas.map((i) => i.discussionId)) })).map((p) => [p.id, p]),
       );
+      const waiting = new Set((await manager.query(
+        `SELECT idea_id FROM (SELECT DISTINCT ON (idea_id) idea_id, author_kind FROM project_idea_turns
+         WHERE idea_id=ANY($1::uuid[]) ORDER BY idea_id, created_at DESC) last WHERE author_kind='person'`,
+        [ideas.map((i) => i.id)],
+      )).map((row: { idea_id: string }) => row.idea_id));
       const byId = new Map(projects.map((p) => [p.id, p]));
-      return { items: ideas.map((idea) => this.card(byId.get(idea.projectId)!, idea, pages.get(idea.discussionId)!)) };
+      return {
+        items: ideas.map((idea) => this.card(byId.get(idea.projectId)!, idea, pages.get(idea.discussionId)!, waiting.has(idea.id))),
+      };
     });
   }
 
-  private card(project: ReadableProject, idea: ProjectIdea, page: ProjectDiscussion) {
+  /** `commentWaits`: a person wrote last, so the next AI run has something to answer. */
+  private card(project: ReadableProject, idea: ProjectIdea, page: ProjectDiscussion, commentWaits: boolean) {
     return {
       id: idea.id,
       organization_id: project.organizationId,
@@ -495,6 +506,7 @@ export class IdeasService {
         sources: idea.findings.filter((f) => f.source_url).length,
         questions: summarize(page).open.length,
       },
+      comment_waits: commentWaits,
       page: { id: page.id, blocks: cardBlocks(page.blocks), answers: page.answers },
       working_agent: idea.workingAgent,
       working_at: idea.workingAt,
@@ -508,11 +520,11 @@ export class IdeasService {
     const turns = await manager.find(ProjectIdeaTurn, { where: { ideaId: idea.id }, order: { createdAt: 'ASC' } });
     const originals = await manager.find(ProjectIdea, { where: { combinedIntoId: idea.id }, order: { createdAt: 'ASC' } });
     const goal = idea.goalId ? await manager.findOneBy(Task, { id: idea.goalId }) : null;
-    const card = this.card(project, idea, page);
+    const card = this.card(project, idea, page, turns.at(-1)?.authorKind === 'person');
     return {
       ...card,
       points: idea.points,
-      findings: idea.findings.map((f) => ({ ...f, guess: !f.source_url })),
+      findings: idea.findings.map((f) => ({ ...f, agent: f.agent ?? null, guess: !f.source_url })),
       turns: turns.map((t) => ({
         id: t.id,
         author_kind: t.authorKind,

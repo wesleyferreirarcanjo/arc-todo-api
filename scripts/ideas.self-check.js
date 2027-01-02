@@ -87,6 +87,7 @@ withCluster(async (options) => {
     assert.deepEqual([idea.title, idea.summary, idea.state, idea.revision, idea.working_agent], ['Dark mode', 'At night', 'open', 1, 'claude']);
     assert.deepEqual(idea.points, { for: ['Easy'], against: [], open: [] });
     assert.deepEqual(idea.findings.map((f) => f.guess), [false, true]);
+    assert.deepEqual([idea.comment_waits, ...idea.findings.map((f) => f.agent)], [false, 'claude', 'claude']);
     assert.deepEqual([idea.counts.sources, idea.counts.for, idea.counts.questions], [1, 1, 0]);
     assert.deepEqual([idea.page.blocks, idea.page.revision, idea.page.state], [[], 1, 'open']);
     assert.deepEqual(idea.turns.map((t) => [t.author_kind, t.author_name, t.role]), [['ai', 'claude', 'builds']]);
@@ -126,8 +127,9 @@ withCluster(async (options) => {
     // Findings: replaced by id, added, removed.
     const [first, second] = same.findings;
     idea = await service.update(ai, ...scope, made.id, {
-      base_revision: 3, remove_findings: [second.id], findings: [{ id: first.id, text: 'Seen twice' }, { text: 'New' }],
+      base_revision: 3, remove_findings: [second.id], findings: [{ id: first.id, text: 'Seen twice' }, { text: 'New' }], agent: 'codex',
     });
+    assert.deepEqual(idea.findings.map((f) => f.agent), ['codex', 'codex']);
     assert.deepEqual(idea.findings.map((f) => [f.id === first.id, f.text, f.guess]), [[true, 'Seen twice', true], [false, 'New', true]]);
 
     // The talk: three turns for a side, until a person writes.
@@ -142,8 +144,11 @@ withCluster(async (options) => {
     idea = await say(person, 'doubts');
     assert.deepEqual([idea.revision, idea.turns.at(-1).role, idea.turns.at(-1).author_name], [before.revision, null, 'wes']);
     assert.ok(idea.updated_at > before.updated_at);
+    const waits = async () => (await service.findEverywhere(user.id)).items.find((i) => i.id === made.id).comment_waits;
+    assert.deepEqual([idea.comment_waits, await waits()], [true, true], 'a comment waits for the next AI run');
     assert.equal(idea.working_at.getTime(), before.working_at.getTime(), 'a person is not working on it');
     await say(ai);
+    assert.equal(await waits(), false);
 
     // Someone who cannot open the project finds nothing.
     const out = { ...person, id: stranger.id };

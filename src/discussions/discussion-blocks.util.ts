@@ -63,6 +63,8 @@ export interface Answer {
   comment?: string;
   /** The person does not understand this part. Any block can have it. */
   unclear?: true;
+  /** When `value` was last changed. Older answers have none. */
+  at?: string;
   revision: number;
   stale?: boolean;
   /** The old answer in words, kept when the question changed. */

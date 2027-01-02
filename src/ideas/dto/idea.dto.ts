@@ -3,6 +3,7 @@ import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
+  IsBoolean,
   IsIn,
   IsInt,
   IsNotEmpty,
@@ -82,4 +83,6 @@ export class TalkTextDto {
   @IsString() @IsNotEmpty() @MaxLength(1000) theme?: string;
   /** For a second AI that looks for what is wrong with this idea. */
   @IsOptional() @IsUUID() idea_id?: string;
+  /** With `idea_id`: for the AI that answers what the person wrote and chose on it. */
+  @IsOptional() @IsBoolean() go_on?: boolean;
 }

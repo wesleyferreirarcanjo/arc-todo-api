@@ -79,7 +79,7 @@ withCluster(async (options) => {
     const saved = await service.update(user, org, projectId, made.id, { base_revision: 1, blocks });
     assert.equal(saved.revision, 2);
     assert.equal(saved.state, 'open');
-    assert.deepEqual(saved.answers.a, { value: 'yes', revision: 1 });
+    assert.deepEqual([saved.answers.a.value, saved.answers.a.revision], ['yes', 1]);
     assert.equal(saved.answers.b.stale, true);
     assert.equal(saved.answers.b.value, 'yes');
     assert.deepEqual(saved.summary.stale.map((s) => s.block_id), ['b']);
@@ -113,6 +113,11 @@ withCluster(async (options) => {
     // Going back and changing an answer is told to the AI from every page.
     assert.ok(third.pages.every((p) => !p.changed));
     await service.answer(user, org, projectId, made.id, { a: { value: 'no' } });
+    // The time of a choice: a comment on it does not make it newer.
+    const at = async () => (await service.findById(user, made.id)).answers.a.at;
+    const chosen = await at();
+    await service.answer(user, org, projectId, made.id, { a: { value: 'no', comment: 'sure' } });
+    assert.ok(chosen && (await at()) === chosen);
     const last = await service.findById(user, third.id);
     assert.deepEqual(last.pages.map((p) => !!p.changed), [true, false, false]);
     assert.ok(last.copy_text.includes(`read it again: Plan (${made.id})`));

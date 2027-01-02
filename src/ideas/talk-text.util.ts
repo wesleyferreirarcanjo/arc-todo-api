@@ -1,15 +1,17 @@
-// The text a person pastes to talk about an idea, or to let a second AI look for what is wrong. No database here.
+// The text a person pastes to talk about an idea, to go on with one, or to let a second AI look for what is wrong. No database here.
 import { SKILL, StartTool } from '../goals/start-text.util';
 
 /** Under 4000 characters: the theme holds at most 1000 and a title 200. */
-export function talkText(input: { project: string; tool: StartTool; theme?: string; idea?: { id: string; title: string } }): string {
-  const { project, tool, idea } = input;
+export function talkText(input: { project: string; tool: StartTool; theme?: string; idea?: { id: string; title: string }; goOn?: boolean }): string {
+  const { project, tool, idea, goOn } = input;
   const theme = input.theme?.replace(/\s+/g, ' ').trim();
-  const order = idea ? 'look for what is wrong with an idea' : 'talk about an idea';
+  const order = !idea ? 'talk about an idea' : goOn ? 'go on with an idea' : 'look for what is wrong with an idea';
   const lines = idea
     ? [
       `Call get_idea(idea_id="${idea.id}") first. Idea: ${idea.title.replace(/\s+/g, ' ').trim()}`,
-      'Write what is wrong with save_ideas: turns with role "doubts" and points against, each with its reason. At most three turns, then stop.',
+      goOn
+        ? 'Read what I wrote and chose on it. Answer it with save_ideas in a turn, research what is new, and change the idea to fit.'
+        : 'Write what is wrong with save_ideas: turns with role "doubts" and points against, each with its reason. At most three turns, then stop.',
     ]
     : [
       `Call list_ideas(project="${project}") first. Do not suggest a refused idea again.`,
@@ -40,6 +42,11 @@ if (require.main === module) {
     assert.ok(second[2].startsWith('Write what is wrong with save_ideas'));
     assert.equal(second.at(-1), 'Only a person makes an idea a goal or deletes it.');
     assert.equal(second.length, 4);
+
+    const next = talkText({ project: 'arc', tool, idea, goOn: true }).split('\n');
+    assert.deepEqual(next.slice(0, 2), [`${start[tool]} go on with an idea in Arc Todo project arc`, second[1]]);
+    assert.ok(next[2].startsWith('Read what I wrote'));
+    assert.equal(next.length, 4);
   }
   assert.ok(talkText({ project: 'arc', tool: 'other', theme: 'x'.repeat(1000) }).length < 4000);
   console.log('talk text: ok');

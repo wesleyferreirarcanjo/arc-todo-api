@@ -1,7 +1,7 @@
 import { Column, CreateDateColumn, Entity, PrimaryColumn, PrimaryGeneratedColumn, UpdateDateColumn } from 'typeorm';
 
 export interface Points { for: string[]; against: string[]; open: string[] }
-export interface Finding { id: string; text: string; source_label: string | null; source_url: string | null }
+export interface Finding { id: string; text: string; source_label: string | null; source_url: string | null; agent?: string | null }
 
 /** An idea of a project. Its drawing and questions live on its own discussion page. */
 @Entity('project_ideas')

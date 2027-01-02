@@ -154,7 +154,14 @@ export class DiscussionsService {
     const row = await this.dataSource.transaction((manager) =>
       this.locked(manager, projectId, id, (current) => {
         this.check(() => {
-          current.answers = patchAnswers(current.blocks, current.answers, patch, current.revision);
+          const before = current.answers;
+          current.answers = patchAnswers(current.blocks, before, patch, current.revision);
+          for (const id of Object.keys(patch as object)) {
+            const next = current.answers[id];
+            if (next?.value === undefined) continue;
+            const same = JSON.stringify(next.value) === JSON.stringify(before[id]?.value);
+            next.at = same ? before[id].at : new Date().toISOString();
+          }
         });
         if (current.state !== 'closed') current.state = stateOf(current.blocks, current.answers);
       }),
