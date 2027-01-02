@@ -625,7 +625,7 @@ export function copyText(discussion: DiscussionContent, source: CopySource): str
           lines.push(`  I chose: ${p.label} [${p.option_id}]${p.recommended ? ' (recommended)' : ''}`);
           if (p.means) lines.push(`  It means: ${p.means}`);
         }
-        if (a.picked.length && a.not_chosen?.length) lines.push(`  Not chosen: ${a.not_chosen.join(' | ')}`);
+        if (a.not_chosen?.length) lines.push(`  Not chosen: ${a.not_chosen.join(' | ')}`);
       } else if (a.amount !== undefined) {
         lines.push(`  I chose: ${a.answer}`, ...(a.results ?? []).map((r) => `  ${r}`));
       } else if (a.answer) lines.push(`  ${a.answer}`);
@@ -862,7 +862,7 @@ function demoFollowUps(two: Option[], source: CopySource) {
   const none = patch(all, { tell: { value: [] }, posts: { value: 0 } });
   assert.equal(stateOf(page, none), 'answered');
   const empty = copyText({ title: 'Late', blocks: page, answers: none }, source);
-  assert.ok(empty.includes('- Tell who? [tell]\n  I chose: None of these\n- How many? [posts]\n  I chose: 0 posts a month\n  Monthly cost: 0 R$\n'));
+  assert.ok(empty.includes('- Tell who? [tell]\n  I chose: None of these\n  Not chosen: Me | Team | Boss\n- How many? [posts]\n  I chose: 0 posts a month\n  Monthly cost: 0 R$\n'));
 
   assert.equal(patch({}, { tell: { value: ['gone'] } }).tell.stale, true);
   assert.throws(() => patch({}, { tell: { value: ['me', 'me'] } }), /repeat/);
