@@ -136,6 +136,9 @@ withCluster(async (options) => {
     assert.deepEqual(byName.later, [{ goal: after.displayId, waitsFor: [first.displayId] }]);
     await assert.rejects(batches.start(me, ...scope, { ...who(), goal_ids: [idea.id] }), code('ERR-ARC-BATCH-02'));
     assert.deepEqual(await batches.start(me, ...scope, { ...who(), kind: 'bug' }), { none: 'nothing_ready' });
+    const drawn = await save({ title: 'New look', kind: 'design', stage: 'ready' });
+    assert.deepEqual((await batches.start(me, ...scope, { ...who(), kind: 'design' })).goals.map((goal) => goal.number), [drawn.displayId]);
+    assert.deepEqual(await batches.start(me, ...scope, { ...who(), kind: 'upkeep' }), { none: 'nothing_ready' });
 
     // A goal waiting for its second check gets a text that starts the check.
     await jobs.report(me, ...scope, first.id, {

@@ -21,7 +21,9 @@ import type { GoalStage, Place, Size } from '../goal-stage.util';
 export const STAGES: GoalStage[] = ['backlog', 'discuss', 'ready', 'running', 'done'];
 export const PLACES: Place[] = ['new', 'next', 'later', 'dropped'];
 export const SIZES: Size[] = ['small', 'medium', 'large'];
-export const KINDS = ['goal', 'bug'] as const;
+export const KINDS = ['goal', 'bug', 'module', 'feature', 'improvement', 'design', 'rewrite', 'upkeep'] as const;
+/** `goal` means no kind yet. */
+export type GoalKind = (typeof KINDS)[number];
 
 /** May be left out, but never null. */
 const Given = () => ValidateIf((_, value) => value !== undefined);
@@ -71,7 +73,7 @@ export class SaveGoalDto {
 
   @Given()
   @IsIn(KINDS)
-  kind?: 'goal' | 'bug';
+  kind?: GoalKind;
 
   @IsOptional()
   @IsUUID()
@@ -211,7 +213,7 @@ export class ListGoalsQueryDto {
 
   @Given()
   @IsIn(KINDS)
-  kind?: 'goal' | 'bug';
+  kind?: GoalKind;
 
   @Given()
   @IsString()

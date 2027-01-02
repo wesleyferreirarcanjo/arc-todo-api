@@ -12,6 +12,7 @@ import { Project } from '../projects/project.entity';
 import { User } from '../users/user.entity';
 import { TaskCriticity, TaskStatus } from './task.enums';
 import type { GoalStage, Place, Size } from '../goals/goal-stage.util';
+import type { GoalKind } from '../goals/dto/goal.dto';
 
 @Entity('tasks')
 export class Task {
@@ -98,6 +99,10 @@ export class Task {
 
   @Column({ name: 'goal_size', type: 'text', nullable: true })
   goalSize: Size | null;
+
+  /** Never 'bug': that is `isBug`. */
+  @Column({ name: 'goal_kind', type: 'text', nullable: true })
+  goalKind: Exclude<GoalKind, 'goal' | 'bug'> | null;
 
   @Column({ name: 'goal_position', type: 'double precision', nullable: true })
   goalPosition: number | null;

@@ -8,7 +8,7 @@ const { withCluster } = require('./pg-cluster');
 const { entities } = require('../dist/database/database.config');
 const { SaveAgentModelsDto } = require('../dist/goals/dto/agent-models.dto');
 const { AgentModelsService } = require('../dist/goals/agent-models.service');
-const { SaveGoalsDto, UpdateGoalDto } = require('../dist/goals/dto/goal.dto');
+const { KINDS, ListGoalsQueryDto, SaveGoalsDto, UpdateGoalDto } = require('../dist/goals/dto/goal.dto');
 const { GoalsService } = require('../dist/goals/goals.service');
 const { ProjectAccessService } = require('../dist/projects/project-access.service');
 const { ProjectsService } = require('../dist/projects/projects.service');
@@ -188,6 +188,30 @@ withCluster(async (options) => {
       assert.equal(await refused({ claude_code }), 1, JSON.stringify(claude_code));
     }
     assert.equal((await validate(plainToInstance(SaveGoalsDto, { items: [{ title: 'x', agents: 101 }] }))).length, 1);
+
+    // Every kind is stored, read back and filtered; `goal` means no kind and never wipes one.
+    const kindProject = await repo('Project').save({ organizationId: org.id, name: 'Kinds', acronym: 'knd', nextTaskNumber: 1, goalsSince: new Date() });
+    await repo('ProjectMember').save({ userId: user.id, projectId: kindProject.id });
+    const inKinds = [user.id, org.id, kindProject.id];
+    const made = await goals.save(...inKinds, KINDS.map((kind) => ({ title: kind, kind })));
+    assert.deepEqual(made.map((g) => g.kind), [...KINDS]);
+    for (const g of made) assert.equal((await goals.findOne(...inKinds, g.id)).kind, g.title);
+    const titlesOf = async (kind) => (await goals.list(user.id, { projectId: kindProject.id, kind })).items.map((g) => g.title).sort();
+    for (const kind of KINDS.filter((k) => k !== 'goal')) assert.deepEqual(await titlesOf(kind), [kind]);
+    assert.deepEqual(await titlesOf('goal'), KINDS.filter((k) => k !== 'bug').sort());
+    const become = async (id, kind) => (await goals.save(...inKinds, [{ id, kind }]))[0].kind;
+    const moved = made.find((g) => g.kind === 'feature');
+    assert.equal(await become(moved.id, 'bug'), 'bug');
+    assert.deepEqual([(await row(moved.id)).isBug, (await row(moved.id)).goalKind], [true, null]);
+    assert.equal(await become(moved.id, 'design'), 'design');
+    assert.equal(await become(moved.id, 'goal'), 'design');
+    const kept = await row(moved.id);
+    assert.deepEqual([kept.isBug, kept.goalKind, kept.goalStage, kept.goalSize, kept.goalPlace],
+      [false, 'design', moved.stage, moved.size, moved.place]);
+    for (const dto of [SaveGoalsDto, ListGoalsQueryDto]) {
+      const body = dto === SaveGoalsDto ? { items: [{ title: 'x', kind: 'chore' }] } : { kind: 'chore' };
+      assert.equal((await validate(plainToInstance(dto, body))).length, 1, dto.name);
+    }
 
     // A person outside the project gets the same answer as for tasks.
     const same = await tasks.findAll(stranger.id, org.id, project.id).then(() => null, (e) => e.getResponse().code);

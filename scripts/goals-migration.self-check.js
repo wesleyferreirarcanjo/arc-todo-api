@@ -7,6 +7,7 @@ const { stageAfterStatus } = require('../dist/goals/goal-stage.util');
 const { Goals1790902146000 } = require('../dist/migrations/1790902146000-Goals');
 const { GoalBatches1790902151000 } = require('../dist/migrations/1790902151000-GoalBatches');
 const { GoalModules1790902163000 } = require('../dist/migrations/1790902163000-GoalModules');
+const { GoalKinds1790902172000 } = require('../dist/migrations/1790902172000-GoalKinds');
 const { Task } = require('../dist/tasks/task.entity');
 const { ProjectSystem } = require('../dist/goals/project-system.entity');
 const { GoalLine } = require('../dist/goals/goal-line.entity');
@@ -75,7 +76,7 @@ withCluster(async (options) => {
       assert.equal(row.goal_stage, stageAfterStatus('backlog', old.status), `card ${old.task_number}`);
     }
 
-    const later = [new GoalBatches1790902151000(), new GoalModules1790902163000()];
+    const later = [new GoalBatches1790902151000(), new GoalModules1790902163000(), new GoalKinds1790902172000()];
     for (const step of later) await step.up(runner);
 
     // Every new entity reads and writes what the migration made.
@@ -98,6 +99,11 @@ withCluster(async (options) => {
     const [freed] = await db.query('SELECT system_id, feature_id FROM tasks WHERE id = $1', [task.id]);
     assert.deepEqual(freed, { system_id: null, feature_id: null });
     await assert.rejects(db.query(`UPDATE tasks SET goal_stage = 'blocked'`), /check constraint/);
+    assert.equal(task.goalKind, null); // No backfill.
+    await db.query(`UPDATE tasks SET goal_kind = 'rewrite' WHERE id = $1`, [task.id]);
+    for (const kind of ['bug', 'goal']) {
+      await assert.rejects(db.query('UPDATE tasks SET goal_kind = $1', [kind]), /check constraint/);
+    }
 
     for (const step of [...later].reverse()) await step.down(runner);
     await migration.down(runner);

@@ -12,7 +12,7 @@ import { GoalBatch } from './goal-batch.entity';
 import { GoalLine } from './goal-line.entity';
 import type { GoalCard } from './goal-view.util';
 import { GoalsEventsService } from './goals-events.service';
-import { GoalsService } from './goals.service';
+import { GoalsService, whereKind } from './goals.service';
 import { assertOnGoals } from './on-goals';
 import { runPlan, startText, type StartTool } from './start-text.util';
 
@@ -184,7 +184,7 @@ export class GoalBatchesService {
       .where(`task.projectId = :projectId AND task.parentTaskId IS NULL AND task.archivedInCycleId IS NULL
         AND task.goalStage = 'ready' AND NOT task.stopped`, { projectId: project.id });
     if (system_id) query.andWhere('(task.systemId = :system_id OR task.featureId = :system_id)', { system_id });
-    if (kind) query.andWhere('task.isBug = :bug', { bug: kind === 'bug' });
+    if (kind) whereKind(query, kind);
     const rows = await query.orderBy('task.goalPosition', 'ASC', 'NULLS LAST').addOrderBy('task.taskNumber', 'ASC').getMany();
     const cards = await this.goals.cards(rows, [project]);
     if (system_id || kind) return cards.filter(startable).slice(0, MAX_GOALS);

@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { isUUID } from 'class-validator';
-import { ArrayOverlap, DataSource, EntityManager, In, IsNull, Not } from 'typeorm';
+import { ArrayOverlap, DataSource, EntityManager, In, IsNull, Not, type SelectQueryBuilder } from 'typeorm';
 import { formatTaskDisplayId, parseTaskDisplayId } from '../common/utils/acronym.util';
 import { appError } from '../errors/app-errors';
 import { ProjectDiscussion } from '../discussions/discussion.entity';
@@ -20,7 +20,7 @@ import { TasksService } from '../tasks/tasks.service';
 import { UserActivityAction } from '../user-activity/user-activity-action.enum';
 import { UserActivityService } from '../user-activity/user-activity.service';
 import { agentModelsOf } from './agent-models.service';
-import { CreateSystemDto, ListGoalsQueryDto, SaveGoalDto, UpdateLineDto, UpdateSystemDto } from './dto/goal.dto';
+import { CreateSystemDto, ListGoalsQueryDto, SaveGoalDto, UpdateLineDto, UpdateSystemDto, type GoalKind } from './dto/goal.dto';
 import { GoalBatch } from './goal-batch.entity';
 import { isHeld } from './goal-jobs.util';
 import { GoalLine } from './goal-line.entity';
@@ -43,10 +43,16 @@ export type GoalProjectSummary = {
   name: string;
   acronym: string;
   color: string | null;
-  blocks: { id: string; stage: GoalStage; need: NeedKind | null; kind: 'goal' | 'bug' }[];
+  blocks: { id: string; stage: GoalStage; need: NeedKind | null; kind: GoalKind }[];
   needs: GoalCard[];
   ready: number;
 };
+
+/** Narrows a task query to one kind. `goal` is every goal that is not a bug, with or without a kind. */
+export function whereKind(query: SelectQueryBuilder<Task>, kind: GoalKind): void {
+  query.andWhere('task.isBug = :bug', { bug: kind === 'bug' });
+  if (kind !== 'goal' && kind !== 'bug') query.andWhere('task.goalKind = :kind', { kind });
+}
 
 /** A saved goal whose old status changed, for the side effects after the commit. */
 export type Moved = { task: Task; previous: TaskStatus };
@@ -97,7 +103,7 @@ export class GoalsService {
     if (query.systemId) qb.andWhere('task.systemId = :systemId', { systemId: query.systemId });
     if (query.stage) qb.andWhere('task.goalStage = :stage', { stage: query.stage });
     if (query.place) qb.andWhere('task.goalPlace = :place', { place: query.place });
-    if (query.kind) qb.andWhere('task.isBug = :bug', { bug: query.kind === 'bug' });
+    if (query.kind) whereKind(qb, query.kind);
 
     const q = query.q?.trim();
     const number = q ? parseTaskDisplayId(q) : null;
@@ -425,7 +431,11 @@ export class GoalsService {
     if (item.title !== undefined) task.title = item.title;
     if (item.objective !== undefined) task.goalObjective = item.objective;
     // Written directly: the old bug report path would move the card back to To Do.
-    if (item.kind !== undefined) task.isBug = item.kind === 'bug';
+    if (item.kind !== undefined) {
+      task.isBug = item.kind === 'bug';
+      // An older tool sends 'goal' for anything that is not a bug, so it never wipes a kind.
+      if (item.kind !== 'goal') task.goalKind = item.kind === 'bug' ? null : item.kind;
+    }
     if (item.place !== undefined) task.goalPlace = item.place;
     if (item.size !== undefined) task.goalSize = item.size;
     if (item.limits !== undefined) task.goalLimits = item.limits;

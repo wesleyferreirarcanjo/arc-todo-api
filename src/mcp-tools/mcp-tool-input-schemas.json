@@ -9980,7 +9980,13 @@
       "kind": {
         "enum": [
           "goal",
-          "bug"
+          "bug",
+          "module",
+          "feature",
+          "improvement",
+          "design",
+          "rewrite",
+          "upkeep"
         ],
         "type": "string"
       },
@@ -10029,7 +10035,13 @@
           "kind": {
             "enum": [
               "goal",
-              "bug"
+              "bug",
+              "module",
+              "feature",
+              "improvement",
+              "design",
+              "rewrite",
+              "upkeep"
             ],
             "type": "string"
           },
@@ -10246,7 +10258,13 @@
       "kind": {
         "enum": [
           "goal",
-          "bug"
+          "bug",
+          "module",
+          "feature",
+          "improvement",
+          "design",
+          "rewrite",
+          "upkeep"
         ],
         "type": "string"
       }

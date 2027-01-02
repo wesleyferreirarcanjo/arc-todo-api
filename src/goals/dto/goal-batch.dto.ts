@@ -1,6 +1,6 @@
 import { Allow, ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsNotEmpty, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
 import type { StartTool } from '../start-text.util';
-import { KINDS } from './goal.dto';
+import { KINDS, type GoalKind } from './goal.dto';
 
 const TOOLS: StartTool[] = ['claude_code', 'codex', 'other'];
 
@@ -24,5 +24,5 @@ export class StartGoalsDto {
   @IsOptional() @IsArray() @ArrayMinSize(1) @ArrayMaxSize(50) @IsUUID(undefined, { each: true }) goal_ids?: string[];
   /** A system or a feature. */
   @IsOptional() @IsUUID() system_id?: string;
-  @IsOptional() @IsIn(KINDS) kind?: 'goal' | 'bug';
+  @IsOptional() @IsIn(KINDS) kind?: GoalKind;
 }

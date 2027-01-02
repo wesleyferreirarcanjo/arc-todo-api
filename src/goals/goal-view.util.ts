@@ -6,6 +6,7 @@ import type { GoalLink } from './goal-links.service';
 import type { GoalNeed } from './goal-need.entity';
 import type { GoalNote } from './goal-note.entity';
 import type { AgentModels } from './agent-models.util';
+import type { GoalKind } from './dto/goal.dto';
 import { HOLD_MS } from './goal-jobs.util';
 import type { GoalStage, Place, Size } from './goal-stage.util';
 import type { SystemRule } from './system-rule.entity';
@@ -16,7 +17,7 @@ export type GoalCard = {
   id: string;
   displayId: string;
   title: string;
-  kind: 'goal' | 'bug';
+  kind: GoalKind;
   foundBy?: 'person' | 'ai';
   projectId: string;
   systemId: string | null;
@@ -162,7 +163,7 @@ export function toGoalCard(task: Task, context: CardContext): GoalCard {
     id: task.id,
     displayId: formatTaskDisplayId(context.acronym, task.taskNumber),
     title: task.title,
-    kind: task.isBug ? 'bug' : 'goal',
+    kind: task.isBug ? 'bug' : (task.goalKind ?? 'goal'),
     ...(task.isBug && { foundBy: task.addedBy }),
     projectId: task.projectId,
     systemId: task.systemId,
@@ -293,6 +294,15 @@ if (require.main === module) {
 
   assert.equal(toGoalCard(task({}), context).canStart, true);
   assert.equal(toGoalCard(task({}), context).displayId, '#arc-7');
+  const kindOf = (over: Partial<Task>) => toGoalCard(task(over), context).kind;
+  assert.deepEqual(
+    [kindOf({ isBug: true, goalKind: 'design' }), kindOf({ goalKind: 'design' }), kindOf({ goalKind: null })],
+    ['bug', 'design', 'goal'],
+  );
+  assert.deepEqual(
+    [toGoalCard(task({ isBug: true }), context).foundBy, toGoalCard(task({ goalKind: 'feature' }), context).foundBy],
+    ['person', undefined],
+  );
   assert.equal(toGoalCard(task({ goalStage: 'backlog' }), context).canStart, false);
   assert.equal(toGoalCard(task({}), { ...context, waitsFor: ['#arc-1'] }).canStart, false);
   const asked = toGoalCard(task({}), { ...context, needs: [need('open')] });
