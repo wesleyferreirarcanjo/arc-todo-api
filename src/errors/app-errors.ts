@@ -1122,6 +1122,16 @@ export const APP_ERRORS = {
     status: HttpStatus.CONFLICT,
     message: 'The chat could not be saved on this PC, so nothing was started.',
   },
+  CHAT_REFUSED_QUESTION_OVER: {
+    code: 'ERR-ARC-CTRL-32',
+    status: HttpStatus.CONFLICT,
+    message: 'This question is already answered or over.',
+  },
+  CHAT_REFUSED_MODE_NOT_CHANGED: {
+    code: 'ERR-ARC-CTRL-33',
+    status: HttpStatus.CONFLICT,
+    message: 'The AI could not change the mode. It stays as it was.',
+  },
 
   VAL_REQUEST: {
     code: 'ERR-ARC-VAL-01',
@@ -1143,6 +1153,32 @@ export const APP_ERRORS = {
     code: 'ERR-ARC-DISC-03',
     status: HttpStatus.BAD_REQUEST,
     message: 'That page or answer is not valid.',
+  },
+
+  IDEA_NOT_FOUND: {
+    code: 'ERR-ARC-IDEA-01',
+    status: HttpStatus.NOT_FOUND,
+    message: 'That idea was not found, or you cannot open its project.',
+  },
+  IDEA_STALE_REVISION: {
+    code: 'ERR-ARC-IDEA-02',
+    status: HttpStatus.CONFLICT,
+    message: 'This idea changed since your last read. Read it again and retry.',
+  },
+  IDEA_NOT_OPEN: {
+    code: 'ERR-ARC-IDEA-03',
+    status: HttpStatus.CONFLICT,
+    message: 'This idea is not open any more, so it cannot be changed.',
+  },
+  IDEA_TALK_FULL: {
+    code: 'ERR-ARC-IDEA-04',
+    status: HttpStatus.CONFLICT,
+    message: 'This side has spoken three times. It can go on after a person writes on the idea.',
+  },
+  IDEA_INVALID: {
+    code: 'ERR-ARC-IDEA-05',
+    status: HttpStatus.BAD_REQUEST,
+    message: 'That idea is not valid.',
   },
 
   NEWS_NOT_FOUND: {

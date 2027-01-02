@@ -1119,6 +1119,10 @@
       "html": {
         "type": "string",
         "description": "Optional HTML document (inline CSS/JS; may contain several #page- sections). Omitted → two-screen starter."
+      },
+      "idea_id": {
+        "format": "uuid",
+        "type": "string"
       }
     },
     "required": [
@@ -2988,6 +2992,10 @@
       "name": {
         "description": "Page name, e.g. Pricing",
         "minLength": 1,
+        "type": "string"
+      },
+      "idea_id": {
+        "format": "uuid",
         "type": "string"
       }
     },
@@ -10627,5 +10635,120 @@
       "body"
     ],
     "type": "object"
+  },
+  "list_ideas": {
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Arc Todo JWT, only when the client cannot send an Authorization header",
+        "title": "Arc Todo Token"
+      },
+      "project": {
+        "title": "Project",
+        "type": "string"
+      }
+    },
+    "required": [
+      "project"
+    ],
+    "title": "ListIdeasInput",
+    "type": "object",
+    "additionalProperties": false
+  },
+  "get_idea": {
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Arc Todo JWT, only when the client cannot send an Authorization header",
+        "title": "Arc Todo Token"
+      },
+      "idea_id": {
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "title": "Idea Id",
+        "type": "string"
+      },
+      "include": {
+        "anyOf": [
+          {
+            "const": "blocks",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Include"
+      }
+    },
+    "required": [
+      "idea_id"
+    ],
+    "title": "GetIdeaInput",
+    "type": "object",
+    "additionalProperties": false
+  },
+  "save_ideas": {
+    "properties": {
+      "arc_todo_token": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Arc Todo JWT, only when the client cannot send an Authorization header",
+        "title": "Arc Todo Token"
+      },
+      "project": {
+        "title": "Project",
+        "type": "string"
+      },
+      "agent": {
+        "description": "Your AI name.",
+        "maxLength": 60,
+        "minLength": 1,
+        "title": "Agent",
+        "type": "string"
+      },
+      "items": {
+        "description": "No id = new idea, id = change. Fields: id, base_revision?, title, summary, points{for[],against[],open[]} (a given list replaces it), findings[{id?,text,source_label?,source_url?}], remove_findings[id], blocks (as in save_discussion), turn (text), role builds|doubts. Or {combine:[idea ids],title}.",
+        "items": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "maxItems": 20,
+        "minItems": 1,
+        "title": "Items",
+        "type": "array"
+      }
+    },
+    "required": [
+      "project",
+      "agent",
+      "items"
+    ],
+    "title": "SaveIdeasInput",
+    "type": "object",
+    "additionalProperties": false
   }
 }

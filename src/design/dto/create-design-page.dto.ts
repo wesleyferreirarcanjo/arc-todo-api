@@ -23,4 +23,9 @@ export class CreateDesignPageDto {
   @IsArray()
   @IsUUID('all', { each: true })
   task_ids?: string[];
+
+  /** An open idea of a project of the same organization that the page belongs to. */
+  @IsOptional()
+  @IsUUID()
+  idea_id?: string;
 }

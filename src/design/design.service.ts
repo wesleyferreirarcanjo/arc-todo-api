@@ -44,6 +44,8 @@ import { ProjectDesignComponent } from './project-design-component.entity';
 import { ProjectDesignPage } from './project-design-page.entity';
 import { ProjectDesignVersion } from './project-design-version.entity';
 import { ProjectDesign } from './project-design.entity';
+import { GoalsEventsService } from '../goals/goals-events.service';
+import { linkIdea } from '../ideas/idea-link';
 
 export const AUTO_VERSION_GAP_MS = 10 * 60 * 1000;
 export const AUTO_VERSION_KEEP = 50;
@@ -104,6 +106,7 @@ export class DesignService {
     private readonly projectsService: ProjectsService,
     private readonly organizationService: DesignOrganizationService,
     private readonly storage: MinioStorageService,
+    private readonly events?: GoalsEventsService,
   ) {}
 
   // ponytail: kept for an hour in this process; a changed design shows its new look after that.
@@ -233,7 +236,8 @@ export class DesignService {
   ) {
     const design = await this.requireDesign(userId, orgId, projectId);
     const name = requireName(dto.name, 'Name');
-    return this.organizationService.locked(design, async manager => {
+    let ideaProjectId: string | undefined;
+    const made = await this.organizationService.locked(design, async manager => {
       if (dto.folder_id) {
         const folders = await manager.query(
           'SELECT id FROM project_design_folders WHERE design_id=$1 AND id=$2',
@@ -249,8 +253,13 @@ export class DesignService {
       );
       await this.organizationService.links(manager, design, [page.id], 'tag', dto.tag_ids);
       await this.organizationService.links(manager, design, [page.id], 'task', dto.task_ids);
+      if (dto.idea_id) {
+        ideaProjectId = await linkIdea(manager, userId, { ideaId: dto.idea_id, kind: 'design', refId: page.id }, { orgId });
+      }
       return this.organizationService.pageOut(design, page.id, true, manager, userId);
     }, tx);
+    if (ideaProjectId) this.events?.idea(ideaProjectId, dto.idea_id!);
+    return made;
   }
 
   async getPage(userId: string, orgId: string, projectId: string, pageId: string) {

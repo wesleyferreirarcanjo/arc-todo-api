@@ -55,6 +55,7 @@ import { GoalImport, GoalImportItem } from '../goals/import/goal-import.entity';
 import { GoalTip } from '../goals/goal-tip.entity';
 import { DesignPageTask, GoalLinkRow } from '../goals/goal-link.entity';
 import { ProjectDiscussion } from '../discussions/discussion.entity';
+import { ProjectIdea, ProjectIdeaLink, ProjectIdeaTurn } from '../ideas/idea.entity';
 import { NewsEntry } from '../news/news-entry.entity';
 import { NewsVisit } from '../news/news-visit.entity';
 import { DesktopAuthSession } from '../auth/desktop-auth-session.entity';
@@ -97,6 +98,9 @@ export const entities = [
   GoalNeed,
   SystemRule,
   ProjectDiscussion,
+  ProjectIdea,
+  ProjectIdeaTurn,
+  ProjectIdeaLink,
   NewsEntry,
   NewsVisit,
   GoalNote,

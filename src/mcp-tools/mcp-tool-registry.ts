@@ -1825,6 +1825,33 @@ export const MCP_TOOL_REGISTRY: McpToolRegistryEntry[] = [
     defaultEnabled: true,
     sortOrder: 391,
   },
+  {
+    key: 'list_ideas',
+    group: 'goals',
+    displayName: 'List ideas',
+    description:
+      'Open ideas of a project, and refused ones; never suggest those again.',
+    defaultEnabled: true,
+    sortOrder: 392,
+  },
+  {
+    key: 'get_idea',
+    group: 'goals',
+    displayName: 'Get idea',
+    description:
+      'Read an idea: points, findings, talk, the person\'s answers and open questions. include="blocks" adds its page blocks.',
+    defaultEnabled: true,
+    sortOrder: 393,
+  },
+  {
+    key: 'save_ideas',
+    group: 'goals',
+    displayName: 'Save ideas',
+    description:
+      'Create, change, talk about or combine ideas. Each item answers {id, url, revision} or an error; the others are still saved. Only a person makes goals or deletes.',
+    defaultEnabled: true,
+    sortOrder: 394,
+  },
 ];
 
 export const MCP_TOOL_GROUPS = [

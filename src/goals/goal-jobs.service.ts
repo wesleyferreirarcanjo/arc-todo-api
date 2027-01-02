@@ -317,6 +317,7 @@ export class GoalJobsService {
       const project = await this.access.assertProjectAccess(userId, projectId);
       if ('run' in event) return { type: 'run', data: toRunOut(event.run, event.ownerName, userId) };
       if (event.type === 'need') return { type: 'need', data: event.data };
+      if (event.type === 'idea') return { type: 'idea', data: event };
       const goal = await this.dataSource.manager.findOneBy(Task, { id: event.goalId, projectId });
       // It became a step of a module, or Undo took it back: no card any more.
       if (!goal || goal.parentTaskId) return { type: 'gone', data: { id: event.goalId, projectId } };
