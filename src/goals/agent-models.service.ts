@@ -47,7 +47,7 @@ export class AgentModelsService {
     return agentModelsOf(this.dataSource.manager, userId, projectId);
   }
 
-  /** A tool that is left out stays as it is, null goes back to the level above. One statement, so saves never cross. */
+  /** A key that is left out stays as it is, null goes back to the level above. One statement, so saves never cross. */
   private async write(table: 'users' | 'projects', id: string, dto: SaveAgentModelsDto) {
     const set: AgentModels = {};
     for (const tool of AGENT_TOOLS) {
