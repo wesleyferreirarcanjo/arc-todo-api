@@ -102,9 +102,9 @@ withCluster(async (options) => {
     const [card] = (await service.findAll(user.id, ...scope)).items;
     assert.deepEqual(card.page.blocks.map((b) => b.id), ['c', 'f', 'q']);
     // The question answered last is in the card too, because it decides which drawing shows.
-    const left = blocks.find((b) => b.options && !['c', 'f', 'q'].includes(b.id));
-    await repo('ProjectDiscussion').update(idea.page.id, { answers: { [left.id]: { value: left.options[0].id, revision: 2, at: '2027-01-02T10:00:00.000Z' } } });
-    assert.ok((await service.findAll(user.id, ...scope)).items[0].page.blocks.some((b) => b.id === left.id));
+    const last = blocks.find((b) => b.options && !['c', 'f', 'q'].includes(b.id));
+    await repo('ProjectDiscussion').update(idea.page.id, { answers: { [last.id]: { value: last.options[0].id, revision: 2, at: '2027-01-02T10:00:00.000Z' } } });
+    assert.ok((await service.findAll(user.id, ...scope)).items[0].page.blocks.some((b) => b.id === last.id));
     await repo('ProjectDiscussion').update(idea.page.id, { answers: {} });
     assert.equal(card.counts.questions, 3);
     assert.deepEqual((await service.findEverywhere(user.id)).items, [card]);
