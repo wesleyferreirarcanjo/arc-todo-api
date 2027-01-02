@@ -1116,6 +1116,16 @@ export const APP_ERRORS = {
     status: HttpStatus.CONFLICT,
     message: 'The chat could not be saved on this PC, so nothing was started.',
   },
+  CHAT_REFUSED_QUESTION_OVER: {
+    code: 'ERR-ARC-CTRL-32',
+    status: HttpStatus.CONFLICT,
+    message: 'This question is already answered or over.',
+  },
+  CHAT_REFUSED_MODE_NOT_CHANGED: {
+    code: 'ERR-ARC-CTRL-33',
+    status: HttpStatus.CONFLICT,
+    message: 'The AI could not change the mode. It stays as it was.',
+  },
 
   VAL_REQUEST: {
     code: 'ERR-ARC-VAL-01',
