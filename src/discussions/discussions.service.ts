@@ -107,7 +107,7 @@ export class DiscussionsService {
       }
       return made;
     });
-    return this.told(await this.view(row, orgId, project));
+    return this.told(await this.view(row, orgId, project), project);
   }
 
   /** A new revision keeps the answers; a stale base changes nothing. */
@@ -146,7 +146,7 @@ export class DiscussionsService {
       if (dto.idea_ids) unlinked = await this.relink(manager, userId, orgId, saved, dto.idea_ids);
       return saved;
     });
-    return this.told(await this.view(row, orgId, project), unlinked);
+    return this.told(await this.view(row, orgId, project), project, unlinked);
   }
 
   async answer(userId: string, orgId: string, projectId: string, id: string, patch: unknown) {
@@ -166,7 +166,7 @@ export class DiscussionsService {
         if (current.state !== 'closed') current.state = stateOf(current.blocks, current.answers);
       }),
     );
-    return this.told(await this.view(row, orgId, project));
+    return this.told(await this.view(row, orgId, project), project);
   }
 
   /** Row lock, so a new revision and a saved answer never overwrite each other. */
@@ -213,9 +213,21 @@ export class DiscussionsService {
     return removed;
   }
 
-  /** After the commit: the open pages of these ideas read them again. */
-  private told<T extends { project_id: string; idea_ids: string[] }>(view: T, also: string[] = []): T {
-    for (const id of new Set([...view.idea_ids, ...also])) this.events?.idea(view.project_id, id);
+  /** After the commit: open pages read these ideas again, and boards get the cards of its goals. */
+  private async told<T extends { project_id: string; idea_ids: string[]; task_ids: string[] }>(
+    view: T, project: Project, also: string[] = [],
+  ): Promise<T> {
+    if (!this.events) return view;
+    for (const id of new Set([...view.idea_ids, ...also])) this.events.idea(view.project_id, id);
+    if (project.goalsSince && view.task_ids.length) {
+      // A page of a step is shown on the card of its module. Cards that left the board stay away.
+      const goals: { id: string }[] = await this.dataSource.query(
+        `SELECT id FROM tasks WHERE parent_task_id IS NULL AND archived_in_cycle_id IS NULL AND goal_stage <> 'done'
+           AND id IN (SELECT COALESCE(parent_task_id, id) FROM tasks WHERE id = ANY($1::uuid[]))`,
+        [view.task_ids],
+      );
+      for (const { id } of goals) this.events.goal(view.project_id, id);
+    }
     return view;
   }
 

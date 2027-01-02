@@ -24,7 +24,8 @@ withCluster(async (options) => {
     for (const sql of [
       'CREATE TABLE projects (id uuid PRIMARY KEY)',
       'CREATE TABLE users (id uuid PRIMARY KEY)',
-      'CREATE TABLE tasks (id uuid PRIMARY KEY, project_id uuid NOT NULL, task_number int, title text)',
+      `CREATE TABLE tasks (id uuid PRIMARY KEY, project_id uuid NOT NULL, task_number int, title text,
+        parent_task_id uuid, archived_in_cycle_id uuid, goal_stage text NOT NULL DEFAULT 'discuss')`,
       `CREATE TABLE project_systems (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), project_id uuid NOT NULL,
         parent_id uuid, name text NOT NULL, about text, shared boolean NOT NULL DEFAULT false,
         sort_order int NOT NULL DEFAULT 0, map_id text, record_id text)`,
@@ -41,12 +42,13 @@ withCluster(async (options) => {
     const goal = uuid();
     await db.query(`INSERT INTO tasks VALUES ($1, $2, 7, 'Repeat posts')`, [goal, projectId]);
 
-    const project = { name: 'Post', acronym: 'pos' };
+    const project = { name: 'Post', acronym: 'pos', goalsSince: new Date() };
+    const told = [];
     const access = {
       findOne: async () => project,
       assertProjectAccess: async () => ({ ...project, organizationId: org }),
     };
-    const service = new DiscussionsService(db, access, access);
+    const service = new DiscussionsService(db, access, access, { idea() {}, goal: (_project, id) => told.push(id) });
     const code = (expected) => (err) => {
       if (!err.getResponse) throw err;
       return err.getResponse().code === expected;
@@ -74,6 +76,16 @@ withCluster(async (options) => {
     const answered = await service.findById(user, made.id);
     assert.deepEqual(Object.keys(answered.answers).sort(), ['a', 'b']);
     assert.equal(answered.state, 'answered');
+
+    // Every answer tells the boards; a page of a step tells the card of its module, and a done goal stays quiet.
+    assert.deepEqual(told.splice(0), [goal, goal, goal]);
+    const step = uuid();
+    await db.query(`INSERT INTO tasks VALUES ($1, $2, 8, 'Step', $3)`, [step, projectId, goal]);
+    await service.create(user, org, projectId, { title: 'Of a step', blocks: [choice('a', 'x?')], goal_ids: [step] }).then((p) => db.query('DELETE FROM project_discussions WHERE id=$1', [p.id]));
+    assert.deepEqual(told.splice(0), [goal]);
+    await db.query(`UPDATE tasks SET goal_stage='done' WHERE id=$1`, [goal]);
+    await service.answer(user, org, projectId, made.id, { a: { value: 'yes' } });
+    assert.deepEqual(told, []);
 
     const blocks = [choice('a', 'First?'), choice('b', 'Second, asked again?'), choice('c', 'New?')];
     const saved = await service.update(user, org, projectId, made.id, { base_revision: 1, blocks });
