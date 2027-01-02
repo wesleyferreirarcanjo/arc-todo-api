@@ -1040,6 +1040,88 @@ export const APP_ERRORS = {
     status: HttpStatus.FORBIDDEN,
     message: 'Usage can only be reported for your own account.',
   },
+  // Computer chats (#arc-1425). The sentences of the PC's refusals are repeated here:
+  // nothing the PC says travels through an exception.
+  CHAT_PC_OFFLINE: {
+    code: 'ERR-ARC-CTRL-16',
+    status: HttpStatus.SERVICE_UNAVAILABLE,
+    message: 'This PC is not connected right now.',
+  },
+  CHAT_PC_OUTDATED: {
+    code: 'ERR-ARC-CTRL-17',
+    status: HttpStatus.CONFLICT,
+    message: 'Update Arc Windows on this PC to use Computer chats.',
+  },
+  CHAT_NO_ANSWER: {
+    code: 'ERR-ARC-CTRL-18',
+    status: HttpStatus.GATEWAY_TIMEOUT,
+    message: 'The PC did not answer. Try again: a message is never run twice.',
+  },
+  CHATS_OFF: {
+    code: 'ERR-ARC-CTRL-19',
+    status: HttpStatus.FORBIDDEN,
+    message: 'Computer chats is off on this PC. Turn it on in Arc Windows.',
+  },
+  CHAT_NOT_FOUND: {
+    code: 'ERR-ARC-CTRL-20',
+    status: HttpStatus.NOT_FOUND,
+    message: 'This chat is not on this PC.',
+  },
+  CHAT_REFUSED_PAUSED: {
+    code: 'ERR-ARC-CTRL-21',
+    status: HttpStatus.CONFLICT,
+    message: 'Arc Windows is paused. Resume it at the PC first.',
+  },
+  CHAT_REFUSED_TOO_OLD: {
+    code: 'ERR-ARC-CTRL-22',
+    status: HttpStatus.CONFLICT,
+    message: 'The message came too late, or the clock of this PC is wrong. Nothing was started.',
+  },
+  CHAT_REFUSED_BAD_REQUEST: {
+    code: 'ERR-ARC-CTRL-23',
+    status: HttpStatus.CONFLICT,
+    message: 'This version of Arc Windows cannot do that. Update it on this PC.',
+  },
+  CHAT_REFUSED_TEXT_TOO_LONG: {
+    code: 'ERR-ARC-CTRL-24',
+    status: HttpStatus.CONFLICT,
+    message: 'The message is too long.',
+  },
+  CHAT_REFUSED_PROJECT_NOT_ALLOWED: {
+    code: 'ERR-ARC-CTRL-25',
+    status: HttpStatus.CONFLICT,
+    message: 'This project is not allowed on this PC. Allow it on the Goals page of Arc Windows.',
+  },
+  CHAT_REFUSED_FOLDER_MISSING: {
+    code: 'ERR-ARC-CTRL-26',
+    status: HttpStatus.CONFLICT,
+    message: 'The folder of this project cannot be used any more. Set it again in Arc Windows.',
+  },
+  CHAT_REFUSED_AI_MISSING: {
+    code: 'ERR-ARC-CTRL-27',
+    status: HttpStatus.CONFLICT,
+    message: 'This AI is not installed on this PC.',
+  },
+  CHAT_REFUSED_CHAT_BUSY: {
+    code: 'ERR-ARC-CTRL-28',
+    status: HttpStatus.CONFLICT,
+    message: 'The AI is still answering. Wait or stop it first.',
+  },
+  CHAT_REFUSED_READ_ONLY: {
+    code: 'ERR-ARC-CTRL-29',
+    status: HttpStatus.CONFLICT,
+    message: 'Answer this chat at the PC.',
+  },
+  CHAT_REFUSED_NO_STOP_KEY: {
+    code: 'ERR-ARC-CTRL-30',
+    status: HttpStatus.CONFLICT,
+    message: 'The Esc key cannot stop the AI right now, so nothing was started.',
+  },
+  CHAT_REFUSED_NOT_SAVED: {
+    code: 'ERR-ARC-CTRL-31',
+    status: HttpStatus.CONFLICT,
+    message: 'The chat could not be saved on this PC, so nothing was started.',
+  },
 
   VAL_REQUEST: {
     code: 'ERR-ARC-VAL-01',

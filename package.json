@@ -5,6 +5,8 @@
   "private": true,
   "scripts": {
     "build": "nest build",
+    "test:chats": "npm run build && node dist/control/chats.check.js",
+    "test:chats-e2e": "npm run build && node scripts/chats.e2e.js",
     "test:screen-graph": "npm run build && node dist/workflows/screen-graph.check.js",
     "test:flow-coverage": "npm run build && node dist/workflows/flow-coverage.check.js && node scripts/workflow-coverage.self-check.js",
     "test:test-environment": "npm run build && node dist/workflows/test-environment.check.js",

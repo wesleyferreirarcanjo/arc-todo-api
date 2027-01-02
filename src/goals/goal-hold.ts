@@ -24,6 +24,26 @@ export async function renewHolds(manager: EntityManager, runIds: string[], taskI
   );
 }
 
+/** A working sign renews what its run still holds. */
+export async function renewRunHolds(manager: EntityManager, runId: string): Promise<void> {
+  await manager.query(
+    `UPDATE tasks SET held_until = now() + $2 * interval '1 millisecond'
+     WHERE held_by_run_id = $1 AND held_until > now()`,
+    [runId, HOLD_MS],
+  );
+}
+
+/** Fills `jobTitle`, which a run carries when it is sent out. */
+export async function withJobTitles(manager: EntityManager, runs: AgentRun[]): Promise<AgentRun[]> {
+  const ids = runs.flatMap((run) => run.jobId ?? []);
+  const rows: Array<{ id: string; title: string }> = ids.length
+    ? await manager.query('SELECT id, title FROM tasks WHERE id = ANY($1::uuid[])', [ids])
+    : [];
+  const titles = new Map(rows.map((row) => [row.id, row.title]));
+  for (const run of runs) run.jobTitle = titles.get(run.jobId ?? '') ?? null;
+  return runs;
+}
+
 /** Gives back everything the run holds. An unfinished job waits again. */
 export async function releaseHolds(manager: EntityManager, runId: string): Promise<void> {
   await manager.query(

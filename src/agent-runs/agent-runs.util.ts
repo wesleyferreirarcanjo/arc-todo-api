@@ -1,4 +1,6 @@
 /** Pure agent-run logic shared by the service and its self-check. */
+import { createHash } from 'crypto';
+import { STOPPED_REASON } from '../goals/goal-jobs.util';
 
 export const AGENT_RUN_ACTIVE_MS = 90_000;
 /** An agent may think or edit for minutes between two calls: this long it is still listed, as quiet. */
@@ -6,6 +8,7 @@ export const AGENT_RUN_RECENT_MS = 10 * 60_000;
 export const AGENT_RUN_TEXT_MAX = 500;
 
 export type AgentRunMessageKind = 'stop' | 'redirect';
+export type AgentSignalKind = 'working' | 'ended' | 'lost';
 
 export type AgentRunMessage = {
   id: string;
@@ -31,6 +34,11 @@ export type AgentRunState = {
   jobId?: string | null;
   state?: string | null;
   step?: string | null;
+  reason?: string | null;
+  label?: string;
+  jobTitle?: string | null;
+  signalAt?: Date | null;
+  endKind?: 'ended' | 'lost' | null;
 };
 
 export type AgentRunOut = {
@@ -48,6 +56,14 @@ export type AgentRunOut = {
   job_id: string | null;
   state: string | null;
   step: string | null;
+  label: string;
+  job_title: string | null;
+  signal: boolean;
+  ended_at: string | null;
+  end_kind: 'ended' | 'lost' | null;
+  stopping: boolean;
+  /** It heard the person's Stop. Others on the goal may still work. */
+  stopped: boolean;
 };
 
 export type HeartbeatRefs = {
@@ -69,6 +85,11 @@ export function isActiveRun(
     run.endedAt === null &&
     now.getTime() - run.lastSeenAt.getTime() <= AGENT_RUN_ACTIVE_MS
   );
+}
+
+/** Only the hash of a signal key is stored. */
+export function hashSignalKey(key: string): string {
+  return createHash('sha256').update(key).digest('hex');
 }
 
 /** Upsert in memory: refs stick until the agent names a new task or page. */
@@ -98,6 +119,7 @@ export function applyHeartbeat(
     designPageId: refs.designPageId ?? run.designPageId,
     lastSeenAt: now,
     endedAt: null,
+    endKind: null,
   };
 }
 
@@ -145,6 +167,13 @@ export function toRunOut(
     job_id: run.jobId ?? null,
     state: run.state ?? null,
     step: run.step ?? null,
+    label: run.label ?? '',
+    job_title: run.jobTitle ?? null,
+    signal: !!run.signalAt,
+    ended_at: run.endedAt?.toISOString() ?? null,
+    end_kind: run.endKind ?? null,
+    stopping: run.messages.some((m) => m.kind === 'stop' && m.delivered_at === null),
+    stopped: run.reason === STOPPED_REASON,
   };
 }
 
@@ -186,6 +215,29 @@ if (require.main === module) {
       toRunOut({ ...second, messages: once.messages }, 'wes', 'u1').pending === 0 &&
         toRunOut({ ...second, messages: once.messages }, 'wes', 'u1').last_delivered_at === t1.toISOString() &&
         toRunOut({ ...second, messages: [queued] }, 'wes', 'u2').pending === 1,
+    ],
+    [
+      'a call clears the end',
+      applyHeartbeat({ ...second, endedAt: t1, endKind: 'lost' }, base, refs, t1).endKind === null,
+    ],
+    [
+      'out signs',
+      (() => {
+        const ended = toRunOut(
+          { ...second, label: 'h1', jobTitle: 'API', signalAt: t0, endedAt: t1, endKind: 'ended' },
+          'wes',
+          'u1',
+        );
+        const bare = toRunOut(second, 'wes', 'u1');
+        const stop: AgentRunMessage = { ...queued, kind: 'stop' };
+        return (
+          ended.label === 'h1' && ended.job_title === 'API' && ended.signal && ended.end_kind === 'ended' &&
+          ended.ended_at === t1.toISOString() && bare.label === '' && bare.job_title === null && !bare.signal &&
+          bare.ended_at === null && bare.end_kind === null && !bare.stopping &&
+          toRunOut({ ...second, messages: [stop] }, 'wes', 'u1').stopping &&
+          !toRunOut({ ...second, messages: takeUndelivered([stop], t1).messages }, 'wes', 'u1').stopping
+        );
+      })(),
     ],
     ['is_mine per viewer', toRunOut(second, 'wes', 'u1').is_mine && !toRunOut(second, 'wes', 'u2').is_mine],
   ];

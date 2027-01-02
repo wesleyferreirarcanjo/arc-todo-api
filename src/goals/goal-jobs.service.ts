@@ -1,10 +1,11 @@
 import { Injectable, Logger, MessageEvent } from '@nestjs/common';
+import { randomBytes } from 'crypto';
 import { Observable, merge, timer } from 'rxjs';
 import { concatMap, filter, map } from 'rxjs/operators';
 import { DataSource, EntityManager, In, IsNull } from 'typeorm';
 import { AgentRun } from '../agent-runs/agent-run.entity';
 import { AgentRunsEventsService, type RunEvent } from '../agent-runs/agent-runs-events.service';
-import { messageText, takeUndelivered, toRunOut, type AgentRunMessage } from '../agent-runs/agent-runs.util';
+import { hashSignalKey, messageText, takeUndelivered, toRunOut, type AgentRunMessage } from '../agent-runs/agent-runs.util';
 import { formatTaskDisplayId } from '../common/utils/acronym.util';
 import { appError } from '../errors/app-errors';
 import { Project } from '../projects/project.entity';
@@ -13,8 +14,9 @@ import { ProjectsService } from '../projects/projects.service';
 import { heartbeatSseMessage, SSE_HEARTBEAT_MS } from '../qa-queue/qa-queue-sse.util';
 import { Task } from '../tasks/task.entity';
 import { TaskStatus } from '../tasks/task.enums';
+import { User } from '../users/user.entity';
 import type { ReportJobDto, TakeJobDto } from './dto/goal-job.dto';
-import { applyStop, releaseHolds } from './goal-hold';
+import { applyStop, releaseHolds, withJobTitles } from './goal-hold';
 import { assertOnGoals } from './on-goals';
 import { HOLD_MS, isHeld, meets, nextJob, STOPPED_REASON } from './goal-jobs.util';
 import { goalAndSteps } from './goal-links.service';
@@ -31,9 +33,10 @@ export type Caller = { id: string; username: string };
 
 type Context = { lines: Line[]; rules: Rule[]; notes: Note[]; run_id: string };
 
+/** `signal` is the key the agent's computer sends its signs with. */
 export type TakeResult =
-  | (Context & { job: Job })
-  | (Context & { check: true })
+  | (Context & { job: Job; signal: string })
+  | (Context & { check: true; signal: string })
   | { none: string; holder?: string; for?: string[] };
 
 export type ReportResult = {
@@ -42,7 +45,8 @@ export type ReportResult = {
   messages?: Array<{ id: string; kind: AgentRunMessage['kind']; body?: string }>;
 };
 
-type Changed = { run: AgentRun; goal: Task; moved: Moved[]; asked?: Asked };
+/** `others` are runs the call changed besides the caller's. */
+type Changed = { run: AgentRun; goal: Task; moved: Moved[]; asked?: Asked; others?: AgentRun[] };
 
 /** The agent's name, plus the label of a helper. It signs notes and proofs. */
 function agentOf(run: Pick<AgentRun, 'agentName' | 'label'>): string {
@@ -70,12 +74,16 @@ export class GoalJobsService {
     const { result, changed } = await this.locked(projectId, async (manager) => {
       const goal = await this.goals.goalRow(manager, projectId, goalId);
       const run = await this.runFor(manager, user.id, projectId, dto);
-      const changed: Changed = { run, goal, moved: [] };
+      const changed: Changed = { run, goal, moved: [], others: [] };
       const none = (reason: string, more: object = {}) => ({ result: { none: reason, ...more } as TakeResult, changed });
 
       if (goal.goalStage === 'done') return none('done');
       if (goal.goalStage !== 'ready' && goal.goalStage !== 'running') return none('not_ready');
-      if (await this.deliverExpiredStops(manager, goal)) return none('stopped');
+      const stops = await this.deliverExpiredStops(manager, goal);
+      if (stops.length) {
+        changed.others!.push(...stops);
+        return none('stopped');
+      }
       if (goal.stopped) return none('stopped');
 
       const now = new Date();
@@ -112,8 +120,8 @@ export class GoalJobsService {
         if (!(await this.hold(manager, goal.id, run.id, false))) {
           return none('all_held', { holder: await this.holderOf(manager, [goal]) });
         }
-        await this.startRun(manager, run, goal.id, goal.id);
-        return { result: { check: true as const, run_id: run.id, ...(await this.context(manager, project, goal)) }, changed };
+        const signal = await this.startRun(manager, run, goal.id, goal.id);
+        return { result: { check: true as const, run_id: run.id, signal, ...(await this.context(manager, project, goal)) }, changed };
       }
 
       // A goal saved without jobs gets one, named like the goal.
@@ -163,8 +171,11 @@ export class GoalJobsService {
       const previous = found.heldByRunId;
       // One conditional write decides who holds the job.
       if (!(await this.hold(manager, found.id, run.id, true))) return none('all_held');
-      if (previous && previous !== run.id) await this.takeOver(manager, goal, found, previous);
-      await this.startRun(manager, run, goal.id, found.id);
+      if (previous && previous !== run.id) {
+        const silent = await this.takeOver(manager, goal, found, previous);
+        if (silent) changed.others!.push(silent);
+      }
+      const signal = await this.startRun(manager, run, goal.id, found.id);
 
       if (goal.goalStage === 'ready') {
         const before = goal.status;
@@ -174,7 +185,7 @@ export class GoalJobsService {
       }
       const job = await manager.findOneByOrFail(Task, { id: found.id });
       return {
-        result: { job: toJob(job, project.acronym, jobs, await attachmentsOf(manager, [job.id])), run_id: run.id, ...(await this.context(manager, project, goal)) },
+        result: { job: toJob(job, project.acronym, jobs, await attachmentsOf(manager, [job.id])), run_id: run.id, signal, ...(await this.context(manager, project, goal)) },
         changed,
       };
     });
@@ -222,6 +233,7 @@ export class GoalJobsService {
       run.step = dto.step ?? (dto.step_at !== undefined ? (dto.steps ?? job.jobSteps)[dto.step_at] : undefined) ?? run.step;
       run.lastSeenAt = new Date();
       run.endedAt = null;
+      run.endKind = null;
       run.lastTool = 'report_job';
       run.taskId = goal.id;
 
@@ -331,16 +343,20 @@ export class GoalJobsService {
       `INSERT INTO agent_runs (user_id, project_id, mcp_session_id, agent_name, label, last_tool, started_at, last_seen_at)
        VALUES ($1, $2, $3, $4, $5, 'take_job', now(), now())
        ON CONFLICT (user_id, mcp_session_id, project_id, agent_name, label)
-       DO UPDATE SET last_seen_at = now(), ended_at = NULL, last_tool = 'take_job'
+       DO UPDATE SET last_seen_at = now(), ended_at = NULL, end_kind = NULL, last_tool = 'take_job'
        RETURNING id`,
       [userId, projectId, dto.mcp_session_id, dto.agent_name, label],
     );
     return manager.findOneOrFail(AgentRun, { where: { id }, lock: { mode: 'pessimistic_write' } });
   }
 
-  private async startRun(manager: EntityManager, run: AgentRun, goalId: string, jobId: string) {
+  /** Returns the new signal key of the run; the one before stops working. */
+  private async startRun(manager: EntityManager, run: AgentRun, goalId: string, jobId: string): Promise<string> {
+    const key = randomBytes(32).toString('base64url');
     Object.assign(run, { taskId: goalId, jobId, state: 'working', step: null, reason: null });
+    Object.assign(run, { signalHash: hashSignalKey(key), signalSeq: null, signalAt: null, endedAt: null, endKind: null });
     await manager.save(run);
+    return key;
   }
 
   /** False when another run holds the row. */
@@ -358,24 +374,26 @@ export class GoalJobsService {
   /** The job came from a silent agent: its note stays, and one is written when it left none. */
   private async takeOver(manager: EntityManager, goal: Task, job: Task, previousId: string) {
     const previous = await manager.findOneBy(AgentRun, { id: previousId });
-    if (!previous) return;
+    if (!previous) return null;
     await manager.update(AgentRun, previous.id, { jobId: null });
+    previous.jobId = null;
     const agent = agentOf(previous);
-    if (await manager.existsBy(GoalNote, { taskId: goal.id, agent })) return;
+    if (await manager.existsBy(GoalNote, { taskId: goal.id, agent })) return previous;
     const step = job.jobStepAt === null ? '' : ` It was at step ${job.jobStepAt + 1}: ${job.jobSteps[job.jobStepAt] ?? ''}`;
     await this.addNote(manager, goal.id, agent, {
       done: `The agent stopped answering without a note.${step}`.slice(0, 1000),
       next: 'Check what was already done before doing it again.',
     });
+    return previous;
   }
 
   /** A Stop for an agent that never called again takes effect when another agent asks. */
-  private async deliverExpiredStops(manager: EntityManager, goal: Task): Promise<boolean> {
+  private async deliverExpiredStops(manager: EntityManager, goal: Task): Promise<AgentRun[]> {
     const rows = await manager
       .createQueryBuilder(Task, 'task')
       .where('(task.id = :goal OR task.parentTaskId = :goal) AND task.heldUntil < now()', { goal: goal.id })
       .getMany();
-    let stopped = false;
+    const stopped: AgentRun[] = [];
     for (const id of new Set(rows.flatMap((row) => row.heldByRunId ?? []))) {
       const run = await manager.findOne(AgentRun, { where: { id }, lock: { mode: 'pessimistic_write' } });
       if (!run?.messages.some((m) => m.kind === 'stop' && m.delivered_at === null)) continue;
@@ -383,7 +401,7 @@ export class GoalJobsService {
       const agent = agentOf(run);
       await applyStop(manager, run, goal.id, agent, await manager.existsBy(GoalNote, { taskId: goal.id, agent }));
       await manager.save(run);
-      stopped = true;
+      stopped.push(run);
     }
     return stopped;
   }
@@ -526,11 +544,16 @@ export class GoalJobsService {
   }
 
   /** After the commit: the stream, and the same effects as any other stage change. */
-  private async publish(user: Caller, orgId: string, project: Project, { run, goal, moved, asked }: Changed) {
+  private async publish(user: Caller, orgId: string, project: Project, { run, goal, moved, asked, others = [] }: Changed) {
     if (asked) await this.needs.tell(asked);
     // An agent did this, under the person's own token: that person must still be told.
     await this.goals.announce(user.id, orgId, project, moved, null);
+    await withJobTitles(this.dataSource.manager, [run, ...others]);
     this.runEvents.emit(run, user.username);
+    for (const other of others) {
+      const owner = await this.dataSource.manager.findOneBy(User, { id: other.userId });
+      this.runEvents.emit(other, owner?.username ?? 'Someone');
+    }
     this.events.goal(project.id, goal.id);
   }
 }
